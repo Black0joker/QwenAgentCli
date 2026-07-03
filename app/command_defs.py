@@ -13,4 +13,6 @@ COMMANDS = [
     Command("/settings", "Display current settings"),
     Command("/model", "Set the active model", requires_arguments=True),
     Command("/quit", "Exit the application"),
+    Command("/chats", "List all chats"),
+    Command("/change_chat", "Change to a different chat", requires_arguments=True),
 ]

@@ -86,7 +86,7 @@ class QuenClient:
             cookies=cookies,
             headers=headers,
         )
-        id= response.json()['data']['currentResponseIds'][-1]
+        id= response.json()['data']['currentId']
         Logger.success(f"Fetched history for session: {chat_session_id}")
         return id
 

@@ -37,7 +37,7 @@ class InputBox(Input):
         suggestions = self.app.suggestions if hasattr(self.app, "suggestions") else None
         suggestions = cast(SuggestionsList, suggestions)
 
-        if suggestions and suggestions.display:
+        if suggestions and suggestions.is_visible:
             if event.key == "up":
                 suggestions.move_up()
                 event.prevent_default()

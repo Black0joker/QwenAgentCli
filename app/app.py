@@ -1,4 +1,5 @@
 import asyncio,os
+import threading
 from rich.status import Status
 from textual.app import App, ComposeResult
 from textual.containers import Container, VerticalScroll
@@ -102,7 +103,6 @@ class MainApp(App):
 
     def on_mount(self) -> None:
         self.state.set_workspace(os.getcwd())
-        self.state.model='Qwen3.7-Plus'
         conversation = self.query_one("#conversation")
         conversation.write("Welcome to the terminal UI!")
         conversation.write("Type a message or use /commands (e.g., /clear)")
@@ -121,13 +121,44 @@ class MainApp(App):
         }
         self.agent.register_callbacks(callbacks)
         
-        # Initialize agent (load config, create session)
-        success = self.agent.initialize()
-        if success:
-            conversation.write(f"Agent initialized successfully. Session ID: {self.agent.session_id}")
-        else:
-            conversation.write("Agent initialization failed. Check logs.")
+        # Set status to Loading while initializing
+        status_bar = self.query_one("#status")
+        status_bar.start_elapsed_timer("Initializing...")
+        self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
         
+        # Initialize agent in a background thread to avoid blocking the UI
+        thread = threading.Thread(target=self._initialize_agent_worker, args=(conversation,), daemon=True)
+        thread.start()
+
+    def _initialize_agent_worker(self, conversation) -> None:
+        """Worker function to initialize agent in background thread."""
+        try:
+            success = self.agent.initialize()
+            if success:
+                self.call_from_thread(self._display_init_success, conversation, self.agent.session_id)
+            else:
+                self.call_from_thread(self._display_init_failure, conversation)
+        except Exception as e:
+            self.call_from_thread(self._display_init_error, conversation, str(e))
+
+    def _display_init_success(self, conversation, session_id) -> None:
+        """Display successful initialization in UI thread."""
+        conversation.write(f"Agent initialized successfully. Session ID: {session_id}")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_init_failure(self, conversation) -> None:
+        """Display initialization failure in UI thread."""
+        conversation.write("Agent initialization failed. Check logs.")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_init_error(self, conversation, error_msg) -> None:
+        """Display initialization error in UI thread."""
+        conversation.write(f"Agent initialization error: {error_msg}")
+        self._reset_loading_status()
         self.query_one("#input_box").focus()
 
     def on_input_box_text_changed(self, event: InputBox.TextChanged) -> None:
@@ -254,6 +285,15 @@ class MainApp(App):
             self.set_status_with_input("Ready")
         elif cmd == "quit":
             self.exit()
+        elif cmd == "chats":
+            self.handle_chats_command(conversation)
+        elif cmd == "change_chat":
+            if len(parts) < 2:
+                conversation.write("Usage: /change_chat <chat_id>")
+                self.set_status_with_input("Ready")
+            else:
+                chat_id = parts[1]
+                self.handle_change_chat_command(conversation, chat_id)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -349,6 +389,97 @@ class MainApp(App):
         self.call_after_refresh(self._scroll_to_bottom)
         input_box = self.query_one("#input_box")
         input_box.focus()
+
+    def handle_chats_command(self, conversation) -> None:
+        """Handle the /chats command to list all chats."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            return
+        
+        # Set status to Loading with timer while fetching (like Thinking)
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Loading...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+        
+        # Run fetch_chats in a background thread to avoid blocking the UI
+        thread = threading.Thread(target=self._fetch_and_display_chats, args=(conversation,), daemon=True)
+        thread.start()
+
+    def _fetch_and_display_chats(self, conversation) -> None:
+        """Worker function to fetch chats in background thread."""
+        try:
+            chats = self.agent.client.fetch_chats()
+            self.call_from_thread(self._display_chats_result, conversation, chats)
+        except Exception as e:
+            self.call_from_thread(self._display_chats_error, conversation, str(e))
+
+    def _display_chats_result(self, conversation, chats) -> None:
+        """Display chat results in the UI thread."""
+        if not chats:
+            conversation.write("No chats found.")
+        else:
+            conversation.write(f"Found {len(chats)} chat(s):")
+            for chat in chats:
+                chat_id = chat.get('id', 'N/A')
+                title = chat.get('title', 'Untitled')
+                conversation.write(f"  ID: {chat_id} | Title: {title}")
+        self._reset_loading_status()
+
+    def _display_chats_error(self, conversation, error_msg) -> None:
+        """Display error in the UI thread."""
+        conversation.write(f"Error fetching chats: {error_msg}")
+        self._reset_loading_status()
+
+    def handle_change_chat_command(self, conversation, chat_id: str) -> None:
+        """Handle the /change_chat command to switch to a different chat."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            return
+        
+        # Set status to Loading with timer while changing chat (like Thinking)
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Loading...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+        
+        # Run change_chat in a background thread to avoid blocking the UI
+        thread = threading.Thread(target=self._change_chat_worker, args=(conversation, chat_id), daemon=True)
+        thread.start()
+
+    def _change_chat_worker(self, conversation, chat_id: str) -> None:
+        """Worker function to change chat in background thread."""
+        try:
+            self.agent.session_id = chat_id
+            parent_message_id = self.agent.client.get_chat_parent_Id(chat_id)
+            self.agent.parent_message_id = parent_message_id
+            
+            with open('session_id.txt', 'w') as f:
+                f.write(parent_message_id)
+            
+            self.call_from_thread(self._display_change_chat_result, conversation, chat_id, parent_message_id)
+        except Exception as e:
+            self.call_from_thread(self._display_change_chat_error, conversation, str(e))
+
+    def _display_change_chat_result(self, conversation, chat_id: str, parent_message_id: str) -> None:
+        """Display change chat result in the UI thread."""
+        conversation.write(f"Changed to chat: {chat_id}")
+        conversation.write(f"Parent message ID: {parent_message_id}")
+        self._reset_loading_status()
+
+    def _display_change_chat_error(self, conversation, error_msg: str) -> None:
+        """Display change chat error in the UI thread."""
+        conversation.write(f"Error changing chat: {error_msg}")
+        self._reset_loading_status()
+
+    def _reset_loading_status(self) -> None:
+        """Reset the loading status back to Ready."""
+        self.timer_active = False
+        self.set_status_with_input("Ready")
 
     def _scroll_to_bottom(self) -> None:
         """Scroll the scrollable area to the bottom."""

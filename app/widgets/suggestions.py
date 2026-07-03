@@ -47,7 +47,6 @@ class SuggestionsList(ListView):
         super().__init__(*args, **kwargs)
         self._items = []
         self._highlighted_index = 0
-        self.display = False
 
     def show(self) -> None:
         self.add_class("visible")
@@ -82,16 +81,21 @@ class SuggestionsList(ListView):
         self._highlighted_index = index
         self.scroll_to_widget(child, animate=False)
 
+    @property
+    def is_visible(self) -> bool:
+        """Check if suggestions list is currently visible."""
+        return self.has_class("visible")
+
     def move_up(self) -> None:
         """Move highlight up."""
-        if not self.display or not self._items:
+        if not self.is_visible or not self._items:
             return
         new_index = (self._highlighted_index - 1) % len(self._items)
         self._highlight_item(new_index)
 
     def move_down(self) -> None:
         """Move highlight down."""
-        if not self.display or not self._items:
+        if not self.is_visible or not self._items:
             return
         new_index = (self._highlighted_index + 1) % len(self._items)
         self._highlight_item(new_index)
