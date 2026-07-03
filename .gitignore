@@ -1,0 +1,12 @@
+__pycache__/
+QuenAgentCli/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.env
+session_id.txt
+error.log

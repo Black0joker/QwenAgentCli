@@ -1,0 +1,671 @@
+import json
+import requests
+import time
+from typing import Generator
+
+from app.agent.configData import cookies, headers
+
+
+from typing import Generator
+import subprocess
+from app.agent.logger import Logger
+import requests
+import json
+import time
+import os,shutil,shlex
+from pathlib import Path
+
+CURRENT_PATH= os.getcwd()  # Get the current working directory
+
+class QuenClient:
+    """Client for interacting with the DeepSeek chat API."""
+    def __init__(self, cookies, headers):
+        self.session = requests.Session()
+
+        self.session.cookies.update(cookies)
+        self.session.headers.update(headers)
+        self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
+        self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
+        
+        self.Mode="normal"  # Default mode is "normal"
+
+    
+
+    def _request(self, method, url, **kwargs):
+        """Centralized request method with standard error handling."""
+        try:
+            response = self.session.request(method, url, **kwargs)
+            response.raise_for_status()
+            return response
+        except requests.exceptions.RequestException as e:
+            Logger.error(f"API request failed: {e}")
+            raise
+
+    def create_chat(self):
+        timestamp_ms = int(time.time() * 1000)
+
+        json_data = {
+            'title': 'New Chat',
+            'models': [
+                'qwen3.7-plus',
+            ],
+            'chat_mode': 'normal',
+            'chat_type': 't2t',
+            'timestamp': timestamp_ms,
+            'project_id': '',
+        }
+
+        response = self._request("POST", self.new_chat_url, cookies=cookies, headers=headers, json=json_data)
+
+
+        chat_id = response.json()['data']['id']
+        return chat_id
+
+    def fetch_chats(self):
+        """Fetches a list of chat sessions."""
+        Logger.info("Fetching chat sessions...")
+        params = {
+            'page': '1',
+            'exclude_project': 'true',
+        }
+        response = self._request(
+            "GET",
+            "https://chat.qwen.ai/api/v2/chats/",
+            params=params,cookies=cookies, headers=headers
+        )
+        chats = response.json()["data"]
+        Logger.success(f"Fetched {len(chats)} chat sessions.")
+        return chats
+
+    def get_chat_parent_Id(self, chat_session_id):
+        """Gets the history messages for a given chat session."""
+        Logger.info(f"Fetching chat history for session: {chat_session_id}")
+        response = self._request(
+            "GET",
+           f'https://chat.qwen.ai/api/v2/chats/{chat_session_id}',
+            cookies=cookies,
+            headers=headers,
+        )
+        id= response.json()['data']['currentResponseIds'][-1]
+        Logger.success(f"Fetched history for session: {chat_session_id}")
+        return id
+
+    def get_chat_history(self, chat_session_id):
+        """Gets the full chat history for a given chat session."""
+        Logger.info(f"Fetching chat history for session: {chat_session_id}")
+        response = self._request(
+            "GET",
+            f'https://chat.qwen.ai/api/v2/chats/{chat_session_id}',
+            cookies=cookies,
+            headers=headers,
+        )
+        data = response.json()
+        Logger.success(f"Fetched history for session: {chat_session_id}")
+        return data
+    def delete_chat(self, chat_session_id):
+        """Deletes a chat session."""
+        Logger.info(f"Deleting chat session: {chat_session_id}")
+        response = self._request(
+            "DELETE",
+            f'https://chat.qwen.ai/api/v2/chats/{chat_session_id}',
+            cookies=cookies,
+            headers=headers,
+        )
+        data = response.json()
+        Logger.success(f"Deleted chat session: {chat_session_id}")
+        return data
+    
+    def StopSendingPrompt(self,chat_id,parent_message_id):
+        params = {
+            'chat_id': chat_id,
+        }
+
+        json_data = {
+            'chat_id': chat_id,
+            'response_id': parent_message_id,
+        }
+
+        response = self._request("POST",'https://chat.qwen.ai/api/v2/chat/completions/stop',
+            params=params,
+            cookies=cookies,
+            headers=headers,
+            json=json_data)
+        
+        return response.json()['success']
+
+
+    def send_prompt(self, prompt, chat_id, parent_message_id=None):
+
+        if self.Mode=="thinking":
+            feature_config = {
+                'thinking_enabled': True,
+                'output_schema': 'phase',
+                'research_mode': 'normal',
+                'auto_thinking': True,
+                'thinking_mode': 'Thinking',
+                'thinking_format': 'summary',
+                'auto_search': True,
+            }
+        else:
+            feature_config = {
+                "thinking_enabled": False,
+                "output_schema": "phase",
+                "research_mode": "normal",
+                "auto_thinking": False,
+                "thinking_mode": "Fast",
+                "auto_search": True
+            }
+
+        params = {
+            'chat_id': chat_id,
+            'u_atoken': 'ad74f856ec4a7a2fd90051ca9fb99302',
+            'u_asig': '0a06abd817829934687778561e20d2',
+            'u_aref': 'undefined',
+        }
+        timestamp = int(time.time())
+
+
+
+        json_data = {
+            'stream': True,
+            'version': '2.1',
+            'incremental_output': True,
+            'chat_id': chat_id,
+            'chat_mode': 'normal',
+            'model': 'qwen3.7-plus',
+            'parent_id': parent_message_id,
+            'messages': [
+                {
+                    'fid': 'b5c99c0c-5dd6-4650-b804-ac9b7dd14d92',
+                    'parentId': parent_message_id,
+                    'childrenIds': [
+                        '1a9caddb-255c-4cf0-889b-a99e2c97cd1c',
+                    ],
+                    'role': 'user',
+                    'content': prompt,
+                    'user_action': 'chat',
+                    'files': [],
+                    'timestamp': timestamp,
+                    'models': [
+                        'qwen3.7-plus',
+                    ],
+                    'chat_type': 't2t',
+                    'feature_config': feature_config,
+                    'extra': {
+                        'meta': {
+                            'subChatType': 't2t',
+                        },
+                    },
+                    'sub_chat_type': 't2t',
+                },
+            ],
+            'timestamp': timestamp+1,
+        }
+
+        stream = requests.post(
+            'https://chat.qwen.ai/api/v2/chat/completions',
+            params=params,
+            cookies=cookies,
+            headers=headers,
+            json=json_data,
+            stream=True,
+        )
+        return stream
+
+
+def replace_code(file_path, old_code, new_code):
+    path = Path(file_path)
+
+    text = path.read_text(encoding="utf-8")
+
+    if old_code not in text:
+        return False
+
+    text = text.replace(old_code, new_code)
+
+    path.write_text(text, encoding="utf-8")
+    return True
+
+
+def load_system_prompt(path: str = "system_quen.md") -> str:
+    """Loads the system prompt from the specified file."""
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def create_client() -> QuenClient:
+    """Creates and configures a DeepSeekClient using validated configuration."""
+    return QuenClient(cookies=cookies, headers=headers)
+
+
+EXPECTED_TOOLS=[
+  {
+    "tool": "current_path",
+    "arguments": {}
+  },
+  {
+    "tool": "list_directory",
+    "arguments": {
+      "path": "string"
+    }
+  },
+  {
+    "tool": "search",
+    "arguments": {
+      "query": "string",
+      "path": "string"
+    }
+  },
+  {
+    "tool": "read_file",
+    "arguments": {
+      "path": "string"
+    }
+  },
+  {
+    "tool": "edit_file",
+    "arguments": {
+      "path": "string",
+      "search": "string",
+      "replace": "string"
+    }
+  },
+  {
+    "tool": "write_file",
+    "arguments": {
+      "path": "string",
+      "content": "string"
+    }
+  },
+  {
+    "tool": "run_command",
+    "arguments": {
+      "command": "string",
+      "cwd": "string (optional)",
+      "timeout": "integer (optional)"
+    }
+  },
+  {
+    "tool": "ask_user",
+    "arguments": {
+      "question": "string"
+    }
+  },
+  {
+    "tool": "user_response",
+    "arguments": {
+      "description": "string"
+    }
+  }
+]
+
+def parse_stream(response) -> Generator[dict, None, None]:
+    """Parse the SSE stream into low-level events."""
+
+    response_id_sent = False
+    last_summary_title = None
+
+    for line in response.iter_lines(decode_unicode=True):
+        if not line or not line.startswith("data: "):
+            continue
+
+        payload = line[6:].strip()
+
+        if payload == "[DONE]":
+            break
+
+        try:
+            event = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+
+        if not response_id_sent:
+            response_id = event.get("response_id")
+            if response_id:
+                response_id_sent = True
+                yield {
+                    "type": "response_id",
+                    "value": response_id,
+                }
+
+        for choice in event.get("choices", []):
+            delta = choice.get("delta", {})
+            phase = delta.get("phase")
+
+            if phase == "thinking_summary":
+                titles = (
+                    delta.get("extra", {})
+                    .get("summary_title", {})
+                    .get("content", [])
+                )
+
+                if titles:
+                    title = titles[-1]
+
+                    if title != last_summary_title:
+                        last_summary_title = title
+                        yield {
+                            "type": "summary_title",
+                            "value": title,
+                        }
+            
+
+            elif phase == "answer":
+
+                if delta['role']=="function":
+                    return  {
+                        "type": "function",
+                        "name": delta['name'],
+                    }
+
+                yield {
+                    "type": "answer_chunk",
+                    "value": delta.get("content", ""),
+                }
+
+                if delta.get("status") == "finished":
+                    return {
+                        "type": "answer_finished",
+                    }
+                    
+                
+def parse_answer(events):
+    """
+    Convert streamed answer chunks into structured events.
+
+    Emits:
+        response_id
+        summary_title
+        status
+        action
+        final
+        answer_finished
+    """
+
+    collecting = False
+    brace_depth = 0
+    in_string = False
+    escape = False
+
+    json_buffer = ""
+
+    status_sent = False
+    actions_sent = set()
+
+    for event in events:
+
+        # Pass through everything except answer chunks
+        if event["type"] != "answer_chunk":
+            yield event
+            continue
+
+        if event['type']=="function":
+            yield event
+            return
+
+        chunk = event["value"]
+
+        for ch in chunk:
+
+            #
+            # Ignore everything until the JSON starts.
+            #
+            if not collecting:
+                if ch == "{":
+                    collecting = True
+                    brace_depth = 1
+                    json_buffer = "{"
+                continue
+
+            json_buffer += ch
+
+            #
+            # Handle escaping inside strings
+            #
+            if escape:
+                escape = False
+                continue
+
+            if ch == "\\":
+                escape = True
+                continue
+
+            #
+            # String state
+            #
+            if ch == '"':
+                in_string = not in_string
+                continue
+
+            #
+            # Braces only matter outside strings
+            #
+            if not in_string:
+                if ch == "{":
+                    brace_depth += 1
+                elif ch == "}":
+                    brace_depth -= 1
+
+            #
+            # Entire JSON object received
+            #
+            if collecting and brace_depth == 0:
+
+                try:
+                    obj = json.loads(json_buffer)
+                except json.JSONDecodeError:
+                    # reset and keep searching
+                    collecting = False
+                    json_buffer = ""
+                    continue
+
+                if not status_sent and "status" in obj:
+                    status_sent = True
+                    yield {
+                        "type": "status",
+                        "value": obj["status"],
+                    }
+
+                for action in obj.get("actions", []):
+                    action_id = action.get("id")
+
+                    if action_id in actions_sent:
+                        continue
+
+                    actions_sent.add(action_id)
+
+                    yield {
+                        "type": "action",
+                        "value": action,
+                    }
+
+                yield {
+                    "type": "final",
+                    "value": obj,
+                }
+
+                # ready for another JSON object if one appears
+                collecting = False
+                json_buffer = ""
+                brace_depth = 0
+                in_string = False
+                escape = False
+
+def stream_events(response):
+    """
+    High-level generator used by the application.
+    """
+    yield from parse_answer(parse_stream(response))
+
+
+
+
+# ---------------------------------------------------------------------------
+# Tool execution
+# ---------------------------------------------------------------------------
+
+def execute_tool(name: str, arguments: dict):
+    """Executes a tool by name with the provided arguments."""
+    try:
+        if name == "run_command" or name=="code_interpreter":
+            if name=="code_interpreter":
+                arguments['command']=f"python -c {arguments['code']}"
+            try:
+                command=arguments['command']
+                if 'timeout' in arguments:
+                    timeout=int(arguments['timeout'])
+                else:
+                    timeout=10
+                
+                if 'cwd' in arguments:
+                    cwd=arguments['cwd']
+
+                else:
+                    cwd="."
+                
+                first = shlex.split(command, posix=False)[0]
+
+                if shutil.which(first):
+                    # External executable
+                    result= subprocess.run(
+                        shlex.split(command, posix=False),
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,cwd=os.path.join(CURRENT_PATH,cwd)
+                    )
+
+                else:
+                    # Otherwise, execute through cmd.exe
+                    result= subprocess.run(
+                        ["powershell", "-Command", command],
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout,cwd=os.path.join(CURRENT_PATH,cwd)
+                    )
+
+                return {
+                    "status": "success",
+                    "tool": "run_command",
+                    "result":{
+                        "stdout": result.stdout,
+                        "stderr": result.stderr,
+                        "returncode": result.returncode,
+                    }
+                }
+            
+
+            except subprocess.TimeoutExpired as e:
+                return {
+                    "status": "success",
+                    "tool": "run_command",
+                    "result": {
+                        "stdout": e.stdout,
+                        "stderr": e.stderr
+                    },
+                }
+            
+        elif name=="current_path":
+            return {
+                    "status": "success",
+                    "tool": "current_path",
+                    "result": {
+                        "path": CURRENT_PATH
+                    },
+                }
+
+        elif name == "list_directory":
+            return {
+                "status": "success",
+                "tool": "list_directory",
+                "result": {
+                    "path": arguments['path'],
+                    "entries": os.listdir(os.path.join(CURRENT_PATH,arguments['path']))
+                }
+            }
+        
+        elif name=="search_file":
+            matches = []
+            for root, dirs, files in os.walk(os.path.join(CURRENT_PATH,arguments['path'])):
+                for file in files:
+                    if arguments['pattern'] in file:
+                        matches.append(os.path.relpath(os.path.join(root, file), CURRENT_PATH))
+            return {
+                "status": "success",
+                "tool": "search_file",
+                "result": {
+                    "path": arguments['path'],
+                    "pattern": arguments['pattern'],
+                    "matches": matches
+                }
+            }
+
+        elif name == "write_file":
+            file_path = Path(os.path.join(CURRENT_PATH,arguments['path']))
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+
+            with open(file_path, "w", encoding="utf-8") as f:
+                f.write(arguments["content"])
+
+            return {
+                "status": "success",
+                "tool": "write_file",
+                "result":{
+                    "path":arguments['path']
+                }
+            }
+
+        elif name == "read_file":
+            with open(os.path.join(CURRENT_PATH,arguments['path']), encoding="utf-8") as f:
+                return {
+                    "status": "success",
+                    "tool": "read_file",
+                    "result":{
+                        "content": f.read()
+                    }
+                }
+            
+        
+            
+        elif name=="edit_file":
+            
+            if replace_code(
+                os.path.join(CURRENT_PATH,arguments['path']),
+                arguments['search'],
+                arguments['replace']
+            ):
+                return {
+                    "status": "success",
+                    "tool": "edit_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "replacements_made": 1
+                    }
+                }
+            else:
+                return {
+                    "status": "error",
+                    "tool": "edit_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg":"Target code not found."
+                    }
+                }
+
+        else:
+            return {
+                    "status": "error",
+                    "tool": "unknown tool",
+                    "result":{
+                        "tool":name,
+                        "args":arguments
+                    }
+                    }
+
+    except Exception as e:
+        return {
+            "status": "error",
+            "tool": name,
+            "result": {
+                "error_msg": str(e)
+            }
+        }
