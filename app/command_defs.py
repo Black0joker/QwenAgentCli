@@ -15,4 +15,5 @@ COMMANDS = [
     Command("/quit", "Exit the application"),
     Command("/chats", "List all chats"),
     Command("/change_chat", "Change to a different chat", requires_arguments=True),
+    Command("/change_mode", "Toggle mode between thinking and normal"),
 ]

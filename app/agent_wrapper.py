@@ -23,7 +23,6 @@ class AgentWrapper:
         self.client = None
         self.session_id = None
         self.parent_message_id = None
-        self.system_prompt = None
         self._lock = threading.Lock()
         self._running = False
         self.thread = None
@@ -47,20 +46,9 @@ class AgentWrapper:
         try:
             self.client = create_client()
             # Use the system.md from the agent directory
-            agent_dir = Path(__file__).parent / 'agent'
-            self.system_prompt = load_system_prompt(str(agent_dir / 'system_quen.md'))
             self.session_id = self.client.create_chat()
             
-            # Send system prompt
-            response = self.client.send_prompt(self.system_prompt, self.session_id)
-            actions = stream_events(response)
             
-            for action in actions:
-                if action['type'] == 'response_id':
-                    self.parent_message_id = action['value']
-                    with open('session_id.txt', 'w') as f:
-                        f.write(self.parent_message_id)
-                    break
             
             Logger.success(f"Agent initialized with session: {self.session_id}")
             return True
@@ -79,6 +67,7 @@ class AgentWrapper:
         - on_question: Called when agent asks a question
         - on_finish: Called when agent finishes
         - on_error: Called on error
+        - on_thinking_title: Called when thinking title is updated (in thinking mode)
         """
         self.callbacks = callbacks
     
@@ -141,6 +130,13 @@ class AgentWrapper:
                     # if status not in ['finished','waiting']:
                         
                     self._call_callback('on_status', status)
+                    continue
+                
+                elif action['type'] == 'summary_title':
+                    # Handle thinking title updates in thinking mode
+                    if hasattr(self.client, 'Mode') and self.client.Mode == 'thinking':
+                        title = action.get('value', '')
+                        self._call_callback('on_thinking_title', title)
                     continue
                 
                 elif status == 'finished':

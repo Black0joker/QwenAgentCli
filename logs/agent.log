@@ -28,51 +28,41 @@
 [2026-07-03 19:14:44] [SUCCESS] Fetched 5 chat sessions.
 [2026-07-03 19:14:48] [INFO] Fetching chat sessions...
 [2026-07-03 19:14:49] [SUCCESS] Fetched 5 chat sessions.
-[2026-07-03 19:15:38] [SUCCESS] Agent initialized with session: ec1f3b85-65c7-496f-a6c4-fa918320d675
-[2026-07-03 19:16:10] [INFO] Fetching chat history for session: 1287f4e9-0554-4250-ac48-20bff4f41e2d
-[2026-07-03 19:16:11] [SUCCESS] Fetched history for session: 1287f4e9-0554-4250-ac48-20bff4f41e2d
-[2026-07-03 20:06:31] [SUCCESS] Agent initialized with session: 57e36d89-269c-4f94-baa0-a88b668b2b9b
-[2026-07-03 20:08:30] [SUCCESS] Agent initialized with session: 6d401d3f-d035-4cde-a73a-fd0def4ae401
-[2026-07-03 20:08:35] [INFO] Fetching chat sessions...
-[2026-07-03 20:08:35] [SUCCESS] Fetched 9 chat sessions.
-[2026-07-03 20:10:57] [SUCCESS] Agent initialized with session: 18f7aaa3-ca81-4067-aea6-0f02923db235
-[2026-07-03 20:10:59] [INFO] Fetching chat sessions...
-[2026-07-03 20:10:59] [SUCCESS] Fetched 10 chat sessions.
-[2026-07-03 20:11:29] [INFO] Fetching chat sessions...
-[2026-07-03 20:11:29] [SUCCESS] Fetched 10 chat sessions.
-[2026-07-03 20:11:53] [INFO] Fetching chat history for session: 1287f4e9-0554-4250-ac48-20bff4f41e2d
-[2026-07-03 20:11:54] [SUCCESS] Fetched history for session: 1287f4e9-0554-4250-ac48-20bff4f41e2d
-[2026-07-03 20:19:42] [SUCCESS] Agent initialized with session: 5250c709-3b9b-4fab-8d37-99d0f458d26a
-[2026-07-03 20:19:46] [INFO] Fetching chat history for session: 1287f4e9-0554-4250-ac48-20bff4f41e2d
-[2026-07-03 20:19:48] [SUCCESS] Fetched history for session: 1287f4e9-0554-4250-ac48-20bff4f41e2d
-[2026-07-03 20:24:41] [INFO] Fetching chat sessions...
-[2026-07-03 20:24:42] [SUCCESS] Fetched 14 chat sessions.
-[2026-07-03 20:24:42] [INFO] Deleting chat session: 1c0dd2eb-2e3c-4432-ac89-8487b834322e
-[2026-07-03 20:24:43] [SUCCESS] Deleted chat session: 1c0dd2eb-2e3c-4432-ac89-8487b834322e
-[2026-07-03 20:24:43] [INFO] Deleting chat session: 7a3da0ae-f439-4fa8-8aed-4966019b2689
-[2026-07-03 20:24:44] [SUCCESS] Deleted chat session: 7a3da0ae-f439-4fa8-8aed-4966019b2689
-[2026-07-03 20:24:44] [INFO] Deleting chat session: 5250c709-3b9b-4fab-8d37-99d0f458d26a
-[2026-07-03 20:24:45] [SUCCESS] Deleted chat session: 5250c709-3b9b-4fab-8d37-99d0f458d26a
-[2026-07-03 20:24:45] [INFO] Deleting chat session: 12cbe61d-654c-4038-a425-202a0a818340
-[2026-07-03 20:24:46] [SUCCESS] Deleted chat session: 12cbe61d-654c-4038-a425-202a0a818340
-[2026-07-03 20:24:46] [INFO] Deleting chat session: 18f7aaa3-ca81-4067-aea6-0f02923db235
-[2026-07-03 20:24:47] [SUCCESS] Deleted chat session: 18f7aaa3-ca81-4067-aea6-0f02923db235
-[2026-07-03 20:24:47] [INFO] Deleting chat session: 6d401d3f-d035-4cde-a73a-fd0def4ae401
-[2026-07-03 20:24:47] [SUCCESS] Deleted chat session: 6d401d3f-d035-4cde-a73a-fd0def4ae401
-[2026-07-03 20:24:47] [INFO] Deleting chat session: 57e36d89-269c-4f94-baa0-a88b668b2b9b
-[2026-07-03 20:24:49] [SUCCESS] Deleted chat session: 57e36d89-269c-4f94-baa0-a88b668b2b9b
-[2026-07-03 20:24:49] [INFO] Deleting chat session: 56c8a7c3-f2de-4dbd-82f1-ed3f15045a7f
-[2026-07-03 20:24:49] [SUCCESS] Deleted chat session: 56c8a7c3-f2de-4dbd-82f1-ed3f15045a7f
-[2026-07-03 20:24:49] [INFO] Deleting chat session: ec1f3b85-65c7-496f-a6c4-fa918320d675
-[2026-07-03 20:24:50] [SUCCESS] Deleted chat session: ec1f3b85-65c7-496f-a6c4-fa918320d675
-[2026-07-03 20:24:50] [INFO] Deleting chat session: 38bbd990-96a7-4c22-8e6e-fb1f44f6b38f
-[2026-07-03 20:24:51] [SUCCESS] Deleted chat session: 38bbd990-96a7-4c22-8e6e-fb1f44f6b38f
-[2026-07-03 20:24:51] [INFO] Deleting chat session: bb2fba3c-17a4-4653-9566-81b0a9578a9c
-[2026-07-03 20:24:52] [SUCCESS] Deleted chat session: bb2fba3c-17a4-4653-9566-81b0a9578a9c
-[2026-07-03 20:24:52] [INFO] Deleting chat session: d4d39762-2d65-41f5-a6ac-ca8e9d8c276d
-[2026-07-03 20:24:53] [SUCCESS] Deleted chat session: d4d39762-2d65-41f5-a6ac-ca8e9d8c276d
-[2026-07-03 20:24:53] [INFO] Deleting chat session: 41678611-5904-4c9b-b583-aa5380241d22
-[2026-07-03 20:24:53] [SUCCESS] Deleted chat session: 41678611-5904-4c9b-b583-aa5380241d22
-[2026-07-03 20:25:49] [SUCCESS] Agent initialized with session: e8aa1bf3-3f32-4171-9f79-2efcf384e8f4
-[2026-07-03 20:26:12] [INFO] Fetching chat history for session: 1287f4e9-0554-4250-ac48-20bff4f41e2d
-[2026-07-03 20:26:14] [SUCCESS] Fetched history for session: 1287f4e9-0554-4250-ac48-20bff4f41e2d
+[2026-07-03 19:19:17] [SUCCESS] Agent initialized with session: 56c8a7c3-f2de-4dbd-82f1-ed3f15045a7f
+[2026-07-03 19:19:19] [INFO] Fetching chat sessions...
+[2026-07-03 19:19:20] [SUCCESS] Fetched 7 chat sessions.
+[2026-07-03 19:19:30] [INFO] Fetching chat history for session: ec1f3b85-65c7-496f-a6c4-fa918320d675
+[2026-07-03 19:19:31] [SUCCESS] Fetched history for session: ec1f3b85-65c7-496f-a6c4-fa918320d675
+[2026-07-03 20:16:16] [SUCCESS] Agent initialized with session: 12cbe61d-654c-4038-a425-202a0a818340
+[2026-07-03 20:18:43] [SUCCESS] Agent initialized with session: 7a3da0ae-f439-4fa8-8aed-4966019b2689
+[2026-07-03 20:18:49] [INFO] Fetching chat sessions...
+[2026-07-03 20:18:50] [SUCCESS] Fetched 12 chat sessions.
+[2026-07-03 20:21:19] [ERROR] Agent thread error: 'arguments'
+[2026-07-03 20:23:46] [SUCCESS] Agent initialized with session: 1c0dd2eb-2e3c-4432-ac89-8487b834322e
+[2026-07-03 20:31:22] [SUCCESS] Agent initialized with session: d2500bbd-3145-49a5-b4e6-17392e161ac9
+[2026-07-03 20:40:55] [SUCCESS] Agent initialized with session: 38fac596-c061-457f-becd-5292d211d136
+[2026-07-03 20:44:47] [SUCCESS] Agent initialized with session: 1c23992c-e01b-4d3f-acb6-f319017aacab
+[2026-07-03 20:48:27] [SUCCESS] Agent initialized with session: 5d78426b-4902-4266-ad8a-d9447dd24098
+[2026-07-03 23:07:38] [SUCCESS] Agent initialized with session: 8cd2f604-f861-446d-b91d-a50b571b34dd
+[2026-07-03 23:09:05] [INFO] Fetching chat sessions...
+[2026-07-03 23:09:06] [SUCCESS] Fetched 11 chat sessions.
+[2026-07-03 23:09:06] [INFO] Deleting chat session: 8cd2f604-f861-446d-b91d-a50b571b34dd
+[2026-07-03 23:09:08] [SUCCESS] Deleted chat session: 8cd2f604-f861-446d-b91d-a50b571b34dd
+[2026-07-03 23:09:08] [INFO] Deleting chat session: 90a153f0-9078-4870-9141-c2b9e05be355
+[2026-07-03 23:09:09] [SUCCESS] Deleted chat session: 90a153f0-9078-4870-9141-c2b9e05be355
+[2026-07-03 23:09:09] [INFO] Deleting chat session: 344277d5-ad1f-41a2-ad9f-3b7a0d24889c
+[2026-07-03 23:09:09] [SUCCESS] Deleted chat session: 344277d5-ad1f-41a2-ad9f-3b7a0d24889c
+[2026-07-03 23:09:09] [INFO] Deleting chat session: 5cc7694d-0bf4-4304-bf06-6abd3e68d2b7
+[2026-07-03 23:09:10] [SUCCESS] Deleted chat session: 5cc7694d-0bf4-4304-bf06-6abd3e68d2b7
+[2026-07-03 23:09:10] [INFO] Deleting chat session: e0500b83-0b16-491d-b49c-6ddc13e5ea83
+[2026-07-03 23:09:11] [SUCCESS] Deleted chat session: e0500b83-0b16-491d-b49c-6ddc13e5ea83
+[2026-07-03 23:09:11] [INFO] Deleting chat session: 5d78426b-4902-4266-ad8a-d9447dd24098
+[2026-07-03 23:09:12] [SUCCESS] Deleted chat session: 5d78426b-4902-4266-ad8a-d9447dd24098
+[2026-07-03 23:09:12] [INFO] Deleting chat session: 1c23992c-e01b-4d3f-acb6-f319017aacab
+[2026-07-03 23:09:14] [SUCCESS] Deleted chat session: 1c23992c-e01b-4d3f-acb6-f319017aacab
+[2026-07-03 23:09:14] [INFO] Deleting chat session: 38fac596-c061-457f-becd-5292d211d136
+[2026-07-03 23:09:15] [SUCCESS] Deleted chat session: 38fac596-c061-457f-becd-5292d211d136
+[2026-07-03 23:09:15] [INFO] Deleting chat session: d2500bbd-3145-49a5-b4e6-17392e161ac9
+[2026-07-03 23:09:16] [SUCCESS] Deleted chat session: d2500bbd-3145-49a5-b4e6-17392e161ac9
+[2026-07-03 23:09:16] [INFO] Deleting chat session: e8aa1bf3-3f32-4171-9f79-2efcf384e8f4
+[2026-07-03 23:09:17] [SUCCESS] Deleted chat session: e8aa1bf3-3f32-4171-9f79-2efcf384e8f4

@@ -68,6 +68,15 @@ class StatusBar(Static):
         self.elapsed_timer = self.set_interval(1.0, self._update_elapsed)
         self.refresh()
 
+    def update_status_text(self, text: str) -> None:
+        """Update the status text without resetting the elapsed timer.
+        
+        Args:
+            text: New status text to display
+        """
+        self.status_text = text
+        self.refresh()
+
     def _update_elapsed(self) -> None:
         """Increment elapsed seconds and refresh the display."""
         if not self.elapsed_active:

@@ -88,6 +88,7 @@ class MainApp(App):
         self.agent = None
         self.waiting_for_agent_response = False
         self.timer_active = False
+        self.thinking_title = ""
 
     def compose(self) -> ComposeResult:
         with Container(id="main_container"):
@@ -103,6 +104,7 @@ class MainApp(App):
 
     def on_mount(self) -> None:
         self.state.set_workspace(os.getcwd())
+        self.state.model="Qwen3.7-Plus"
         conversation = self.query_one("#conversation")
         conversation.write("Welcome to the terminal UI!")
         conversation.write("Type a message or use /commands (e.g., /clear)")
@@ -118,6 +120,7 @@ class MainApp(App):
             'on_question': self._on_agent_question,
             'on_finish': self._on_agent_finish,
             'on_error': self._on_agent_error,
+            'on_thinking_title': self._on_thinking_title,
         }
         self.agent.register_callbacks(callbacks)
         
@@ -294,6 +297,9 @@ class MainApp(App):
             else:
                 chat_id = parts[1]
                 self.handle_change_chat_command(conversation, chat_id)
+        elif cmd == "change_mode":
+            self.handle_change_mode_command(conversation)
+            self.set_status_with_input("Ready")
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -372,6 +378,7 @@ class MainApp(App):
         # Reset states
         self.waiting_for_agent_response = False
         self.timer_active = False
+        self.thinking_title = ""
         self.set_status_with_input("Ready")
         self.call_after_refresh(self._scroll_to_bottom)
         # Ensure input is focused
@@ -385,10 +392,20 @@ class MainApp(App):
         # Reset states
         self.waiting_for_agent_response = False
         self.timer_active = False
+        self.thinking_title = ""
         self.set_status_with_input("Ready")
         self.call_after_refresh(self._scroll_to_bottom)
         input_box = self.query_one("#input_box")
         input_box.focus()
+
+    def _on_thinking_title(self, title: str) -> None:
+        """Called when thinking title is updated in thinking mode."""
+        self.thinking_title = title
+        # Update the status bar to show the thinking title without resetting the timer
+        if self.timer_active:
+            status_bar = self.query_one("#status")
+            # Update just the text, preserving the elapsed seconds
+            status_bar.update_status_text(f"Thinking: {title}")
 
     def handle_chats_command(self, conversation) -> None:
         """Handle the /chats command to list all chats."""
@@ -480,6 +497,22 @@ class MainApp(App):
         """Reset the loading status back to Ready."""
         self.timer_active = False
         self.set_status_with_input("Ready")
+
+    def handle_change_mode_command(self, conversation) -> None:
+        """Handle the /change_mode command to toggle between thinking and normal mode."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            return
+        
+        # Toggle the mode
+        current_mode = self.agent.client.Mode
+        new_mode = "thinking" if current_mode == "normal" else "normal"
+        self.agent.client.Mode = new_mode
+        
+        conversation.write(f"Mode changed from '{current_mode}' to '{new_mode}'")
+        
+        # Refresh the footer to show the new mode
+        self.query_one("#footer").refresh()
 
     def _scroll_to_bottom(self) -> None:
         """Scroll the scrollable area to the bottom."""
