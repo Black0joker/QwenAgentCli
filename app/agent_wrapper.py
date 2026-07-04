@@ -30,6 +30,11 @@ class AgentWrapper:
         self.pending_response = None
         self.response_event = threading.Event()
         self.response_timeout = response_timeout
+        # Tool permission tracking
+        # Pre-allowed tools that don't require permission (read-only operations)
+        self.allowed_tools_session = {'current_path', 'list_directory', 'read_file'}
+        self.pending_tool_permission = None
+        self.tool_permission_event = threading.Event()
     
     @property
     def running(self):
@@ -68,6 +73,7 @@ class AgentWrapper:
         - on_finish: Called when agent finishes
         - on_error: Called on error
         - on_thinking_title: Called when thinking title is updated (in thinking mode)
+        - on_tool_permission: Called when tool permission is needed
         """
         self.callbacks = callbacks
     
@@ -156,11 +162,34 @@ class AgentWrapper:
                         tool = action['value']['tool']
                         args = action['value']['arguments']
                         
-                        self._call_callback('on_tool', {'tool': tool, 'arguments': args})
-                        
-                        # Execute the tool
-                        result = execute_tool(tool, args)
-                        results.append(result)
+                        # Check if tool needs permission
+                        if tool not in self.allowed_tools_session:
+                            # Ask for permission
+                            self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
+                            
+                            # Wait for user response
+                            permission = self._wait_for_tool_permission()
+                            
+                            if permission == 'allow_once':
+                                # Execute the tool
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args})
+                                result = execute_tool(tool, args)
+                                results.append(result)
+                            elif permission == 'allow_session':
+                                # Add to allowed tools and execute
+                                self.allowed_tools_session.add(tool)
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args})
+                                result = execute_tool(tool, args)
+                                results.append(result)
+                            elif permission == 'deny':
+                                # Don't execute, return error message
+                                result = {'error': 'Tool execution denied by user'}
+                                results.append(result)
+                        else:
+                            # Tool is already allowed for this session
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args})
+                            result = execute_tool(tool, args)
+                            results.append(result)
                         
                         # Prepare the next prompt with tool output
                         prompt = f"Tool output:\n{json.dumps(results)}"
@@ -204,6 +233,23 @@ class AgentWrapper:
         """Provide a response to the agent's question from the UI."""
         self.pending_response = response
         self.response_event.set()
+    
+    def _wait_for_tool_permission(self) -> Optional[str]:
+        """Wait for the user to provide permission for tool execution."""
+        self.tool_permission_event.clear()
+        self.pending_tool_permission = None
+        
+        # Wait for response (with timeout)
+        if not self.tool_permission_event.wait(timeout=self.response_timeout):
+            self._call_callback('on_error', f'Timeout waiting for tool permission ({self.response_timeout}s)')
+            return 'deny'
+        
+        return self.pending_tool_permission
+    
+    def provide_tool_permission(self, permission: str):
+        """Provide permission decision for tool execution from the UI."""
+        self.pending_tool_permission = permission
+        self.tool_permission_event.set()
     
     def _call_callback(self, name: str, data: Any):
         """Call a registered callback safely from the thread."""

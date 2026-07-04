@@ -9,11 +9,12 @@ from .widgets.input_box import InputBox
 from .widgets.footer import CustomFooter
 from .widgets.status import StatusBar
 from .widgets.suggestions import SuggestionsList
+from .widgets.tool_permission import ToolPermissionWidget
 from .widgets import Logo
 from .state import AppState
 from app.command_defs import COMMANDS
 from .agent_wrapper import AgentWrapper
-
+import traceback
 class MainApp(App):
     CSS = """
     App {
@@ -68,6 +69,22 @@ class MainApp(App):
     #input_box .placeholder {
         color: #A0A0A0;
     }
+    #tool_permission {
+        height: auto;
+        max-height: 8;
+        background: #1a1a1a;
+        border: solid #C792EA;
+        padding: 1;
+        margin: 1 0;
+        display: none;
+    }
+    #tool_permission.visible {
+        display: block;
+    }
+    .permission-option {
+        height: 1;
+        padding: 0 1;
+    }
     #logo { align-horizontal: center; margin-bottom: 1; }
     #conversation {
         height: auto;
@@ -89,6 +106,8 @@ class MainApp(App):
         self.waiting_for_agent_response = False
         self.timer_active = False
         self.thinking_title = ""
+        self.last_chats = []  # Store the last fetched chat list for number-based selection
+        self.waiting_for_tool_permission = False  # Track when waiting for tool permission
 
     def compose(self) -> ComposeResult:
         with Container(id="main_container"):
@@ -99,6 +118,7 @@ class MainApp(App):
             yield StatusBar(id="status")
             with Container(id="input_area"):
                 yield self.suggestions
+                yield ToolPermissionWidget(id="tool_permission")
                 yield InputBox(id="input_box")
             yield CustomFooter(id="footer")
 
@@ -121,6 +141,7 @@ class MainApp(App):
             'on_finish': self._on_agent_finish,
             'on_error': self._on_agent_error,
             'on_thinking_title': self._on_thinking_title,
+            'on_tool_permission': self._on_tool_permission,
         }
         self.agent.register_callbacks(callbacks)
         
@@ -407,6 +428,81 @@ class MainApp(App):
             # Update just the text, preserving the elapsed seconds
             status_bar.update_status_text(f"Thinking: {title}")
 
+    def _on_tool_permission(self, tool_data: dict) -> None:
+        """Called when agent needs permission to execute a tool."""
+        tool = tool_data.get('tool', 'unknown')
+        args = tool_data.get('arguments', {})
+        conversation = self.query_one("#conversation")
+        
+        # Format tool information for display
+        display_names = {
+            "read_file": "ReadFile",
+            "list_directory": "ListDir",
+            "edit_file": "EditFile",
+            "write_file": "WriteFile",
+            "run_command": "RunCommand",
+            "current_path": "Current Path"
+        }
+        display = display_names.get(tool, tool)
+        
+        # Display tool request with arguments
+        conversation.write(f"[bold yellow]⚠ Tool Permission Required[/bold yellow]")
+        conversation.write(f"[bold]Tool:[/bold] [cyan]{display}[/cyan]")
+        
+        # Display arguments in a readable format
+        if args:
+            for key, value in args.items():
+                if key == 'command':
+                    conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
+                elif key == 'path':
+                    conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
+                else:
+                    conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
+        
+        conversation.write("")
+        
+        # Show the permission widget
+        permission_widget = self.query_one("#tool_permission")
+        permission_widget.add_class("visible")
+        permission_widget.reset()
+        
+        # Disable input box so it doesn't capture keyboard events
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+        
+        # Focus the permission widget
+        permission_widget.focus()
+        
+        self.waiting_for_tool_permission = True
+        self.call_after_refresh(self._scroll_to_bottom)
+    
+    def on_tool_permission_widget_selected(self, message: ToolPermissionWidget.Selected) -> None:
+        """Handle permission option selection."""
+        conversation = self.query_one("#conversation")
+        
+        # Hide the permission widget
+        permission_widget = self.query_one("#tool_permission")
+        permission_widget.remove_class("visible")
+        
+        # Display the choice
+        choice_text = {
+            'allow_once': 'Allow once',
+            'allow_session': 'Allow for this session',
+            'deny': 'Deny'
+        }.get(message.value, message.value)
+        
+        conversation.write(f"> (permission) {choice_text}")
+        
+        # Provide the permission decision to the agent
+        self.waiting_for_tool_permission = False
+        self.set_status_with_input("Thinking...")
+        self.agent.provide_tool_permission(message.value)
+        
+        # Focus back to input box
+        input_box = self.query_one("#input_box")
+        input_box.focus()
+        self.call_after_refresh(self._scroll_to_bottom)
+
     def handle_chats_command(self, conversation) -> None:
         """Handle the /chats command to list all chats."""
         if self.agent is None or self.agent.client is None:
@@ -437,24 +533,53 @@ class MainApp(App):
         """Display chat results in the UI thread."""
         if not chats:
             conversation.write("No chats found.")
+            self.last_chats = []
         else:
+            # Store the chat list for number-based selection
+            self.last_chats = chats
             conversation.write(f"Found {len(chats)} chat(s):")
-            for chat in chats:
+            conversation.write("")
+            for i, chat in enumerate(chats, 1):
                 chat_id = chat.get('id', 'N/A')
                 title = chat.get('title', 'Untitled')
-                conversation.write(f"  ID: {chat_id} | Title: {title}")
+                conversation.write(f"[bold cyan]{i}.[/bold cyan] [yellow]ID:[/yellow] [bold white]{chat_id}[/bold white]")
+                conversation.write(f"   [dim]Title:[/dim] {title}")
+                conversation.write("")
+            conversation.write("[dim]Use /change_chat <number or ID> to switch to a chat[/dim]")
         self._reset_loading_status()
+        # Focus the input box after completion
+        self.query_one("#input_box").focus()
 
     def _display_chats_error(self, conversation, error_msg) -> None:
         """Display error in the UI thread."""
         conversation.write(f"Error fetching chats: {error_msg}")
         self._reset_loading_status()
+        # Focus the input box after completion
+        self.query_one("#input_box").focus()
 
     def handle_change_chat_command(self, conversation, chat_id: str) -> None:
         """Handle the /change_chat command to switch to a different chat."""
         if self.agent is None or self.agent.client is None:
             conversation.write("Agent not initialized.")
             return
+        
+        # Check if chat_id is a number (for selection by index)
+        if chat_id.isdigit():
+            index = int(chat_id)
+            if not self.last_chats:
+                conversation.write("No chats loaded. Please run /chats first.")
+                self.set_status_with_input("Ready")
+                return
+            if index < 1 or index > len(self.last_chats):
+                conversation.write(f"Invalid number. Please enter a number between 1 and {len(self.last_chats)}.")
+                self.set_status_with_input("Ready")
+                return
+            # Get the actual chat ID from the stored list
+            chat_id = self.last_chats[index - 1].get('id')
+            if not chat_id:
+                conversation.write("Invalid chat data.")
+                self.set_status_with_input("Ready")
+                return
         
         # Set status to Loading with timer while changing chat (like Thinking)
         if not self.timer_active:
@@ -475,23 +600,30 @@ class MainApp(App):
             parent_message_id = self.agent.client.get_chat_parent_Id(chat_id)
             self.agent.parent_message_id = parent_message_id
             
-            with open('session_id.txt', 'w') as f:
-                f.write(parent_message_id)
+            
             
             self.call_from_thread(self._display_change_chat_result, conversation, chat_id, parent_message_id)
         except Exception as e:
+            with open("error.log",'w')as file:
+                
+                file.write(traceback.format_exc())
             self.call_from_thread(self._display_change_chat_error, conversation, str(e))
 
     def _display_change_chat_result(self, conversation, chat_id: str, parent_message_id: str) -> None:
         """Display change chat result in the UI thread."""
         conversation.write(f"Changed to chat: {chat_id}")
-        conversation.write(f"Parent message ID: {parent_message_id}")
+        if parent_message_id !=None:
+            conversation.write(f"Parent message ID: {parent_message_id}")
         self._reset_loading_status()
+        # Focus the input box after completion
+        self.query_one("#input_box").focus()
 
     def _display_change_chat_error(self, conversation, error_msg: str) -> None:
         """Display change chat error in the UI thread."""
         conversation.write(f"Error changing chat: {error_msg}")
         self._reset_loading_status()
+        # Focus the input box after completion
+        self.query_one("#input_box").focus()
 
     def _reset_loading_status(self) -> None:
         """Reset the loading status back to Ready."""
