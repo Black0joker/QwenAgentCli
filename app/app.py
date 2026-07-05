@@ -2,6 +2,7 @@ import os
 import threading
 from textual.app import App, ComposeResult
 from textual.containers import Container, VerticalScroll
+from textual.binding import Binding
 from .widgets.header import CustomHeader
 from .widgets.conversation import ConversationView
 from .widgets.input_box import InputBox
@@ -15,6 +16,10 @@ from app.command_defs import COMMANDS
 from .agent_wrapper import AgentWrapper
 import traceback
 class MainApp(App):
+    BINDINGS = [
+        Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
+    ]
+    
     CSS = """
     App {
         background: black;
@@ -713,6 +718,23 @@ class MainApp(App):
         
         # Refresh the footer to show the new mode
         self.query_one("#footer").refresh()
+
+    def action_toggle_permission(self) -> None:
+        """Toggle permission mode via Ctrl+Q shortcut."""
+        if self.agent is None:
+            return
+        
+        # Toggle the permission mode
+        current_mode = self.agent.permission_mode
+        new_mode = "auto" if current_mode == "read-only" else "read-only"
+        self.agent.permission_mode = new_mode
+        
+        conversation = self.query_one("#conversation")
+        conversation.write(f"[dim]Permission mode toggled: '{current_mode}' → '{new_mode}'[/dim]")
+        
+        # Refresh the footer to show the new permission mode
+        self.query_one("#footer").refresh()
+        self.call_after_refresh(self._scroll_to_bottom)
 
     def handle_permission_command(self, conversation) -> None:
         """Handle the /permission command to toggle between auto and read-only permission modes."""
