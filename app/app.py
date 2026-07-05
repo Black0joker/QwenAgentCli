@@ -1,6 +1,5 @@
-import asyncio,os
+import os
 import threading
-from rich.status import Status
 from textual.app import App, ComposeResult
 from textual.containers import Container, VerticalScroll
 from .widgets.header import CustomHeader
@@ -124,7 +123,7 @@ class MainApp(App):
 
     def on_mount(self) -> None:
         self.state.set_workspace(os.getcwd())
-        self.state.model="Qwen3.7-Plus"
+        self.state.model="qwen3.7-plus"
         conversation = self.query_one("#conversation")
         conversation.write("Welcome to the terminal UI!")
         conversation.write("Type a message or use /commands (e.g., /clear)")
@@ -169,7 +168,10 @@ class MainApp(App):
 
     def _display_init_success(self, conversation, session_id) -> None:
         """Display successful initialization in UI thread."""
-        conversation.write(f"Agent initialized successfully. Session ID: {session_id}")
+        if session_id:
+            conversation.write(f"Agent initialized successfully. Session ID: {session_id}")
+        else:
+            conversation.write("Agent initialized but no session ID returned.")
         self._reset_loading_status()
         self.query_one("#input_box").focus()
 
@@ -304,6 +306,9 @@ class MainApp(App):
             else:
                 new_model = parts[1]
                 self.state.set_model(new_model)
+                # Update the agent's model as well
+                if self.agent and self.agent.client:
+                    self.agent.update_model(new_model)
                 conversation.write(f"Model changed to: {new_model}")
                 self.query_one("#footer").refresh()
             self.set_status_with_input("Ready")
@@ -320,6 +325,9 @@ class MainApp(App):
                 self.handle_change_chat_command(conversation, chat_id)
         elif cmd == "change_mode":
             self.handle_change_mode_command(conversation)
+            self.set_status_with_input("Ready")
+        elif cmd == "permission":
+            self.handle_permission_command(conversation)
             self.set_status_with_input("Ready")
         else:
             conversation.write(f"Unknown command: {command}")
@@ -338,6 +346,7 @@ class MainApp(App):
         """Called when agent executes a tool."""
         tool = tool_data.get('tool', 'unknown')
         args = tool_data.get('arguments', {})
+        denied = tool_data.get('denied', False)
         conversation = self.query_one("#conversation")
         display_names = {
             "read_file": "ReadFile",
@@ -345,21 +354,28 @@ class MainApp(App):
             "edit_file": "EditFile",
             "write_file": "WriteFile",
             "run_command": "RunCommand",
-            "current_path":"Current Path"
+            "current_path": "CurrentPath",
+            "search_file": "SearchFile",
+            "ask_user": "AskUser",
+            "user_response": "UserResponse"
         }
         display = display_names.get(tool, tool)
-        if tool == "run_command":
-            msg = args.get('command', '')
-        elif tool in ["list_directory", "edit_file", "write_file", "read_file",'current_path']:
-            msg = args.get('path', '')
-        else:
-            msg = ""
-        check = "[green]✓[/green]"
-        if msg:
-            tool_msg = f"{check} [bold]{display}[/bold] {msg}"
+        
+        # Show different indicator for denied tools
+        check = "[red]✗[/red]" if denied else "[green]✓[/green]"
+        
+        # Format tool display
+        path = args.get('path', '')
+        if path:
+            tool_msg = f"{check} [bold]{display}[/bold] [dim]{path}[/dim]"
         else:
             tool_msg = f"{check} [bold]{display}[/bold]"
+        
+        if denied:
+            tool_msg += " [red](denied)[/red]"
+        
         conversation.write(tool_msg)
+        
         self.call_after_refresh(self._scroll_to_bottom)
 
     def _on_agent_status(self, status: str) -> None:
@@ -441,23 +457,62 @@ class MainApp(App):
             "edit_file": "EditFile",
             "write_file": "WriteFile",
             "run_command": "RunCommand",
-            "current_path": "Current Path"
+            "current_path": "CurrentPath",
+            "search_file": "SearchFile",
+            "ask_user": "AskUser",
+            "user_response": "UserResponse"
         }
         display = display_names.get(tool, tool)
         
-        # Display tool request with arguments
+        # Display header for all tools
         conversation.write(f"[bold yellow]⚠ Tool Permission Required[/bold yellow]")
         conversation.write(f"[bold]Tool:[/bold] [cyan]{display}[/cyan]")
         
-        # Display arguments in a readable format
+        # Special formatting for edit_file and write_file to show code beautifully
+        # if tool in ['edit_file', 'write_file']:
+        #     path = args.get('path', '')
+        #     conversation.write(f"  [dim]File:[/dim] [bold white]{path}[/bold white]")
+        #     conversation.write("")
+            
+        #     if tool == 'edit_file':
+        #         search_content = args.get('search', '')
+        #         replace_content = args.get('replace', '')
+                
+        #         # Split content into lines
+        #         old_lines = search_content.split('\n') if search_content else []
+        #         new_lines = replace_content.split('\n') if replace_content else []
+                
+        #         # Show removed lines (old content) with line numbers
+        #         if old_lines:
+        #             for i, line in enumerate(old_lines, 1):
+        #                 line_display = f"  [dim]{i:3d}[/dim] [red]- {line}[/red]"
+        #                 conversation.write(line_display)
+                
+        #         # Add separator
+        #         conversation.write("  [dim]      ────────────────────────────────────────[/dim]")
+                
+        #         # Show added lines (new content) with line numbers
+        #         if new_lines:
+        #             for i, line in enumerate(new_lines, 1):
+        #                 line_display = f"  [dim]{i:3d}[/dim] [green]+ {line}[/green]"
+        #                 conversation.write(line_display)
+            
+        #     elif tool == 'write_file':
+        #         content = args.get('content', '')
+                
+        #         # Show file content with line numbers
+        #         if content:
+        #             lines = content.split('\n')
+        #             for i, line in enumerate(lines, 1):
+        #                 line_display = f"  [dim]{i:3d}[/dim] [white]{line}[/white]"
+        #                 conversation.write(line_display)
+        #         else:
+        #             conversation.write("  [dim](empty file)[/dim]")
+        # else:
+        #     # Display arguments for other tools (header already shown above)
         if args:
             for key, value in args.items():
-                if key == 'command':
-                    conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
-                elif key == 'path':
-                    conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
-                else:
-                    conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
+                conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
         
         conversation.write("")
         
@@ -524,7 +579,8 @@ class MainApp(App):
     def _fetch_and_display_chats(self, conversation) -> None:
         """Worker function to fetch chats in background thread."""
         try:
-            chats = self.agent.client.fetch_chats()
+            result = self.agent.client.fetch_chats()
+            chats = result
             self.call_from_thread(self._display_chats_result, conversation, chats)
         except Exception as e:
             self.call_from_thread(self._display_chats_error, conversation, str(e))
@@ -600,13 +656,15 @@ class MainApp(App):
             parent_message_id = self.agent.client.get_chat_parent_Id(chat_id)
             self.agent.parent_message_id = parent_message_id
             
-            
-            
             self.call_from_thread(self._display_change_chat_result, conversation, chat_id, parent_message_id)
         except Exception as e:
-            with open("error.log",'w')as file:
-                
-                file.write(traceback.format_exc())
+            try:
+                with open("error.log", 'w', encoding='utf-8') as file:
+                    file.write(traceback.format_exc())
+            except Exception as log_error:
+                # If we can't write to error.log, just log the original error
+                import sys
+                print(f"Failed to write error log: {log_error}", file=sys.stderr)
             self.call_from_thread(self._display_change_chat_error, conversation, str(e))
 
     def _display_change_chat_result(self, conversation, chat_id: str, parent_message_id: str) -> None:
@@ -632,8 +690,12 @@ class MainApp(App):
 
     def handle_change_mode_command(self, conversation) -> None:
         """Handle the /change_mode command to toggle between thinking and normal mode."""
-        if self.agent is None or self.agent.client is None:
+        if self.agent is None:
             conversation.write("Agent not initialized.")
+            return
+        
+        if self.agent.client is None:
+            conversation.write("Agent client not initialized. Cannot change mode.")
             return
         
         # Toggle the mode
@@ -644,6 +706,22 @@ class MainApp(App):
         conversation.write(f"Mode changed from '{current_mode}' to '{new_mode}'")
         
         # Refresh the footer to show the new mode
+        self.query_one("#footer").refresh()
+
+    def handle_permission_command(self, conversation) -> None:
+        """Handle the /permission command to toggle between auto and read-only permission modes."""
+        if self.agent is None:
+            conversation.write("Agent not initialized.")
+            return
+        
+        # Toggle the permission mode
+        current_mode = self.agent.permission_mode
+        new_mode = "auto" if current_mode == "read-only" else "read-only"
+        self.agent.permission_mode = new_mode
+        
+        conversation.write(f"Permission mode changed from '{current_mode}' to '{new_mode}'")
+        
+        # Refresh the footer to show the new permission mode
         self.query_one("#footer").refresh()
 
     def _scroll_to_bottom(self) -> None:

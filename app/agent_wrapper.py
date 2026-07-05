@@ -2,7 +2,7 @@ import sys
 import os
 import json
 import asyncio
-import threading
+import threading,requests
 from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
@@ -26,6 +26,7 @@ class AgentWrapper:
         self._lock = threading.Lock()
         self._running = False
         self.thread = None
+        self.system_prompt = None
         self.callbacks = {}
         self.pending_response = None
         self.response_event = threading.Event()
@@ -33,8 +34,23 @@ class AgentWrapper:
         # Tool permission tracking
         # Pre-allowed tools that don't require permission (read-only operations)
         self.allowed_tools_session = {'current_path', 'list_directory', 'read_file'}
+        self._allowed_tools_lock = threading.Lock()  # Lock for thread-safe access to allowed_tools_session
         self.pending_tool_permission = None
         self.tool_permission_event = threading.Event()
+        # Permission mode: "auto" (all tools allowed) or "read-only" (only read-only tools allowed, others ask permission)
+        self.permission_mode = "read-only"
+        # Additional lock for pending data to ensure thread safety
+        self._pending_lock = threading.Lock()
+    
+    def _get_allowed_tools(self):
+        """Thread-safe getter for allowed_tools_session."""
+        with self._allowed_tools_lock:
+            return set(self.allowed_tools_session)
+    
+    def _add_allowed_tool(self, tool: str):
+        """Thread-safe adder for allowed_tools_session."""
+        with self._allowed_tools_lock:
+            self.allowed_tools_session.add(tool)
     
     @property
     def running(self):
@@ -49,16 +65,60 @@ class AgentWrapper:
     def initialize(self):
         """Initialize the agent client and session."""
         try:
+            # Step 1: Create client
+            Logger.info("Creating agent client...")
             self.client = create_client()
-            # Use the system.md from the agent directory
+            
+            # Step 2: Load system prompt
+            Logger.info("Loading system prompt...")
+            agent_dir = Path(__file__).parent / 'agent'
+            system_prompt_path = agent_dir / 'system_quen.md'
+            
+            if not system_prompt_path.exists():
+                Logger.error(f"System prompt not found at: {system_prompt_path}")
+                return False
+            
+            self.system_prompt = load_system_prompt(str(system_prompt_path))
+            
+            # Step 3: Create chat session
+            Logger.info("Creating chat session...")
             self.session_id = self.client.create_chat()
             
+            if not self.session_id:
+                Logger.error("Failed to create chat session - no session ID returned")
+                return False
             
+            # Step 4: Send system prompt
+            Logger.info("Sending system prompt...")
+            response = self.client.send_prompt(self.system_prompt, self.session_id)
             
+            if not response:
+                Logger.error("No response received from system prompt")
+                return False
+            
+            actions = stream_events(response)
+
+            for action in actions:
+                if action['type'] == 'response_id':
+                    self.parent_message_id = action['value']
+                    break
+
             Logger.success(f"Agent initialized with session: {self.session_id}")
             return True
+            
+        except requests.exceptions.RequestException as e:
+            Logger.error(f"Network error during initialization: {e}")
+            return False
+        except FileNotFoundError as e:
+            Logger.error(f"File not found during initialization: {e}")
+            return False
+        except KeyError as e:
+            Logger.error(f"Missing expected data in API response: {e}")
+            return False
         except Exception as e:
-            Logger.error(f"Agent initialization failed: {e}")
+            Logger.error(f"Unexpected error during initialization: {e}")
+            import traceback
+            Logger.error(traceback.format_exc())
             return False
     
     def register_callbacks(self, callbacks: Dict[str, Callable]):
@@ -107,8 +167,9 @@ class AgentWrapper:
             self.running = False
             self._call_callback('on_status', 'finished')
     
-    def _run_agent_loop(self, prompt: str):
-        """Main agent loop - adapted from agent/main.py"""
+    def _run_agent_loop(self, initial_prompt: str):
+        """Main agent loop - uses iteration instead of recursion to avoid stack overflow."""
+        prompt = initial_prompt
         
         while True:
             try:
@@ -133,8 +194,6 @@ class AgentWrapper:
                 
                 elif action['type'] == 'status':
                     status = action['value']
-                    # if status not in ['finished','waiting']:
-                        
                     self._call_callback('on_status', status)
                     continue
                 
@@ -162,13 +221,24 @@ class AgentWrapper:
                         tool = action['value']['tool']
                         args = action['value']['arguments']
                         
-                        # Check if tool needs permission
-                        if tool not in self.allowed_tools_session:
-                            # Ask for permission
+                        # Check permission mode
+                        if self.permission_mode == "auto":
+                            # Auto mode: allow all tools without permission
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args})
+                            result = execute_tool(tool, args)
+                            results.append(result)
+                        elif tool not in self._get_allowed_tools():
+                            # Read-only mode: ask for permission for non-read-only tools
                             self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
                             
                             # Wait for user response
                             permission = self._wait_for_tool_permission()
+                            
+                            # Validate permission value
+                            valid_permissions = ['allow_once', 'allow_session', 'deny']
+                            if permission not in valid_permissions:
+                                Logger.warn(f"Invalid permission value '{permission}', defaulting to 'deny'")
+                                permission = 'deny'
                             
                             if permission == 'allow_once':
                                 # Execute the tool
@@ -176,13 +246,14 @@ class AgentWrapper:
                                 result = execute_tool(tool, args)
                                 results.append(result)
                             elif permission == 'allow_session':
-                                # Add to allowed tools and execute
-                                self.allowed_tools_session.add(tool)
+                                # Add to allowed tools and execute (thread-safe)
+                                self._add_allowed_tool(tool)
                                 self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                                 result = execute_tool(tool, args)
                                 results.append(result)
                             elif permission == 'deny':
-                                # Don't execute, return error message
+                                # Show the tool was denied in the UI
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'denied': True})
                                 result = {'error': 'Tool execution denied by user'}
                                 results.append(result)
                         else:
@@ -191,8 +262,8 @@ class AgentWrapper:
                             result = execute_tool(tool, args)
                             results.append(result)
                         
-                        # Prepare the next prompt with tool output
-                        prompt = f"Tool output:\n{json.dumps(results)}"
+                        # Prepare the next prompt with ONLY the latest tool output
+                        prompt = f"Tool output:\n{json.dumps([result])}"
                         continue
                     
                     elif status == 'waiting':
@@ -211,44 +282,61 @@ class AgentWrapper:
                                 self._call_callback('on_finish', 'Agent cancelled')
                                 return
                             
-                            # Continue with user response
-                            self._run_agent_loop(user_response)
+                            # Continue with user response (loop back instead of recursing)
+                            prompt = user_response
+                            results = []  # Reset results for new conversation turn
+                            break
+                        else:
+                            # Unknown waiting state - log and exit to prevent infinite loop
+                            Logger.warn(f"Unknown waiting state with tool: {action['value']['tool']}")
+                            self._call_callback('on_error', f"Unexpected agent state: {status}")
                             return
+                    else:
+                        # Unknown status - log and exit to prevent infinite loop
+                        Logger.warn(f"Unknown status received: {status}")
+                        self._call_callback('on_error', f"Unexpected agent status: {status}")
+                        return
                         
                 
     
     def _wait_for_response(self) -> Optional[str]:
         """Wait for the user to provide a response to the agent's question."""
-        self.response_event.clear()
-        self.pending_response = None
+        with self._pending_lock:
+            self.response_event.clear()
+            self.pending_response = None
         
         # Wait for response (with timeout)
         if not self.response_event.wait(timeout=self.response_timeout):
             self._call_callback('on_error', f'Timeout waiting for user response ({self.response_timeout}s)')
             return None
         
-        return self.pending_response
+        with self._pending_lock:
+            return self.pending_response
     
     def provide_response(self, response: str):
         """Provide a response to the agent's question from the UI."""
-        self.pending_response = response
+        with self._pending_lock:
+            self.pending_response = response
         self.response_event.set()
     
     def _wait_for_tool_permission(self) -> Optional[str]:
         """Wait for the user to provide permission for tool execution."""
-        self.tool_permission_event.clear()
-        self.pending_tool_permission = None
+        with self._pending_lock:
+            self.tool_permission_event.clear()
+            self.pending_tool_permission = None
         
         # Wait for response (with timeout)
         if not self.tool_permission_event.wait(timeout=self.response_timeout):
             self._call_callback('on_error', f'Timeout waiting for tool permission ({self.response_timeout}s)')
             return 'deny'
         
-        return self.pending_tool_permission
+        with self._pending_lock:
+            return self.pending_tool_permission
     
     def provide_tool_permission(self, permission: str):
         """Provide permission decision for tool execution from the UI."""
-        self.pending_tool_permission = permission
+        with self._pending_lock:
+            self.pending_tool_permission = permission
         self.tool_permission_event.set()
     
     def _call_callback(self, name: str, data: Any):
@@ -265,7 +353,16 @@ class AgentWrapper:
         """Cancel the running agent."""
         if self.running:
             # Signal cancellation by providing a None response
-            self.pending_response = None
+            with self._pending_lock:
+                self.pending_response = None
             self.response_event.set()
             self.running = False
             Logger.info("Agent cancelled")
+    
+    def update_model(self, model_name: str):
+        """Update the model used by the agent."""
+        if self.client:
+            self.client.model = model_name
+            Logger.info(f"Agent model updated to: {model_name}")
+            return True
+        return False

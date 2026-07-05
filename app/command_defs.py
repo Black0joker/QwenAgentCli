@@ -5,6 +5,11 @@ class Command:
     name: str
     description: str
     requires_arguments: bool = False
+    
+    def __post_init__(self):
+        """Validate that command name starts with '/'."""
+        if not self.name.startswith('/'):
+            raise ValueError(f"Command name must start with '/': {self.name}")
 
 COMMANDS = [
     Command("/clear", "Clear the conversation"),
@@ -16,4 +21,5 @@ COMMANDS = [
     Command("/chats", "List all chats"),
     Command("/change_chat", "Change to a different chat (use number or ID)", requires_arguments=True),
     Command("/change_mode", "Toggle mode between thinking and normal"),
+    Command("/permission", "Toggle permission mode between auto and read-only"),
 ]

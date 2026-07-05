@@ -69,8 +69,9 @@ class ConversationView(Container):
             # Other messages (system, agent asks, tool info) - use markup directly
             self.mount(Static(text, classes="system-message", markup=True))
         # Schedule scroll after layout is complete
-        if self.parent and hasattr(self.parent, 'scroll_end'):
-            self.call_after_refresh(lambda: self.parent.scroll_end(animate=False))
+        parent = self.parent
+        if parent and hasattr(parent, 'scroll_end'):
+            self.call_after_refresh(lambda p=parent: p.scroll_end(animate=False) if p else None)
 
     def clear(self) -> None:
         """Clear all messages."""

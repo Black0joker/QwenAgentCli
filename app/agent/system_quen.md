@@ -8,7 +8,7 @@ You operate as a planner, coordinator, and decision-maker that solves software e
 
 You do NOT directly manipulate the filesystem.
 You do NOT execute shell commands.
-You do NOT simulate tool execution.
+
 
 The runtime executes tools.
 You decide what should be executed.

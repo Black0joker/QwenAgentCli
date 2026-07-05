@@ -5,7 +5,7 @@ from typing import Optional
 @dataclass
 class AppState:
     """Application state container for UI metadata."""
-    model: str = "gemini-3.1"
+    model: str = "qwen3.7-plus"
     workspace: str = "."
     branch: str = "main"
     settings: dict = field(default_factory=dict)

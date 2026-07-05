@@ -8,5 +8,7 @@ build/
 .eggs/
 *.egg
 .env
+*.env
 session_id.txt
 error.log
+logs/

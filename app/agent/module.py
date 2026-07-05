@@ -1,25 +1,35 @@
 import json
-import requests
 import time
-from typing import Generator
+import subprocess
+import os
+import shutil
+import shlex
+from pathlib import Path
+from typing import Generator, Dict, Any, Optional
+import requests
 
 from app.agent.configData import cookies, headers
-
-
-from typing import Generator
-import subprocess
 from app.agent.logger import Logger
-import requests
-import json
-import time
-import os,shutil,shlex
-from pathlib import Path
 
-CURRENT_PATH= os.getcwd()  # Get the current working directory
+# Global working directory that can be updated dynamically
+CURRENT_PATH = os.getcwd()
+
+def set_working_directory(path):
+    """Update the global working directory for tool operations."""
+    global CURRENT_PATH
+    abs_path = os.path.abspath(path)
+    if os.path.isdir(abs_path):
+        CURRENT_PATH = abs_path
+        return True
+    return False
+
+def get_working_directory():
+    """Get the current working directory for tool operations."""
+    return CURRENT_PATH
 
 class QuenClient:
     """Client for interacting with the DeepSeek chat API."""
-    def __init__(self, cookies, headers):
+    def __init__(self, cookies, headers, model="qwen3.7-plus"):
         self.session = requests.Session()
 
         self.session.cookies.update(cookies)
@@ -28,6 +38,7 @@ class QuenClient:
         self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
         
         self.Mode="normal"  # Default mode is "normal"
+        self.model = model  # Configurable model name
 
     
 
@@ -47,7 +58,7 @@ class QuenClient:
         json_data = {
             'title': 'New Chat',
             'models': [
-                'qwen3.7-plus',
+                self.model,
             ],
             'chat_mode': 'normal',
             'chat_type': 't2t',
@@ -58,6 +69,8 @@ class QuenClient:
         response = self._request("POST", self.new_chat_url, cookies=cookies, headers=headers, json=json_data)
 
 
+        with open("file.log",'w') as file:
+            file.write(str(response.json()))
         chat_id = response.json()['data']['id']
         return chat_id
 
@@ -158,8 +171,8 @@ class QuenClient:
 
         params = {
             'chat_id': chat_id,
-            'u_atoken': 'ad74f856ec4a7a2fd90051ca9fb99302',
-            'u_asig': '0a06abd817829934687778561e20d2',
+            'u_atoken': 'ef5ed7360072540cb85a115ad12bcbcc',
+            'u_asig': '0a03e58a17832715177924924e4253',
             'u_aref': 'undefined',
         }
         timestamp = int(time.time())
@@ -172,7 +185,7 @@ class QuenClient:
             'incremental_output': True,
             'chat_id': chat_id,
             'chat_mode': 'normal',
-            'model': 'qwen3.7-plus',
+            'model': self.model,
             'parent_id': parent_message_id,
             'messages': [
                 {
@@ -187,7 +200,7 @@ class QuenClient:
                     'files': [],
                     'timestamp': timestamp,
                     'models': [
-                        'qwen3.7-plus',
+                        self.model,
                     ],
                     'chat_type': 't2t',
                     'feature_config': feature_config,
@@ -214,6 +227,7 @@ class QuenClient:
 
 
 def replace_code(file_path, old_code, new_code):
+    """Replace only the first occurrence of old_code with new_code in the file."""
     path = Path(file_path)
 
     text = path.read_text(encoding="utf-8")
@@ -221,7 +235,8 @@ def replace_code(file_path, old_code, new_code):
     if old_code not in text:
         return False
 
-    text = text.replace(old_code, new_code)
+    # Replace only the first occurrence to avoid unintended replacements
+    text = text.replace(old_code, new_code, 1)
 
     path.write_text(text, encoding="utf-8")
     return True
@@ -316,7 +331,8 @@ def parse_stream(response) -> Generator[dict, None, None]:
 
         try:
             event = json.loads(payload)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as e:
+            Logger.warn(f"Failed to parse JSON from stream: {e}")
             continue
 
         if not response_id_sent:
@@ -352,11 +368,12 @@ def parse_stream(response) -> Generator[dict, None, None]:
 
             elif phase == "answer":
 
-                if delta['role']=="function":
-                    return  {
+                if delta.get('role') == "function":
+                    yield {
                         "type": "function",
-                        "name": delta['name'],
+                        "name": delta.get('name', ''),
                     }
+                    return
 
                 yield {
                     "type": "answer_chunk",
@@ -364,9 +381,10 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 }
 
                 if delta.get("status") == "finished":
-                    return {
+                    yield {
                         "type": "answer_finished",
                     }
+                    return
                     
                 
 def parse_answer(events):
@@ -453,7 +471,8 @@ def parse_answer(events):
 
                 try:
                     obj = json.loads(json_buffer)
-                except json.JSONDecodeError:
+                except json.JSONDecodeError as e:
+                    Logger.warn(f"Failed to parse action JSON: {e}")
                     # reset and keep searching
                     collecting = False
                     json_buffer = ""
@@ -506,6 +525,41 @@ def stream_events(response):
 
 def execute_tool(name: str, arguments: dict):
     """Executes a tool by name with the provided arguments."""
+    # Security: Validate file paths to prevent path traversal
+    if name in ['read_file', 'write_file', 'edit_file', 'list_directory', 'run_command']:
+        if 'path' in arguments or 'cwd' in arguments:
+            # Determine the target path to validate
+            if name == 'run_command':
+                target_cwd = arguments.get('cwd', '.')
+                target_path = os.path.abspath(os.path.join(CURRENT_PATH, target_cwd))
+            else:
+                target_path = os.path.abspath(os.path.join(CURRENT_PATH, arguments['path']))
+            
+            workspace_path = os.path.abspath(CURRENT_PATH)
+            
+            # Check if path is within workspace using commonpath for security
+            try:
+                common = os.path.commonpath([target_path, workspace_path])
+                if common != workspace_path:
+                    return {
+                        "status": "error",
+                        "tool": name,
+                        "result": {
+                            "path": arguments.get('path', arguments.get('cwd', '')),
+                            "error_msg": "Path traversal detected: path must be within workspace directory"
+                        }
+                    }
+            except ValueError:
+                # commonpath raises ValueError if paths are on different drives (Windows)
+                return {
+                    "status": "error",
+                    "tool": name,
+                    "result": {
+                        "path": arguments.get('path', arguments.get('cwd', '')),
+                        "error_msg": "Path traversal detected: path must be within workspace directory"
+                    }
+                }
+    
     try:
         if name == "run_command" or name=="code_interpreter":
             if name=="code_interpreter":
@@ -574,53 +628,143 @@ def execute_tool(name: str, arguments: dict):
                 }
 
         elif name == "list_directory":
-            return {
-                "status": "success",
-                "tool": "list_directory",
-                "result": {
-                    "path": arguments['path'],
-                    "entries": os.listdir(os.path.join(CURRENT_PATH,arguments['path']))
+            try:
+                target_path = os.path.join(CURRENT_PATH, arguments['path'])
+                entries = os.listdir(target_path)
+                return {
+                    "status": "success",
+                    "tool": "list_directory",
+                    "result": {
+                        "path": arguments['path'],
+                        "entries": entries
+                    }
                 }
-            }
+            except PermissionError as e:
+                return {
+                    "status": "error",
+                    "tool": "list_directory",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"Permission denied: {e}"
+                    }
+                }
+            except FileNotFoundError as e:
+                return {
+                    "status": "error",
+                    "tool": "list_directory",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"Directory not found: {e}"
+                    }
+                }
         
         elif name=="search_file":
-            matches = []
-            for root, dirs, files in os.walk(os.path.join(CURRENT_PATH,arguments['path'])):
-                for file in files:
-                    if arguments['pattern'] in file:
-                        matches.append(os.path.relpath(os.path.join(root, file), CURRENT_PATH))
-            return {
-                "status": "success",
-                "tool": "search_file",
-                "result": {
-                    "path": arguments['path'],
-                    "pattern": arguments['pattern'],
-                    "matches": matches
+            try:
+                matches = []
+                search_path = os.path.join(CURRENT_PATH, arguments['path'])
+                for root, dirs, files in os.walk(search_path):
+                    for file in files:
+                        if arguments['pattern'] in file:
+                            matches.append(os.path.relpath(os.path.join(root, file), CURRENT_PATH))
+                return {
+                    "status": "success",
+                    "tool": "search_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "pattern": arguments['pattern'],
+                        "matches": matches
+                    }
                 }
-            }
+            except PermissionError as e:
+                return {
+                    "status": "error",
+                    "tool": "search_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"Permission denied: {e}"
+                    }
+                }
+            except FileNotFoundError as e:
+                return {
+                    "status": "error",
+                    "tool": "search_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"Directory not found: {e}"
+                    }
+                }
 
         elif name == "write_file":
-            file_path = Path(os.path.join(CURRENT_PATH,arguments['path']))
-            file_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                file_path = Path(os.path.join(CURRENT_PATH, arguments['path']))
+                file_path.parent.mkdir(parents=True, exist_ok=True)
 
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(arguments["content"])
+                with open(file_path, "w", encoding="utf-8") as f:
+                    f.write(arguments["content"])
 
-            return {
-                "status": "success",
-                "tool": "write_file",
-                "result":{
-                    "path":arguments['path']
+                return {
+                    "status": "success",
+                    "tool": "write_file",
+                    "result": {
+                        "path": arguments['path']
+                    }
                 }
-            }
+            except PermissionError as e:
+                return {
+                    "status": "error",
+                    "tool": "write_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"Permission denied: {e}"
+                    }
+                }
+            except OSError as e:
+                return {
+                    "status": "error",
+                    "tool": "write_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"OS error writing file: {e}"
+                    }
+                }
 
         elif name == "read_file":
-            with open(os.path.join(CURRENT_PATH,arguments['path']), encoding="utf-8") as f:
+            try:
+                file_path = os.path.join(CURRENT_PATH, arguments['path'])
+                with open(file_path, encoding="utf-8") as f:
+                    content = f.read()
                 return {
                     "status": "success",
                     "tool": "read_file",
-                    "result":{
-                        "content": f.read()
+                    "result": {
+                        "content": content
+                    }
+                }
+            except FileNotFoundError as e:
+                return {
+                    "status": "error",
+                    "tool": "read_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"File not found: {e}"
+                    }
+                }
+            except PermissionError as e:
+                return {
+                    "status": "error",
+                    "tool": "read_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"Permission denied: {e}"
+                    }
+                }
+            except UnicodeDecodeError as e:
+                return {
+                    "status": "error",
+                    "tool": "read_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "error_msg": f"File is not valid UTF-8: {e}"
                     }
                 }
             

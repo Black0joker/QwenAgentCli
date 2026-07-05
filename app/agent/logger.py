@@ -9,7 +9,7 @@ class Logger:
     YELLOW = "\033[93m"
     RED = "\033[91m"
 
-    LOG_FILE = Path("logs") / "agent.log"
+    LOG_FILE = Path(__file__).parent.parent.parent / "logs" / "agent.log"
 
     @staticmethod
     def _timestamp():
@@ -17,10 +17,13 @@ class Logger:
 
     @staticmethod
     def _write(level: str, message: str):
-        Logger.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-
-        with Logger.LOG_FILE.open("a", encoding="utf-8") as f:
-            f.write(f"[{Logger._timestamp()}] [{level}] {message}\n")
+        try:
+            Logger.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with Logger.LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(f"[{Logger._timestamp()}] [{level}] {message}\n")
+        except Exception as e:
+            # Fallback to stderr if logging fails
+            print(f"[LOG ERROR] Could not write to log file: {e}")
 
     @staticmethod
     def info(message):
@@ -50,7 +53,10 @@ class Logger:
             "edit_file": "EditFile",
             "write_file": "WriteFile",
             "run_command": "RunCommand",
-            'current_path':"Current Path"
+            'current_path': "CurrentPath",
+            'search_file': "SearchFile",
+            'ask_user': "AskUser",
+            'user_response': "UserResponse"
         }
 
         display = display_names.get(tool_name, tool_name)
