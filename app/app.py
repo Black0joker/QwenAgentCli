@@ -363,10 +363,15 @@ class MainApp(App):
         
         # Show different indicator for denied tools
         check = "[red]✗[/red]" if denied else "[green]✓[/green]"
-        if tool=="run_command":
-            path=args['command']
-        # Format tool display
-        path = args.get('path', '')
+        
+        # Determine path/command to display
+        if tool == "run_command":
+            path = args.get('command', '')
+        elif tool in ["list_directory", "read_file", "current_path"]:
+            path = args.get('path', '')
+        else:
+            path = args.get('path', '')
+        
         if path:
             tool_msg = f"{check} [bold]{display}[/bold] [dim]{path}[/dim]"
         else:
