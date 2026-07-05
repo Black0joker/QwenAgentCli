@@ -38,7 +38,7 @@ class AgentWrapper:
         self.pending_tool_permission = None
         self.tool_permission_event = threading.Event()
         # Permission mode: "auto" (all tools allowed) or "read-only" (only read-only tools allowed, others ask permission)
-        self.permission_mode = "read-only"
+        self.permission_mode = "auto"
         # Additional lock for pending data to ensure thread safety
         self._pending_lock = threading.Lock()
     
@@ -70,15 +70,15 @@ class AgentWrapper:
             self.client = create_client()
             
             # Step 2: Load system prompt
-            Logger.info("Loading system prompt...")
-            agent_dir = Path(__file__).parent / 'agent'
-            system_prompt_path = agent_dir / 'system_quen.md'
+            # Logger.info("Loading system prompt...")
+            # agent_dir = Path(__file__).parent / 'agent'
+            # system_prompt_path = agent_dir / 'system_quen.md'
             
-            if not system_prompt_path.exists():
-                Logger.error(f"System prompt not found at: {system_prompt_path}")
-                return False
+            # if not system_prompt_path.exists():
+            #     Logger.error(f"System prompt not found at: {system_prompt_path}")
+            #     return False
             
-            self.system_prompt = load_system_prompt(str(system_prompt_path))
+            # self.system_prompt = load_system_prompt(str(system_prompt_path))
             
             # Step 3: Create chat session
             Logger.info("Creating chat session...")
@@ -89,19 +89,19 @@ class AgentWrapper:
                 return False
             
             # Step 4: Send system prompt
-            Logger.info("Sending system prompt...")
-            response = self.client.send_prompt(self.system_prompt, self.session_id)
+            # Logger.info("Sending system prompt...")
+            # response = self.client.send_prompt(self.system_prompt, self.session_id)
             
-            if not response:
-                Logger.error("No response received from system prompt")
-                return False
+            # if not response:
+            #     Logger.error("No response received from system prompt")
+            #     return False
             
-            actions = stream_events(response)
+            # actions = stream_events(response)
 
-            for action in actions:
-                if action['type'] == 'response_id':
-                    self.parent_message_id = action['value']
-                    break
+            # for action in actions:
+            #     if action['type'] == 'response_id':
+            #         self.parent_message_id = action['value']
+            #         break
 
             Logger.success(f"Agent initialized with session: {self.session_id}")
             return True
@@ -271,21 +271,21 @@ class AgentWrapper:
                             question = action['value']['arguments'].get('question', '')
                             
                             # Ask the user via callback
-                            self._call_callback('on_question', question)
-                            self._call_callback('on_status', status)
+                            self._call_callback('on_finish', question)
+                            self._call_callback('on_status', 'finished')
                             
                             # Wait for user response
-                            user_response = self._wait_for_response()
+                            # user_response = self._wait_for_response()
                             
-                            if user_response is None:
-                                # User canceled or error
-                                self._call_callback('on_finish', 'Agent cancelled')
-                                return
+                            # if user_response is None:
+                            #     # User canceled or error
+                            #     self._call_callback('on_finish', 'Agent cancelled')
+                            #     return
                             
-                            # Continue with user response (loop back instead of recursing)
-                            prompt = user_response
-                            results = []  # Reset results for new conversation turn
-                            break
+                            # # Continue with user response (loop back instead of recursing)
+                            # prompt = user_response
+                            # results = []  # Reset results for new conversation turn
+                            return
                         else:
                             # Unknown waiting state - log and exit to prevent infinite loop
                             Logger.warn(f"Unknown waiting state with tool: {action['value']['tool']}")

@@ -141,7 +141,7 @@ class MainApp(App):
             'on_message': self._on_agent_message,
             'on_tool': self._on_agent_tool,
             'on_status': self._on_agent_status,
-            'on_question': self._on_agent_question,
+            # 'on_question': self._on_agent_question,
             'on_finish': self._on_agent_finish,
             'on_error': self._on_agent_error,
             'on_thinking_title': self._on_thinking_title,
@@ -328,9 +328,6 @@ class MainApp(App):
             else:
                 chat_id = parts[1]
                 self.handle_change_chat_command(conversation, chat_id)
-        elif cmd == "change_mode":
-            self.handle_change_mode_command(conversation)
-            self.set_status_with_input("Ready")
         elif cmd == "permission":
             self.handle_permission_command(conversation)
             self.set_status_with_input("Ready")
@@ -408,15 +405,15 @@ class MainApp(App):
             status_bar = self.query_one("#status")
             status_bar.set_status(status)
 
-    def _on_agent_question(self, question: str) -> None:
-        """Called when agent asks a question."""
-        conversation = self.query_one("#conversation")
-        conversation.write(f"[white]Agent asks: {question}[/white]")
-        self.waiting_for_agent_response = True
-        input_box = self.query_one("#input_box")
-        input_box.disabled = False
-        input_box.focus()
-        self.call_after_refresh(self._scroll_to_bottom)
+    # def _on_agent_question(self, question: str) -> None:
+    #     """Called when agent asks a question."""
+    #     conversation = self.query_one("#conversation")
+    #     conversation.write(f"[white]Agent asks: {question}[/white]")
+    #     self.waiting_for_agent_response = True
+    #     input_box = self.query_one("#input_box")
+    #     input_box.disabled = False
+    #     input_box.focus()
+    #     self.call_after_refresh(self._scroll_to_bottom)
 
     def _on_agent_finish(self, message: str) -> None:
         """Called when agent finishes."""
@@ -699,25 +696,7 @@ class MainApp(App):
         self.timer_active = False
         self.set_status_with_input("Ready")
 
-    def handle_change_mode_command(self, conversation) -> None:
-        """Handle the /change_mode command to toggle between thinking and normal mode."""
-        if self.agent is None:
-            conversation.write("Agent not initialized.")
-            return
-        
-        if self.agent.client is None:
-            conversation.write("Agent client not initialized. Cannot change mode.")
-            return
-        
-        # Toggle the mode
-        current_mode = self.agent.client.Mode
-        new_mode = "thinking" if current_mode == "normal" else "normal"
-        self.agent.client.Mode = new_mode
-        
-        conversation.write(f"Mode changed from '{current_mode}' to '{new_mode}'")
-        
-        # Refresh the footer to show the new mode
-        self.query_one("#footer").refresh()
+    
 
     def action_toggle_permission(self) -> None:
         """Toggle permission mode via Ctrl+Q shortcut."""
@@ -729,8 +708,8 @@ class MainApp(App):
         new_mode = "auto" if current_mode == "read-only" else "read-only"
         self.agent.permission_mode = new_mode
         
-        conversation = self.query_one("#conversation")
-        conversation.write(f"[dim]Permission mode toggled: '{current_mode}' → '{new_mode}'[/dim]")
+        # conversation = self.query_one("#conversation")
+        # conversation.write(f"[dim]Permission mode toggled: '{current_mode}' → '{new_mode}'[/dim]")
         
         # Refresh the footer to show the new permission mode
         self.query_one("#footer").refresh()

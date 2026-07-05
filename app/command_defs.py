@@ -20,6 +20,5 @@ COMMANDS = [
     Command("/quit", "Exit the application"),
     Command("/chats", "List all chats"),
     Command("/change_chat", "Change to a different chat (use number or ID)", requires_arguments=True),
-    Command("/change_mode", "Toggle mode between thinking and normal"),
     Command("/permission", "Toggle permission mode between auto and read-only"),
 ]
