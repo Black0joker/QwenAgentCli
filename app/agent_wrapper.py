@@ -173,13 +173,17 @@ class AgentWrapper:
         
         while True:
             try:
-                self._call_callback('on_status', 'running')
+                if prompt!=initial_prompt:
+                    self._call_callback('on_status', 'Sending Results .....')
+                else:
+                    self._call_callback('on_status', 'running')
                 # Send prompt to DeepSeek API
                 response = self.client.send_prompt(
                     prompt,
                     self.session_id,
                     parent_message_id=self.parent_message_id,
                 )
+                self._call_callback('on_status', 'Sent ......')
             except Exception as e:
                 self._call_callback('on_error', f"Failed to send prompt: {e}")
                 return

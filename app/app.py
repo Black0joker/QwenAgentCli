@@ -22,38 +22,38 @@ class MainApp(App):
     
     CSS = """
     App {
-        background: black;
+        background: #0d1117;
     }
     #main_container {
         layout: grid;
         grid-size: 1;
         grid-rows: 1fr 1 auto 1;
         height: 100%;
-        background: black;
+        background: #0d1117;
     }
     #scrollable_area {
         height: 1fr;
-        border: solid rgba(255,255,255,0.08);
-        background: black;
+        border: solid #30363d;
+        background: #0d1117;
         overflow-y: auto;
     }
     #status {
         height: 1;
-        background: black;
-        color: #A0A0A0;
+        background: #0d1117;
+        color: #8b949e;
     }
     #input_area {
         layout: vertical;
         height: 12;
-        border: solid rgba(255,255,255,0.08);
+        border: solid #30363d;
         padding: 0;
-        background: black;
+        background: #0d1117;
     }
     #suggestions {
         height: auto;
         max-height: 8;
-        background: black;
-        border: solid rgba(255,255,255,0.2);
+        background: #161b22;
+        border: solid #30363d;
         overflow: auto;
         display: none;
     }
@@ -62,22 +62,23 @@ class MainApp(App):
     }
     #input_box {
         height: 3;
-        padding: 0 1;
-        color: white;
-        background: #292929;
+        padding: 0 2;
+        color: #c9d1d9;
+        background: #161b22;
+        border: solid #30363d;
     }
     #input_box .input {
-        color: #FFFFFF;
-        background: #292929;
+        color: #c9d1d9;
+        background: #161b22;
     }
     #input_box .placeholder {
-        color: #A0A0A0;
+        color: #8b949e;
     }
     #tool_permission {
         height: auto;
         max-height: 8;
-        background: #1a1a1a;
-        border: solid #C792EA;
+        background: #161b22;
+        border: solid #58a6ff;
         padding: 1;
         margin: 1 0;
         display: none;
@@ -96,8 +97,8 @@ class MainApp(App):
     }
     #footer {
         height: 1;
-        background: black;
-        color: #A0A0A0;
+        background: #0d1117;
+        color: #8b949e;
     }
     """
 

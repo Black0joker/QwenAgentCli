@@ -4,10 +4,11 @@ from pathlib import Path
 class Logger:
     RESET = "\033[0m"
     BOLD = "\033[1m"
-    BLUE = "\033[94m"
-    GREEN = "\033[92m"
-    YELLOW = "\033[93m"
-    RED = "\033[91m"
+    BLUE = "\033[38;5;75m"     # #58a6ff
+    GREEN = "\033[38;5;78m"    # #3fb950
+    YELLOW = "\033[38;5;214m"  # #d29922
+    RED = "\033[38;5;203m"     # #f85149
+    CYAN = "\033[38;5;141m"    # #bc8cff
 
     LOG_FILE = Path(__file__).parent.parent.parent / "logs" / "agent.log"
 
@@ -69,6 +70,6 @@ class Logger:
             msg = "Unknown Tool"
 
         check = f"{Logger.GREEN}✓{Logger.RESET}"
-        print(f"{check} {Logger.BOLD}{display}{Logger.RESET} {msg} [{Logger._timestamp()}]")
+        print(f"{check} {Logger.BOLD}{display}{Logger.RESET} {Logger.CYAN}{msg}{Logger.RESET} [{Logger._timestamp()}]")
 
         Logger._write("TOOL", f"{display}: {msg}")

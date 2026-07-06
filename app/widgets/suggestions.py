@@ -21,20 +21,20 @@ class SuggestionsList(ListView):
         padding: 0 1;
     }
     .command-name {
-        color: green;
+        color: #3fb950;
         width: 15;
     }
     .command-desc {
-        color: gray;
+        color: #8b949e;
     }
     .highlight .command-name {
-        color: white;
+        color: #c9d1d9;
     }
     .highlight .command-desc {
-        color: white;
+        color: #c9d1d9;
     }
     .highlight {
-        background: $accent;
+        background: #1f6feb;
     }
     """
 

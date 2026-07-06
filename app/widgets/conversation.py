@@ -7,28 +7,31 @@ class ConversationView(Container):
     DEFAULT_CSS = """
     .user-message {
         height:3;
-        background: #292929;
+        background: #161b22;
+        border-left: solid #58a6ff;
         padding: 1 1;
         margin: 2 0;
-        color: #FFFFFF;
+        color: #c9d1d9;
         
     }
 
     .user-message Static {
-        color: #FFFFFF;
+        color: #c9d1d9;
     }
     .user-message .command-message {
-        color: #C792EA;
+        color: #bc8cff;
     }
     .assistant-message {
         margin: 1 0;
-        color: #FFFFFF;
-        background: black;
+        border-left: solid #bc8cff;
+        color: #c9d1d9;
+        background: #0d1117;
         text-style: bold;
     }
     .system-message {
         margin: 1 0;
-        background: black;
+        background: #0d1117;
+        color: #8b949e;
     }
     """
 

@@ -20,22 +20,26 @@ class StatusBar(Static):
         self.render()
 
     def render(self) -> Text:
-        # Style for status text when it's "Thinking..."
-        if self.status_text == "Thinking...":
-            status_style = "bold bright_white"
+        # Style for status text based on state
+        if self.status_text == "Ready":
+            status_style = "bold #3fb950"  # Green for ready
+        elif self.status_text.startswith("Thinking") or self.status_text.startswith("Loading"):
+            status_style = "bold #58a6ff"  # Blue for thinking/loading
+        elif self.status_text.startswith("Error"):
+            status_style = "bold #f85149"  # Red for errors
         else:
-            status_style = ""
+            status_style = "bold #d29922"  # Amber for other states
 
         if self.elapsed_active:
             spinner = self.spinner_chars[self.spinner_index] if self.spinner_active else ""
             # Build status with elapsed seconds
             status_part = Text(self.status_text, style=status_style)
-            elapsed_part = Text(f" ({self.elapsed_seconds}s)", style="dim")
-            return Text(spinner + " ") + status_part + elapsed_part
+            elapsed_part = Text(f" ({self.elapsed_seconds}s)", style="#8b949e")
+            return Text(spinner + " ", style="#58a6ff") + status_part + elapsed_part
         elif self.spinner_active and self.status_text != "Ready":
             spinner = self.spinner_chars[self.spinner_index]
             status_part = Text(self.status_text, style=status_style)
-            return Text(spinner + " ") + status_part
+            return Text(spinner + " ", style="#58a6ff") + status_part
         else:
             return Text(self.status_text, style=status_style)
 

@@ -7,6 +7,12 @@ from textual import on
 
 class ToolPermissionOption(Static):
     """A single permission option that can be selected."""
+    DEFAULT_CSS = """
+    ToolPermissionOption {
+        color: #8b949e;
+        padding: 0 1;
+    }
+    """
     
     def __init__(self, label: str, value: str, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -16,7 +22,7 @@ class ToolPermissionOption(Static):
     
     def render(self) -> str:
         if self.selected:
-            return f"[bold cyan]▶ {self.label}[/bold cyan]"
+            return f"[bold #58a6ff]▶ {self.label}[/bold #58a6ff]"
         else:
             return f"  {self.label}"
     

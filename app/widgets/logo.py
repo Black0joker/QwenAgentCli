@@ -12,16 +12,16 @@ class Logo(Static):
     '''
     
     def render(self) -> Text:
-        '''Render the logo with a gradient from #6EA8FE to #C87AFF.'''
+        '''Render the logo with a gradient from #58a6ff to #bc8cff (Modern Dark Theme).'''
         # Asymmetrical arrow/ribbon design built with block characters
         # Width ranges from 3 to 8 characters, height is 7 lines
         lines = [
-            "[color=#6EA8FE]   ▄▄▄[/color]",
-            "[color=#7D9FFE]  ▄████▄[/color]",
-            "[color=#8B7CFF] ▄██████▄[/color]",
-            "[color=#9F7CFF]████████[/color]",
-            "[color=#B26CFF] ██████▀[/color]",
-            "[color=#BD73FF]  ████▀[/color]",
-            "[color=#C87AFF]   ██▀[/color]"
+            "[color=#58a6ff]   ▄▄▄[/color]",
+            "[color=#6b9eff]  ▄████▄[/color]",
+            "[color=#7e96ff] ▄██████▄[/color]",
+            "[color=#918eff]████████[/color]",
+            "[color=#a486ff] ██████▀[/color]",
+            "[color=#b080ff]  ████▀[/color]",
+            "[color=#bc8cff]   ██▀[/color]"
         ]
         return Text.from_markup("\n".join(lines))
