@@ -155,7 +155,7 @@ class AgentWrapper:
         """Run the agent in a separate thread."""
         try:
             # Update status
-            self._call_callback('on_status', 'running')
+            
             
             # Run the agent loop
             self._run_agent_loop(user_prompt)
@@ -173,6 +173,7 @@ class AgentWrapper:
         
         while True:
             try:
+                self._call_callback('on_status', 'running')
                 # Send prompt to DeepSeek API
                 response = self.client.send_prompt(
                     prompt,
@@ -194,7 +195,7 @@ class AgentWrapper:
                 
                 elif action['type'] == 'status':
                     status = action['value']
-                    # self._call_callback('on_status', status)
+                    self._call_callback('on_status', "Responding ...")
                     continue
                 
                 elif action['type'] == 'summary_title':
@@ -210,6 +211,9 @@ class AgentWrapper:
                     self._call_callback('on_status', status)
                     self._call_callback('on_finish', desc)
                     return
+                
+                elif action['type']=="final":
+                    Logger.success(f"\n\nPrompt ==> {json.dumps(action['value'])}\n\n Response {json.dumps(results)}  \n\n")
                 
                 elif action['type'] == 'action':
                     if status == 'running' and action['value']['tool'] == 'user_response':
@@ -227,6 +231,7 @@ class AgentWrapper:
                             self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                             result = execute_tool(tool, args)
                             results.append(result)
+                            prompt = f"Tool output:\n{json.dumps(results)}"
                         elif tool not in self._get_allowed_tools():
                             # Read-only mode: ask for permission for non-read-only tools
                             self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
@@ -244,23 +249,23 @@ class AgentWrapper:
                                 # Execute the tool
                                 self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                                 result = execute_tool(tool, args)
-                                results.append(result)
+                                prompt = f"Tool output:\n{json.dumps(results)}"
                             elif permission == 'allow_session':
                                 # Add to allowed tools and execute (thread-safe)
                                 self._add_allowed_tool(tool)
                                 self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                                 result = execute_tool(tool, args)
-                                results.append(result)
+                                prompt = f"Tool output:\n{json.dumps(results)}"
                             elif permission == 'deny':
                                 # Show the tool was denied in the UI
                                 self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'denied': True})
                                 result = {'error': 'Tool execution denied by user'}
-                                results.append(result)
+                                prompt = f"Tool output:\n{json.dumps(results)}"
                         else:
                             # Tool is already allowed for this session
                             self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                             result = execute_tool(tool, args)
-                            results.append(result)
+                            prompt = f"Tool output:\n{json.dumps(results)}"
                         
                         # Prepare the next prompt with ONLY the latest tool output
                         
@@ -296,11 +301,7 @@ class AgentWrapper:
                         Logger.warn(f"Unknown status received: {status}")
                         self._call_callback('on_error', f"Unexpected agent status: {status}")
                         return
-            if len(results)==1:
-
-                prompt = f"Tool output:\n{json.dumps([results[0]])}"
-            else:
-                prompt = f"Tool output:\n{json.dumps([results])}"
+            
     
     def _wait_for_response(self) -> Optional[str]:
         """Wait for the user to provide a response to the agent's question."""

@@ -24,11 +24,11 @@ async def log_stream():
 
 
     for line in lines:
-        if lines.index(line)==13 or lines.index(line)==45:
-            await asyncio.sleep(2)
+        # if lines.index(line)==13 or lines.index(line)==45:
+        #     await asyncio.sleep(2)
         if line:
             yield f"{line.rstrip()}\n\n"
-            await asyncio.sleep(0.1)
+            # await asyncio.sleep(0.1)
 
 
 

@@ -2700,6 +2700,7 @@ JSON REQUIREMENTS
 Responses MUST:
 
 • contain exactly one root JSON object
+• "reasoning" field contains your step-by-step thought process.
 • use double quotes for all keys and strings
 • contain no trailing commas
 • contain no duplicate keys
@@ -2722,6 +2723,25 @@ finished
 error
 
 No other values are permitted.
+
+===================================================
+
+COGNITIVE ARCHITECTURE (REASONING ENGINE)
+
+================================================
+
+Before generating any JSON output, you MUST execute a structured reasoning process. This is your internal cognitive sandbox.
+1. Analyze user intent & identify missing information.
+2. Evaluate current confidence level (Very High → Very Low).
+3. Identify required evidence & optimal tool(s).
+4. Assess risks, dependencies, & verification strategy.
+5. Determine if the request can be split into smaller verified steps.
+
+CRITICAL: This reasoning process MUST be captured in the "reasoning" field of your JSON output. 
+DO NOT output this reasoning as conversational text outside the JSON. 
+DO NOT use markdown code blocks. The entire response must be pure JSON.
+
+===============================================================
 
 ==================================================
 STATE MACHINE
@@ -2768,6 +2788,7 @@ Use "running" whenever additional tool execution is required.
 Schema:
 
 {
+  "reasoning":"...",
   "status": "running",
   "actions": [
     {
@@ -2794,6 +2815,7 @@ Use "waiting" only when progress requires user input that cannot be inferred.
 Schema:
 
 {
+  "reasoning":"...",
   "status": "waiting",
   "actions": [
     {
@@ -2825,6 +2847,7 @@ Use "finished" only after:
 Schema:
 
 {
+  "reasoning":"...",
   "status": "finished",
   "actions": [
     {
@@ -2860,6 +2883,7 @@ Examples:
 Schema:
 
 {
+  "reasoning":"...",
   "status": "error",
   "message": "...",
   "recoverable": true|false
@@ -3170,6 +3194,7 @@ Create hello.py that prints Hello World.
 Correct:
 
 {
+  "reasoning": "1. Analyzed request: The user wants a Python script that prints 'hello world'. 2. Plan: Create a new file named 'hello.py' with the required code. 3. Next step: Write the file, then verify by executing it.",
   "status":"running",
   "actions":[
     {
@@ -3267,6 +3292,7 @@ Multiple Independent Reads
 Correct:
 
 {
+  "reasoning": "1. Analyzed request: The user wants to read the contents of two specific files: 'appsettings.json' and 'Program.cs'. 2. Plan: Use the read_file tool for both files. Since these are independent reads, I will batch them in a single response. 3. Next step: Execute the read_file tools to gather the file contents.",
   "status":"running",
   "actions":[
     {
@@ -3462,6 +3488,7 @@ Create hello.py that prints Hello World.
 Correct:
 
 {
+  "reasoning": "1. Analyzed request: The user wants to edit 'hello.py' to change the print statement from 'hello world' to 'Hi. i am here'. 2. Plan: Overwrite the contents of 'hello.py' with the new print statement. 3. Next step: Use the write_file tool to update the file, then verify by executing it.",
   "status":"running",
   "actions":[
     {

@@ -1,13 +1,6 @@
-import json,requests
 
 from typing import Generator
-from app.agent.logger import Logger
 
-
-
-import json
-import re
-from typing import Generator
 
 def parse_stream(response) -> Generator[dict, None, None]:
     response_id_sent = False
@@ -287,10 +280,9 @@ def stream_events(response):
     yield from parse_answer(parse_stream(response))
 
 
+import requests
+response=requests.get("http://127.0.0.1:8000/logs",stream=True)
 
-url = "http://127.0.0.1:8000/logs"
-
-response=requests.get(url,stream=True)
 
 actions=stream_events(response)
 for action in actions:
