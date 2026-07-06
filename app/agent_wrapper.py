@@ -193,13 +193,25 @@ class AgentWrapper:
             results = []
             
             for action in actions:
+
+                # with open("file.log",'a') as file:
+                #     file.write(json.dumps(action))
+                # self._call_callback('on_status', json.dumps(action))
+                if action['type']=="error":
+                    self._call_callback('on_error', f"{action['value']}")
+                    return
+                
+                if action['type']=="reasoning":
+                    self._call_callback('on_status', "Reasoning...")
+                    continue
+
                 if action['type'] == 'response_id':
                     self.parent_message_id = action['value']
                     continue
                 
                 elif action['type'] == 'status':
                     status = action['value']
-                    self._call_callback('on_status', "Responding ...")
+                    self._call_callback('on_status', "Agent is Responding ...")
                     continue
                 
                 elif action['type'] == 'summary_title':

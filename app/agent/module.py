@@ -69,8 +69,7 @@ class QuenClient:
         response = self._request("POST", self.new_chat_url, cookies=cookies, headers=headers, json=json_data)
 
 
-        with open("file.log",'w') as file:
-            file.write(str(response.json()))
+        
         chat_id = response.json()['data']['id']
         return chat_id
 
@@ -319,7 +318,33 @@ def parse_stream(response) -> Generator[dict, None, None]:
     response_id_sent = False
     last_summary_title = None
 
+    response_id=None
+    errorScanned=False
     for line in response.iter_lines(decode_unicode=True):
+
+        if errorScanned==False:
+            try:
+                errorObj = json.loads(line)
+                if errorObj!=None and errorObj.get("success") == False:
+                    data=errorObj.get("data")
+                    
+                    if data.get("code")=="RateLimited":
+                        yield {
+                            "type":"error",
+                            "value":data.get("details")
+                        }
+                        
+                        return
+                    
+                    if data.get("code")=="Bad_Request":
+                        yield {
+                            "type":"error",
+                            "value":"There is an error in Creds"
+                        }
+                        return
+            except json.JSONDecodeError:
+                errorScanned=True
+
         if not line or not line.startswith("data: "):
             continue
 
@@ -341,8 +366,13 @@ def parse_stream(response) -> Generator[dict, None, None]:
                     "type": "response_id",
                     "value": response_id,
                 }
+                
+        if response_id!=event.get('response_id'):
+            continue
+        
 
         for choice in event.get("choices", []):
+            
             delta = choice.get("delta", {})
             phase = delta.get("phase")
 
@@ -415,11 +445,16 @@ def parse_answer(events):
     action_buffer = ""
 
     status_sent = False
+    reasoning_sent=False
     actions_sent = set()
 
     for event in events:
         # Pass through function calls immediately
         if event["type"] == "function":
+            yield event
+            return
+        
+        if event['type']=="error":
             yield event
             return
 
@@ -470,6 +505,15 @@ def parse_answer(events):
                             "value": last_string,
                         }
                         current_key = None
+
+                    elif current_key == "reasoning" and not reasoning_sent:
+                        reasoning_sent = True
+                        yield {
+                            "type": "reasoning",
+                            "value": last_string,
+                        }
+                        current_key = None
+                    
                 else:
                     in_string = True
                     current_string = ""
@@ -553,6 +597,13 @@ def parse_answer(events):
                         "value": obj["status"],
                     }
 
+                if not reasoning_sent and "reasoning" in obj:
+                    reasoning_sent = True
+                    yield {
+                        "type": "reasoning",
+                        "value": obj["reasoning"],
+                    }
+
                 # Fallback for any actions that might have been missed
                 for action in obj.get("actions", []):
                     action_id = action.get("id")
@@ -583,8 +634,8 @@ def parse_answer(events):
                 action_brace_depth = 0
                 action_buffer = ""
                 status_sent = False
+                reasoning_sent = False
                 actions_sent = set()
-
 
 def stream_events(response):
     """

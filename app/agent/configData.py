@@ -1,26 +1,26 @@
 import os
 from dotenv import load_dotenv
 from pathlib import Path
+
 cookies = {
     'cna': 'FRnNIqhi5BoCAcU7cY9l+Drk',
     '_bl_uid': 's3mmzrzI3veajIbUX92LfXbcO6eg',
     'qwen-locale': 'en-US',
     '_c_WBKFRo': 'IqVXdZMgD70tPS7Pjha6dEBiDkUE47NEoYIwzyqJ',
     'qwen-theme': 'dark',
-    'cnaui': 'ec8cd0cb-1b34-46e8-91c0-b1b3d9d76fd9',
-    'aui': 'ec8cd0cb-1b34-46e8-91c0-b1b3d9d76fd9',
-    'aliyungf_tc': '0b4d393b483c10ab403e2eb1647f426280d735a6e4cb016d8c09f60e2eb4fb48',
-    'x-ap': 'na-vancouver-pop',
-    'sca': '3615a570',
     'qwen-thinking_mode': 'Fast',
-    'acw_tc': '0a06abd917833425226691987e3a211ec7a6345073980a4352e2cd0bbf3d00',
-    'token': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImVjOGNkMGNiLTFiMzQtNDZlOC05MWMwLWIxYjNkOWQ3NmZkOSIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzgzMjgwNTM4LCJleHAiOjE3ODU5MzQ1MjV9.Fso5MFrp3TGaqWZizhqzurZo8WvpvhDsIsPuUvHGkKs',
-    'atpsida': '424c43a85f3fa3fb94fa8695_1783342637_13',
-    'isg': 'BLCwwBU3rvjAknLxcej78fFFgX4C-ZRD0FLQZqoEE4sZZV8PQQib0UOTuXUFdUwb',
-    'ssxmod_itna': '1-CqGx2DcDgAG=i7KP0QGQaqDv9BZDzxC5iOD_xQ5DODLxnbPGdDuDLp/OQmodqiTP_3CScBTN4Z0xGXesKx06FDf40Ws8EhDtteim0Du3qW7DHXw3aiGiBQjyDUhRz6uACw_Sykmv6Fqox0aDm9TRW25RlxDxxGTDCeDQxirDD4DADibNxD1wDDkD0bpkSgvH4GWDmbpDGeDeagwDYyqDD5DA=YDw1bpYYqx7bDDB698b7iPj/SGutRUC3uLK7ipD7yoDlP48dj6ky=xw/SnaLfbN40kfq0Ost4EN6dQ7F3Af/rPn6V58arK/0DW4iYGqi0xlb_KiNtm4/xx3btfiekDPMh40hDZ55xDWBBDBAQKAYZGms71UqzRwzBDrbio/oI2Ch4Ed=Yqwor335M054ov54xs7xtA5qDYYSsOnY3rKODGaL5i6Nsi_qadOedCmD4D',
-    'ssxmod_itna2': '1-CqGx2DcDgAG=i7KP0QGQaqDv9BZDzxC5iOD_xQ5DODLxnbPGdDuDLp/OQmodqiTP_3CScBTN4Z/DDfNd0pDxGancYfxOMRmxDse_Saq_66QeaFWeRKHo8cww=nuSGAZQQFIWqzsy4rcFtTKPKuUAzh6/mSpuzLjHj4x2tdquf7L3pAt49bUl9eUAfGNtEdiip2dRfl=ezWqioSiFgQhXDacRbGuFmqbO87j3NcU2fRLrqUpQAd=LK1DBmryY11jPtCN9lrSqZ2QUFpUR0bhzGLjKAWI3YjxPI_tt46HL8Anj1wTD2DWRRzke_QjgPpE7K0DkLQaA5_E5abYcgCydbroqe8h__Dl87vhh4jh5_qIrGYlatL7qQHZitECm6Axa8i0hGO8DebNkMCaBQY0duedc2=H3AYeCkgQ6Dzb3WzrxH8OF2QvdiRE4noNP4ObENZLrl8W53GKdk5PI_bA0htkTQQbf/mjVbQgftCga6o7pxQlCdhZve8iy3a1b3lhiHZF6btpoYZcdm8dnOXyo5y3=ZZFomHP9QlS7Io8vRd=YXy_hc32e7Ub1D6=ERdnDbTw4sonQy2wIObcrWyeTFEpc4zDxW088G3TxXdb=xhTHjSb2O3KjFz4zt_2Pv=HrwCSkDqWq7MwwDHRW9887UzXxQFmiVl9dyDSuY5BhNx=us33Ab3iQM2_UodfsmGPDw3qIEbRDkODt5DC5twkb3fGQYSi017VnqUxDrYoO3RDU3LQftW3A4d3XDwBGtRGqiW0GAOeardfPaDcDD1PKkx6vxoX3wxBBiG3lObwviqKmVLcAjgqKV26iqAQz_RWD7lhCboYSDI82Y1REn3X5Lj2QEqm42h_GD/Gum50x1G5/h7S5x4nWtTDCDxiTxD',
+    'aliyungf_tc': '30bb7e8554ec5cde30ad6db9902914c53a3632d52eda3aac3ed7ab71bafd76ae',
+    'acw_tc': '0a06abdc17833546279398245e389f6835d7a05c350a9f8f13f44391e485e7',
+    'x-ap': 'na-vancouver-pop',
+    'sca': '94f26f9b',
+    'token': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImJkOWU1YmZlLTFkNjEtNGFkZC04OGFkLWZhOGMyNGEzOGVlMyIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzgzMTY3NjkyLCJleHAiOjE3ODU5NDc1MzB9.LQ6DXlKF2P1f9-wIsRcZ9WAkzzGyX33sDzhOB0aX7k0',
+    'cnaui': 'bd9e5bfe-1d61-4add-88ad-fa8c24a38ee3',
+    'aui': 'bd9e5bfe-1d61-4add-88ad-fa8c24a38ee3',
+    'atpsida': '8f49e5d08f16469981f3ed77_1783355535_43',
+    'isg': 'BDQ0ejWs4iySgXbtVZynJY05BfKmDVj3_L7UGs6VXL9COdaD4BxVhPk_vWnhwZBP',
+    'ssxmod_itna': '1-CqGx2DcDgAG=i7KP0QGQaqDv9BZDzxC5iOD_xQ5DODLxnbPGdDuDLp/OQmodwBdwxD=R/nAxtDlpBuYDUc4iaDISTd=e02hD_eKWFOG4qB4KmDbPetNYAy=zkGQYRxYtXrxZGg2wlQ9GfBqDU4Gn84ANY4GGD0oDt4DIDAYDDxDWDYEIDGUrDG=D7ER=Zludxi3DbEbDi4D_flrDmMxDGqDn3eG2tEbemhDQoDDlWT=oQA4Fs60O5OHtpgaqQAbDjMeD/4x6P996MIGrs1SfaPE5xB=cxBjN5hnI9PKQdPWaVA_g9VqjfYqs7DYE492x9Ed3_=Drxx_D5o5aBh=i_Mx5/qw7xDiZxUlhGANDOGwjtyxNgrNCYYQB5mGDmYqpA03nG6nGQeIt_q10qsBw30qjjD5emxWixZNPlhN4uQD0fPevI5jDreGrp8pQ3D',
+    'ssxmod_itna2': '1-CqGx2DcDgAG=i7KP0QGQaqDv9BZDzxC5iOD_xQ5DODLxnbPGdDuDLp/OQmodwBdwxD=R/nA25DiZrFwePLnD03xoeQ3ueDBLpc3RU3kL_LYIb7kgRWubY8L2LkV33_Gj1HFI_M6QW2lFFcbKD9bOu69C6ax4kjPircF_3nFkS6aqVogOZOGkzKWKlZ5NkgOsH6HNe/bzeGi7KzPACFhahISwFhGmK7fvz=P4OPn76YqhRC0DkahCaAiHKGjEei7tm1vvgniukNKiAr7qoHrGpcGpIyHkoCpgspvgKYAlyaF4LVHwXylc8nXHlP5eiS=L4/PjPU/QKoG0ABvDtiD6Y3tp/cK4PvNx2Q7vTZvcQDyWUj7GvPpx0eTPpb3LTK0lltCnmSGqd=DLQGxn08/rNowCIbzKPPQNdpxNEwrzbkObGInWIxISQC0Ld7b57bemoT8ds7R0Q=zo3qmtvbNOBdq79uiXcfGh=6flnnORsIhRSQy89RUKViD/RmNChNiDqVxeGq10qsBqXAQesB3i7qdD',
 }
-
 headers = {
     'Host': 'chat.qwen.ai',
     'X-Request-Id': '4a16e33c-c53d-43c6-8f5f-ed150e04439f',

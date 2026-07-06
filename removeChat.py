@@ -1,4 +1,4 @@
-from app.agent.module import QuenClient, execute_tool, create_client, load_system_prompt
+from app.agent.module import QuenClient,stream_events, execute_tool, create_client, load_system_prompt
 
 
 client=create_client()
@@ -11,8 +11,15 @@ client=create_client()
 #     if ac:
 #         print(ac)
 
-chats=client.fetch_chats()
+# chats=client.fetch_chats()
 
-for chat in chats:
-    if chat['id']!='4d975c9b-c356-46bb-9596-caed23851445':
-        client.delete_chat(chat['id'])
+# for chat in chats:
+#     if chat['id']!='9b17077b-7ec0-4091-bcf9-dd1d1b61a09b':
+#         client.delete_chat(chat['id'])
+
+res=client.send_prompt("Hello",'a2906205-3ec6-44f3-b64c-3c447557a27d')
+
+actions=stream_events(res)
+
+for action in actions:
+    print(action)

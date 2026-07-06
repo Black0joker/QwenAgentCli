@@ -59,14 +59,7 @@ class ConversationView(Container):
                     classes="user-message"
                 )
             self.mount(container)
-        elif text.startswith("✦"):
-            # User messages: gray "✦" prefix, white content
-            styled_text = Text("✦", style="#C792EA") + Text(text[1:], style="white")
-            container = Container(
-                Static(styled_text),
-                classes="assistant-message"
-            )
-            self.mount(container)
+        
 
         else:
             # Other messages (system, agent asks, tool info) - use markup directly
