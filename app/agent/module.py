@@ -314,9 +314,8 @@ EXPECTED_TOOLS=[
   }
 ]
 
-def parse_stream(response) -> Generator[dict, None, None]:
-    """Parse the SSE stream into low-level events."""
 
+def parse_stream(response) -> Generator[dict, None, None]:
     response_id_sent = False
     last_summary_title = None
 
@@ -331,8 +330,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
 
         try:
             event = json.loads(payload)
-        except json.JSONDecodeError as e:
-            Logger.warn(f"Failed to parse JSON from stream: {e}")
+        except json.JSONDecodeError:
             continue
 
         if not response_id_sent:
@@ -364,14 +362,13 @@ def parse_stream(response) -> Generator[dict, None, None]:
                             "type": "summary_title",
                             "value": title,
                         }
-            
 
             elif phase == "answer":
 
-                if delta.get('role') == "function":
+                if delta.get("role") == "function":
                     yield {
                         "type": "function",
-                        "name": delta.get('name', ''),
+                        "name": delta.get("name", ""),
                     }
                     return
 
@@ -385,61 +382,71 @@ def parse_stream(response) -> Generator[dict, None, None]:
                         "type": "answer_finished",
                     }
                     return
-                    
-                
+
+
+import json
+
 def parse_answer(events):
     """
     Convert streamed answer chunks into structured events.
-
-    Emits:
-        response_id
-        summary_title
-        status
-        action
-        final
-        answer_finished
+    
+    Yields events incrementally:
+    - status: as soon as the status string value is fully received.
+    - action: as soon as EACH individual action object is fully received.
+    - final: when the entire outer JSON object is complete.
     """
 
     collecting = False
-    brace_depth = 0
+    outer_brace_depth = 0
     in_string = False
     escape = False
 
     json_buffer = ""
 
+    # State machine for tracking keys and arrays
+    current_string = ""
+    last_string = None
+    current_key = None
+    in_actions_array = False
+
+    # State machine for tracking individual action objects
+    in_action_object = False
+    action_brace_depth = 0
+    action_buffer = ""
+
     status_sent = False
     actions_sent = set()
 
     for event in events:
+        # Pass through function calls immediately
+        if event["type"] == "function":
+            yield event
+            return
 
         # Pass through everything except answer chunks
         if event["type"] != "answer_chunk":
             yield event
             continue
 
-        if event['type']=="function":
-            yield event
-            return
-
         chunk = event["value"]
 
         for ch in chunk:
-
-            #
-            # Ignore everything until the JSON starts.
-            #
+            # 1. Ignore everything until the first JSON object starts
             if not collecting:
                 if ch == "{":
                     collecting = True
-                    brace_depth = 1
+                    outer_brace_depth = 1
                     json_buffer = "{"
                 continue
 
+            # Add to the main buffer (for the final fallback parse)
             json_buffer += ch
+            
+            # Add to the action buffer if we are inside an action object
+            if in_action_object:
+                action_buffer += ch
 
-            #
-            # Handle escaping inside strings
-            #
+            # 2. Handle escaping inside strings
             if escape:
                 escape = False
                 continue
@@ -448,36 +455,97 @@ def parse_answer(events):
                 escape = True
                 continue
 
-            #
-            # String state
-            #
+            # 3. Handle string state
             if ch == '"':
-                in_string = not in_string
+                if in_string:
+                    in_string = False
+                    last_string = current_string
+                    current_string = ""
+                    
+                    # Yield status immediately when its string value is complete
+                    if current_key == "status" and not status_sent:
+                        status_sent = True
+                        yield {
+                            "type": "status",
+                            "value": last_string,
+                        }
+                        current_key = None
+                else:
+                    in_string = True
+                    current_string = ""
                 continue
 
-            #
-            # Braces only matter outside strings
-            #
-            if not in_string:
-                if ch == "{":
-                    brace_depth += 1
-                elif ch == "}":
-                    brace_depth -= 1
+            if in_string:
+                current_string += ch
+                continue
 
-            #
-            # Entire JSON object received
-            #
-            if collecting and brace_depth == 0:
+            # 4. Outside string logic: track keys and arrays
+            if ch == ':':
+                current_key = last_string
+                last_string = None
+            elif ch in ',}]':
+                last_string = None
+                
+            if ch == '[':
+                if current_key == "actions":
+                    in_actions_array = True
+                    current_key = None
+            elif ch == ']':
+                if in_actions_array:
+                    in_actions_array = False
 
+            # 5. Track braces for outer JSON and inner action objects
+            if ch == '{':
+                if in_actions_array and not in_action_object:
+                    # Starting a new action object
+                    in_action_object = True
+                    action_brace_depth = 1
+                    action_buffer = "{"  # <--- FIX: Initialize buffer with the opening brace
+                else:
+                    # Nested brace
+                    if in_action_object:
+                        action_brace_depth += 1
+                    else:
+                        outer_brace_depth += 1
+                        
+            elif ch == '}':
+                if in_action_object:
+                    action_brace_depth -= 1
+                    
+                    # Action object is fully complete!
+                    if action_brace_depth == 0:
+                        try:
+                            obj = json.loads(action_buffer)
+                            action_id = obj.get("id")
+                            
+                            # Yield the action individually right now
+                            if action_id and action_id not in actions_sent:
+                                actions_sent.add(action_id)
+                                yield {
+                                    "type": "action",
+                                    "value": obj,
+                                }
+                        except json.JSONDecodeError as e:
+                            # Fallback warning if parsing fails
+                            print(f"[!] Failed to parse action JSON: {e}")
+                            
+                        # Reset action state for the next action in the array
+                        in_action_object = False
+                        action_buffer = ""
+                else:
+                    outer_brace_depth -= 1
+
+            # 6. Entire outer JSON object received
+            if collecting and outer_brace_depth == 0 and not in_action_object:
                 try:
                     obj = json.loads(json_buffer)
                 except json.JSONDecodeError as e:
-                    Logger.warn(f"Failed to parse action JSON: {e}")
-                    # reset and keep searching
+                    print(f"[!] Failed to parse final JSON: {e}")
                     collecting = False
                     json_buffer = ""
                     continue
 
+                # Fallback for status if it wasn't caught as a string
                 if not status_sent and "status" in obj:
                     status_sent = True
                     yield {
@@ -485,38 +553,44 @@ def parse_answer(events):
                         "value": obj["status"],
                     }
 
+                # Fallback for any actions that might have been missed
                 for action in obj.get("actions", []):
                     action_id = action.get("id")
+                    if action_id and action_id not in actions_sent:
+                        actions_sent.add(action_id)
+                        yield {
+                            "type": "action",
+                            "value": action,
+                        }
 
-                    if action_id in actions_sent:
-                        continue
-
-                    actions_sent.add(action_id)
-
-                    yield {
-                        "type": "action",
-                        "value": action,
-                    }
-
+                # Yield the final complete object
                 yield {
                     "type": "final",
                     "value": obj,
                 }
 
-                # ready for another JSON object if one appears
+                # Reset ALL state for potential subsequent JSON objects in the stream
                 collecting = False
                 json_buffer = ""
-                brace_depth = 0
+                outer_brace_depth = 0
                 in_string = False
                 escape = False
+                current_string = ""
+                last_string = None
+                current_key = None
+                in_actions_array = False
+                in_action_object = False
+                action_brace_depth = 0
+                action_buffer = ""
+                status_sent = False
+                actions_sent = set()
+
 
 def stream_events(response):
     """
     High-level generator used by the application.
     """
     yield from parse_answer(parse_stream(response))
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -600,6 +674,7 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "success",
                     "tool": "run_command",
+                    "command":arguments['command'],
                     "result":{
                         "stdout": result.stdout,
                         "stderr": result.stderr,
@@ -634,8 +709,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "success",
                     "tool": "list_directory",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "entries": entries
                     }
                 }
@@ -643,8 +718,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": "list_directory",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "error_msg": f"Permission denied: {e}"
                     }
                 }
@@ -652,8 +727,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": "list_directory",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "error_msg": f"Directory not found: {e}"
                     }
                 }
@@ -669,8 +744,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "success",
                     "tool": "search_file",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "pattern": arguments['pattern'],
                         "matches": matches
                     }
@@ -713,8 +788,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": "write_file",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "error_msg": f"Permission denied: {e}"
                     }
                 }
@@ -722,8 +797,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": "write_file",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "error_msg": f"OS error writing file: {e}"
                     }
                 }
@@ -736,6 +811,7 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "success",
                     "tool": "read_file",
+                    "path":arguments['path'],
                     "result": {
                         "content": content
                     }
@@ -744,8 +820,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": "read_file",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "error_msg": f"File not found: {e}"
                     }
                 }
@@ -753,8 +829,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": "read_file",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "error_msg": f"Permission denied: {e}"
                     }
                 }
@@ -762,8 +838,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": "read_file",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "error_msg": f"File is not valid UTF-8: {e}"
                     }
                 }
@@ -780,8 +856,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "success",
                     "tool": "edit_file",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "replacements_made": 1
                     }
                 }
@@ -789,8 +865,8 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": "edit_file",
+                    "path": arguments['path'],
                     "result": {
-                        "path": arguments['path'],
                         "error_msg":"Target code not found."
                     }
                 }

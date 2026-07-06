@@ -14,5 +14,5 @@ client=create_client()
 chats=client.fetch_chats()
 
 for chat in chats:
-    if chat['id']!='1287f4e9-0554-4250-ac48-20bff4f41e2d':
+    if chat['id']!='4d975c9b-c356-46bb-9596-caed23851445':
         client.delete_chat(chat['id'])

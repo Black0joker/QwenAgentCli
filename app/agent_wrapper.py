@@ -194,7 +194,7 @@ class AgentWrapper:
                 
                 elif action['type'] == 'status':
                     status = action['value']
-                    self._call_callback('on_status', status)
+                    # self._call_callback('on_status', status)
                     continue
                 
                 elif action['type'] == 'summary_title':
@@ -263,7 +263,7 @@ class AgentWrapper:
                             results.append(result)
                         
                         # Prepare the next prompt with ONLY the latest tool output
-                        prompt = f"Tool output:\n{json.dumps([result])}"
+                        
                         continue
                     
                     elif status == 'waiting':
@@ -296,8 +296,11 @@ class AgentWrapper:
                         Logger.warn(f"Unknown status received: {status}")
                         self._call_callback('on_error', f"Unexpected agent status: {status}")
                         return
-                        
-                
+            if len(results)==1:
+
+                prompt = f"Tool output:\n{json.dumps([results[0]])}"
+            else:
+                prompt = f"Tool output:\n{json.dumps([results])}"
     
     def _wait_for_response(self) -> Optional[str]:
         """Wait for the user to provide a response to the agent's question."""
