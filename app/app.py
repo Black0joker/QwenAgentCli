@@ -18,6 +18,7 @@ import traceback
 class MainApp(App):
     BINDINGS = [
         Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
+        Binding("ctrl+e", "quit", "Exit App", show=False),
     ]
     
     CSS = """
@@ -174,10 +175,7 @@ class MainApp(App):
 
     def _display_init_success(self, conversation, session_id) -> None:
         """Display successful initialization in UI thread."""
-        if session_id:
-            conversation.write(f"Agent initialized successfully. Session ID: {session_id}")
-        else:
-            conversation.write("Agent initialized but no session ID returned.")
+        conversation.write("Agent initialized successfully. Chat will be created on first prompt.")
         self._reset_loading_status()
         self.query_one("#input_box").focus()
 
@@ -365,7 +363,7 @@ class MainApp(App):
         display = display_names.get(tool, tool)
         
         # Show different indicator for denied tools
-        check = "[red]✗[/red]" if denied else "[green]✓[/green]"
+        check = "[red]\u2717[/red]" if denied else "[green]\u2713[/green]"
         
         # Determine path/command to display
         if tool == "run_command":
@@ -474,51 +472,10 @@ class MainApp(App):
         display = display_names.get(tool, tool)
         
         # Display header for all tools
-        conversation.write(f"[bold yellow]⚠ Tool Permission Required[/bold yellow]")
+        conversation.write(f"[bold yellow]\u26a0 Tool Permission Required[/bold yellow]")
         conversation.write(f"[bold]Tool:[/bold] [cyan]{display}[/cyan]")
         
-        # Special formatting for edit_file and write_file to show code beautifully
-        # if tool in ['edit_file', 'write_file']:
-        #     path = args.get('path', '')
-        #     conversation.write(f"  [dim]File:[/dim] [bold white]{path}[/bold white]")
-        #     conversation.write("")
-            
-        #     if tool == 'edit_file':
-        #         search_content = args.get('search', '')
-        #         replace_content = args.get('replace', '')
-                
-        #         # Split content into lines
-        #         old_lines = search_content.split('\n') if search_content else []
-        #         new_lines = replace_content.split('\n') if replace_content else []
-                
-        #         # Show removed lines (old content) with line numbers
-        #         if old_lines:
-        #             for i, line in enumerate(old_lines, 1):
-        #                 line_display = f"  [dim]{i:3d}[/dim] [red]- {line}[/red]"
-        #                 conversation.write(line_display)
-                
-        #         # Add separator
-        #         conversation.write("  [dim]      ────────────────────────────────────────[/dim]")
-                
-        #         # Show added lines (new content) with line numbers
-        #         if new_lines:
-        #             for i, line in enumerate(new_lines, 1):
-        #                 line_display = f"  [dim]{i:3d}[/dim] [green]+ {line}[/green]"
-        #                 conversation.write(line_display)
-            
-        #     elif tool == 'write_file':
-        #         content = args.get('content', '')
-                
-        #         # Show file content with line numbers
-        #         if content:
-        #             lines = content.split('\n')
-        #             for i, line in enumerate(lines, 1):
-        #                 line_display = f"  [dim]{i:3d}[/dim] [white]{line}[/white]"
-        #                 conversation.write(line_display)
-        #         else:
-        #             conversation.write("  [dim](empty file)[/dim]")
-        # else:
-        #     # Display arguments for other tools (header already shown above)
+        # Display arguments for all tools
         if args:
             for key, value in args.items():
                 conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
@@ -539,7 +496,7 @@ class MainApp(App):
         
         self.waiting_for_tool_permission = True
         self.call_after_refresh(self._scroll_to_bottom)
-    
+
     def on_tool_permission_widget_selected(self, message: ToolPermissionWidget.Selected) -> None:
         """Handle permission option selection."""
         conversation = self.query_one("#conversation")
@@ -710,7 +667,7 @@ class MainApp(App):
         self.agent.permission_mode = new_mode
         
         # conversation = self.query_one("#conversation")
-        # conversation.write(f"[dim]Permission mode toggled: '{current_mode}' → '{new_mode}'[/dim]")
+        # conversation.write(f"[dim]Permission mode toggled: '{current_mode}' \u2192 '{new_mode}'[/dim]")
         
         # Refresh the footer to show the new permission mode
         self.query_one("#footer").refresh()

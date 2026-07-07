@@ -63,47 +63,13 @@ class AgentWrapper:
             self._running = value
         
     def initialize(self):
-        """Initialize the agent client and session."""
+        """Initialize the agent client (without creating a chat session)."""
         try:
             # Step 1: Create client
             Logger.info("Creating agent client...")
             self.client = create_client()
             
-            # Step 2: Load system prompt
-            # Logger.info("Loading system prompt...")
-            # agent_dir = Path(__file__).parent / 'agent'
-            # system_prompt_path = agent_dir / 'system_quen.md'
-            
-            # if not system_prompt_path.exists():
-            #     Logger.error(f"System prompt not found at: {system_prompt_path}")
-            #     return False
-            
-            # self.system_prompt = load_system_prompt(str(system_prompt_path))
-            
-            # Step 3: Create chat session
-            Logger.info("Creating chat session...")
-            self.session_id = self.client.create_chat()
-            
-            if not self.session_id:
-                Logger.error("Failed to create chat session - no session ID returned")
-                return False
-            
-            # Step 4: Send system prompt
-            # Logger.info("Sending system prompt...")
-            # response = self.client.send_prompt(self.system_prompt, self.session_id)
-            
-            # if not response:
-            #     Logger.error("No response received from system prompt")
-            #     return False
-            
-            # actions = stream_events(response)
-
-            # for action in actions:
-            #     if action['type'] == 'response_id':
-            #         self.parent_message_id = action['value']
-            #         break
-
-            Logger.success(f"Agent initialized with session: {self.session_id}")
+            Logger.success("Agent client initialized successfully")
             return True
             
         except requests.exceptions.RequestException as e:
@@ -120,6 +86,20 @@ class AgentWrapper:
             import traceback
             Logger.error(traceback.format_exc())
             return False
+    
+    def _ensure_chat_session(self):
+        """Create a new chat session if one doesn't exist yet."""
+        if self.session_id is None and self.client:
+            Logger.info("Creating chat session...")
+            self._call_callback("on_status","Creating chat session...")
+            self.session_id = self.client.create_chat()
+            
+            if not self.session_id:
+                Logger.error("Failed to create chat session - no session ID returned")
+                return False
+            
+            Logger.success(f"Chat session created: {self.session_id}")
+        return True
     
     def register_callbacks(self, callbacks: Dict[str, Callable]):
         """
@@ -154,8 +134,11 @@ class AgentWrapper:
     def _run_agent_thread(self, user_prompt: str):
         """Run the agent in a separate thread."""
         try:
-            # Update status
-            
+            # Ensure chat session exists before sending first prompt (in background thread)
+            if not self._ensure_chat_session():
+                Logger.error("Failed to create chat session")
+                self._call_callback('on_error', 'Failed to create chat session')
+                return
             
             # Run the agent loop
             self._run_agent_loop(user_prompt)
