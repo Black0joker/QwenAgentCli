@@ -1,5 +1,5 @@
 import os
-import threading
+import asyncio
 from textual.app import App, ComposeResult
 from textual.containers import Container, VerticalScroll
 from textual.binding import Binding
@@ -158,20 +158,19 @@ class MainApp(App):
         input_box = self.query_one("#input_box")
         input_box.disabled = True
         
-        # Initialize agent in a background thread to avoid blocking the UI
-        thread = threading.Thread(target=self._initialize_agent_worker, args=(conversation,), daemon=True)
-        thread.start()
+        # Initialize agent using asyncio task to avoid blocking the UI
+        asyncio.create_task(self._initialize_agent_async(conversation))
 
-    def _initialize_agent_worker(self, conversation) -> None:
-        """Worker function to initialize agent in background thread."""
+    async def _initialize_agent_async(self, conversation) -> None:
+        """Async worker function to initialize agent."""
         try:
-            success = self.agent.initialize()
+            success = await asyncio.to_thread(self.agent.initialize)
             if success:
-                self.call_from_thread(self._display_init_success, conversation, self.agent.session_id)
+                self._display_init_success(conversation, self.agent.session_id)
             else:
-                self.call_from_thread(self._display_init_failure, conversation)
+                self._display_init_failure(conversation)
         except Exception as e:
-            self.call_from_thread(self._display_init_error, conversation, str(e))
+            self._display_init_error(conversation, str(e))
 
     def _display_init_success(self, conversation, session_id) -> None:
         """Display successful initialization in UI thread."""
@@ -538,18 +537,17 @@ class MainApp(App):
         input_box = self.query_one("#input_box")
         input_box.disabled = True
         
-        # Run fetch_chats in a background thread to avoid blocking the UI
-        thread = threading.Thread(target=self._fetch_and_display_chats, args=(conversation,), daemon=True)
-        thread.start()
+        # Run fetch_chats using asyncio task to avoid blocking the UI
+        asyncio.create_task(self._fetch_and_display_chats_async(conversation))
 
-    def _fetch_and_display_chats(self, conversation) -> None:
-        """Worker function to fetch chats in background thread."""
+    async def _fetch_and_display_chats_async(self, conversation) -> None:
+        """Async worker function to fetch chats."""
         try:
-            result = self.agent.client.fetch_chats()
+            result = await asyncio.to_thread(self.agent.client.fetch_chats)
             chats = result
-            self.call_from_thread(self._display_chats_result, conversation, chats)
+            self._display_chats_result(conversation, chats)
         except Exception as e:
-            self.call_from_thread(self._display_chats_error, conversation, str(e))
+            self._display_chats_error(conversation, str(e))
 
     def _display_chats_result(self, conversation, chats) -> None:
         """Display chat results in the UI thread."""
@@ -611,18 +609,17 @@ class MainApp(App):
         input_box = self.query_one("#input_box")
         input_box.disabled = True
         
-        # Run change_chat in a background thread to avoid blocking the UI
-        thread = threading.Thread(target=self._change_chat_worker, args=(conversation, chat_id), daemon=True)
-        thread.start()
+        # Run change_chat using asyncio task to avoid blocking the UI
+        asyncio.create_task(self._change_chat_async(conversation, chat_id))
 
-    def _change_chat_worker(self, conversation, chat_id: str) -> None:
-        """Worker function to change chat in background thread."""
+    async def _change_chat_async(self, conversation, chat_id: str) -> None:
+        """Async worker function to change chat."""
         try:
             self.agent.session_id = chat_id
-            parent_message_id = self.agent.client.get_chat_parent_Id(chat_id)
+            parent_message_id = await asyncio.to_thread(self.agent.client.get_chat_parent_Id, chat_id)
             self.agent.parent_message_id = parent_message_id
             
-            self.call_from_thread(self._display_change_chat_result, conversation, chat_id, parent_message_id)
+            self._display_change_chat_result(conversation, chat_id, parent_message_id)
         except Exception as e:
             try:
                 with open("error.log", 'w', encoding='utf-8') as file:
@@ -631,7 +628,7 @@ class MainApp(App):
                 # If we can't write to error.log, just log the original error
                 import sys
                 print(f"Failed to write error log: {log_error}", file=sys.stderr)
-            self.call_from_thread(self._display_change_chat_error, conversation, str(e))
+            self._display_change_chat_error(conversation, str(e))
 
     def _display_change_chat_result(self, conversation, chat_id: str, parent_message_id: str) -> None:
         """Display change chat result in the UI thread."""
