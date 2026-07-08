@@ -29,7 +29,7 @@ def get_working_directory():
 
 class QuenClient:
     """Client for interacting with the DeepSeek chat API."""
-    def __init__(self, cookies, headers, model="qwen3.7-plus"):
+    def __init__(self, cookies, headers, model="qwen3.7-max"):
         self.session = requests.Session()
 
         self.session.cookies.update(cookies)
@@ -666,22 +666,26 @@ def execute_tool(name: str, arguments: dict):
             try:
                 common = os.path.commonpath([target_path, workspace_path])
                 if common != workspace_path:
+                    error_msg = "Path traversal detected: path must be within workspace directory"
+                    Logger.error(f"Tool '{name}' blocked: {error_msg} (path={arguments.get('path', arguments.get('cwd', ''))})")
                     return {
                         "status": "error",
                         "tool": name,
                         "result": {
                             "path": arguments.get('path', arguments.get('cwd', '')),
-                            "error_msg": "Path traversal detected: path must be within workspace directory"
+                            "error_msg": error_msg
                         }
                     }
             except ValueError:
                 # commonpath raises ValueError if paths are on different drives (Windows)
+                error_msg = "Path traversal detected: path must be within workspace directory"
+                Logger.error(f"Tool '{name}' blocked: {error_msg} (path={arguments.get('path', arguments.get('cwd', ''))})")
                 return {
                     "status": "error",
                     "tool": name,
                     "result": {
                         "path": arguments.get('path', arguments.get('cwd', '')),
-                        "error_msg": "Path traversal detected: path must be within workspace directory"
+                        "error_msg": error_msg
                     }
                 }
     
@@ -735,6 +739,7 @@ def execute_tool(name: str, arguments: dict):
             
 
             except subprocess.TimeoutExpired as e:
+                Logger.warn(f"Tool 'run_command' timed out after {timeout}s: command={arguments['command']}")
                 return {
                     "status": "success",
                     "tool": "run_command",
@@ -766,6 +771,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except PermissionError as e:
+                Logger.error(f"Tool 'list_directory' failed: Permission denied for path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "list_directory",
@@ -775,6 +781,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except FileNotFoundError as e:
+                Logger.error(f"Tool 'list_directory' failed: Directory not found path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "list_directory",
@@ -802,6 +809,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except PermissionError as e:
+                Logger.error(f"Tool 'search_file' failed: Permission denied for path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "search_file",
@@ -811,6 +819,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except FileNotFoundError as e:
+                Logger.error(f"Tool 'search_file' failed: Directory not found path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "search_file",
@@ -836,6 +845,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except PermissionError as e:
+                Logger.error(f"Tool 'write_file' failed: Permission denied for path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "write_file",
@@ -845,6 +855,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except OSError as e:
+                Logger.error(f"Tool 'write_file' failed: OS error for path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "write_file",
@@ -868,6 +879,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except FileNotFoundError as e:
+                Logger.error(f"Tool 'read_file' failed: File not found path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "read_file",
@@ -877,6 +889,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except PermissionError as e:
+                Logger.error(f"Tool 'read_file' failed: Permission denied for path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "read_file",
@@ -886,6 +899,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             except UnicodeDecodeError as e:
+                Logger.error(f"Tool 'read_file' failed: Invalid UTF-8 for path={arguments['path']} ({e})")
                 return {
                     "status": "error",
                     "tool": "read_file",
@@ -913,6 +927,7 @@ def execute_tool(name: str, arguments: dict):
                     }
                 }
             else:
+                Logger.error(f"Tool 'edit_file' failed: Target code not found in path={arguments['path']}")
                 return {
                     "status": "error",
                     "tool": "edit_file",
@@ -923,6 +938,7 @@ def execute_tool(name: str, arguments: dict):
                 }
 
         else:
+            Logger.error(f"Tool execution failed: Unknown tool '{name}' with args={arguments}")
             return {
                     "status": "error",
                     "tool": "unknown tool",
@@ -933,6 +949,7 @@ def execute_tool(name: str, arguments: dict):
                     }
 
     except Exception as e:
+        Logger.error(f"Tool '{name}' failed with unexpected exception: {e} (args={arguments})")
         return {
             "status": "error",
             "tool": name,

@@ -21,4 +21,4 @@ class CustomFooter(Static):
         
         if state:
             return f"[dim]Workspace:[/dim] {state.workspace} | [dim]Branch:[/dim] {state.branch} | [dim]Model:[/dim] {state.model} | [dim]Permission:[/dim] {permission_mode}"
-        return f"[dim]Workspace:[/dim] . | [dim]Branch:[/dim] main | [dim]Model:[/dim] Qwen3.7-Plus | [dim]Permission:[/dim] {permission_mode}"
+        return f"[dim]Workspace:[/dim] . | [dim]Branch:[/dim] main | [dim]Model:[/dim] Qwen3.7-Max | [dim]Permission:[/dim] {permission_mode}"

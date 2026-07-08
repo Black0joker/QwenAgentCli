@@ -130,7 +130,7 @@ class MainApp(App):
 
     def on_mount(self) -> None:
         self.state.set_workspace(os.getcwd())
-        self.state.model="qwen3.7-plus"
+        self.state.model="qwen3.7-max"
         conversation = self.query_one("#conversation")
         conversation.write("Welcome to the terminal UI!")
         conversation.write("Type a message or use /commands (e.g., /clear)")
