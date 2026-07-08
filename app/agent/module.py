@@ -333,6 +333,10 @@ def parse_stream(response) -> Generator[dict, None, None]:
                             "type":"error",
                             "value":data.get("details")
                         }
+                        Logger.error(json.dumps({
+                            "type":"error",
+                            "value":data.get("details")
+                        }))
                         
                         return
                     
@@ -341,6 +345,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
                             "type":"error",
                             "value":"There is an error in Creds"
                         }
+                        Logger.error(json.dumps(errorObj))
                         return
             except json.JSONDecodeError:
                 errorScanned=True

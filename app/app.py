@@ -129,6 +129,7 @@ class MainApp(App):
             yield CustomFooter(id="footer")
 
     def on_mount(self) -> None:
+        self._update_window_title("QuenAgent")
         self.state.set_workspace(os.getcwd())
         self.state.model="qwen3.7-max"
         conversation = self.query_one("#conversation")
@@ -259,12 +260,43 @@ class MainApp(App):
                 return cmd.requires_arguments
         return False
 
+    @staticmethod
+    def _set_terminal_title(title: str) -> None:
+        """Set the terminal window/tab title using Windows API and ANSI escape."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            # Method 1: SetConsoleTitleW (works on legacy console)
+            ctypes.windll.kernel32.SetConsoleTitleW(title)
+            # Method 2: Write ANSI OSC sequence directly to console output handle
+            # This bypasses Textual's stdout and works on Windows Terminal tabs
+            STD_OUTPUT_HANDLE = -11
+            handle = ctypes.windll.kernel32.GetStdHandle(STD_OUTPUT_HANDLE)
+            if handle and handle != -1:
+                sequence = f"\x1b]0;{title}\x07".encode('utf-8')
+                written = wintypes.DWORD()
+                ctypes.windll.kernel32.WriteConsoleA(
+                    handle, sequence, len(sequence), ctypes.byref(written), None
+                )
+        except Exception:
+            pass
+
+    def _update_window_title(self, status_text: str) -> None:
+        """Update the Windows terminal tab/window title with current status."""
+        base_title = "QuenAgent"
+        if status_text == "Ready":
+            title = base_title
+        else:
+            title = f"{base_title} - {status_text}"
+        self._set_terminal_title(title)
+
     def set_status_with_input(self, status_text: str) -> None:
         """Set status bar text and enable/disable input box accordingly."""
         status = self.query_one("#status")
         input_box = self.query_one("#input_box")
         
         status.set_status(status_text)
+        self._update_window_title(status_text)
         # Disable input when not Ready, enable when Ready
         input_box.disabled = (status_text != "Ready")
 
@@ -447,8 +479,10 @@ class MainApp(App):
         # Update the status bar to show the thinking title without resetting the timer
         if self.timer_active:
             status_bar = self.query_one("#status")
+            status_text = f"Thinking: {title}"
             # Update just the text, preserving the elapsed seconds
-            status_bar.update_status_text(f"Thinking: {title}")
+            status_bar.update_status_text(status_text)
+            self._update_window_title(status_text)
 
     def _on_tool_permission(self, tool_data: dict) -> None:
         """Called when agent needs permission to execute a tool."""
