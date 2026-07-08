@@ -140,6 +140,7 @@ class AgentWrapper:
             Logger.info("Agent task cancelled")
         except Exception as e:
             Logger.error(f"Agent task error: {e}")
+            Logger.error(traceback.format_exc())
             self._call_callback('on_error', str(e))
         finally:
             self.running = False
@@ -164,16 +165,37 @@ class AgentWrapper:
                 )
                 self._call_callback('on_status', 'Sent ......')
             except Exception as e:
+                Logger.error(f"Failed to send prompt: {e}")
+                Logger.error(traceback.format_exc())
                 self._call_callback('on_error', f"Failed to send prompt: {e}")
                 return
             
             status = None
-            # Collect stream events in a thread to avoid blocking the event loop
-            # stream_events iterates over response.iter_lines() which is blocking I/O
-            actions_list = await asyncio.to_thread(lambda: list(stream_events(response)))
             results = []
             
-            for action in actions_list:
+            # Stream actions one-by-one from a background thread via asyncio.Queue
+            # This avoids blocking the event loop while processing incrementally
+            queue: asyncio.Queue = asyncio.Queue()
+            
+            def _stream_worker():
+                try:
+                    for act in stream_events(response):
+                        queue.put_nowait(act)
+                except Exception as stream_err:
+                    Logger.error(f"Stream worker error: {stream_err}")
+                    Logger.error(traceback.format_exc())
+                    queue.put_nowait({'type': 'error', 'value': str(stream_err)})
+                finally:
+                    queue.put_nowait(None)  # Sentinel to signal completion
+            
+            import threading as _threading
+            _stream_thread = _threading.Thread(target=_stream_worker, daemon=True)
+            _stream_thread.start()
+            
+            while True:
+                action = await queue.get()
+                if action is None:
+                    break
 
                 try:
                     if action['type']=="error":
@@ -350,6 +372,7 @@ class AgentWrapper:
                 self.app.call_later(callback, data)
             except Exception as e:
                 Logger.error(f"Callback error '{name}': {e}")
+                Logger.error(traceback.format_exc())
     
     def cancel(self):
         """Cancel the running agent task."""
