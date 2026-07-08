@@ -223,8 +223,11 @@ class AgentWrapper:
                         continue
                     
                     elif status == 'finished':
-                        
-                        desc = action['value']['arguments'].get('description', '')
+                        try:
+                            desc = action['value']['arguments'].get('description', '')
+                        except KeyError as ex:
+                            Logger.error(json.dumps(action))
+                            raise ex
                     
                         self._call_callback('on_status', status)
                         self._call_callback('on_finish', desc)

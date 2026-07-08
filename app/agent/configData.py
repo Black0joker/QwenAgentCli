@@ -1,35 +1,21 @@
-import os
-from dotenv import load_dotenv
-from pathlib import Path
 
-# Load environment variables from .env file if it exists
-load_dotenv()
-
-# Helper function to get env var with optional fallback
-def _get_env(key: str, fallback: str = "") -> str:
-    return os.getenv(key, fallback)
-
-# Cookies loaded from environment variables with empty string defaults
-# Users MUST set these in .env for production use
 
 cookies = {
-    'aliyungf_tc': '9350aaccbb5686343e5ee1847cfa9307808e8d8cb1ea43fa84f405dc157c2b52',
-    'acw_tc': '0a03e58a17835115307041187e4241adac5654c416de81def88d3e5249a0bc',
+    'aliyungf_tc': '29f5395228c22c3d1f8dd6c7375783b787de0c41bd46b0930a153b66c7a1934f',
+    'acw_tc': '0a06abda17835248960852876e6e5ceea7c6c8b197aa753e5719d3896185aa',
     'x-ap': 'na-vancouver-pop',
-    '_bl_uid': 'w3mOdrdgcja02dpgLw6t2Fsf3wh7',
+    '_bl_uid': 'U6mLCrsjc4O83yo4CcmtjtRce6ne',
+    'sca': '4baea723',
+    'cna': 'IlzVIsJhHFMCAcU7O3+hHe1a',
     'qwen-theme': 'light',
     'qwen-locale': 'en-US',
-    'sca': '5a82baa8',
-    'cna': '7SfVIlYwDV0CAcU7O38/E7pd',
-    '_c_WBKFRo': 'sa3jtBFycvmbD0E2WHI8rEKfBgytdE94uz4623o0',
+    '_c_WBKFRo': 'oFTJDryThGsKqEFaebbgBb80B9eQNqZaFLtgyu3f',
     '_nb_ioWEgULi': '',
-    'token': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjE3NWExNzY2LTJjN2QtNGNiMy1iNTRhLWNhNTBhMTc5NTNjNSIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzgzNTExNjE0LCJleHAiOjE3ODYxMDM2MzB9.lmOYK8var4rG4gYImlcRn5er5tSSPBkgL5PmbpyVPPc',
-    'cnaui': '175a1766-2c7d-4cb3-b54a-ca50a17953c5',
-    'aui': '175a1766-2c7d-4cb3-b54a-ca50a17953c5',
-    'atpsida': 'a4a139fb58d6522e92c39516_1783511631_4',
-    'isg': 'BHd3FoYi0QAvElWMgLuieS_5BmvBPEueQ5_3M8kkk8ateJe60Azb7jXaXsAmkCMW',
-    'ssxmod_itna': '1-7qRhqmrx8G8G0D2iDI6IAPijBqBP01DpExQ5DODLxn44GdDuBKxGuEHe0=n0=rrqGPxxD78GqxtDlPgAYDU64iaDIRuf8e2=Yv2Ir7_Y5hYBFjGAb4eTNmF88qDNNQ=83wN5h1lRaIFLRDB3DbMo7b8xNDYYDC4GwDGoD34DiDDPDbSoDATeD7qDFfCTNVlbDm4GWfeDmDGA3seDgzDDBDD=4x7jbfjx7Y4T_DDN97k_h7Za4vam1geIHVEbDjLeD/fxjP99jyIArsaSsWaE5xB=nxBjNPhnv9cPQdPWaZYqpR0q69uwCW4QArqFirYTNl0P3DxjT0GxtRrrKi4YR4YDtBHKc4DG4wx3hD2qEw1UqzRqoBqQEExxmozDKrCDKODn7Q7W5l05DE5Ddo=0Dq7xrjxoEsHQhxeIqC_SlNz7DzB_8g_7rw4D',
-    'ssxmod_itna2': '1-7qRhqmrx8G8G0D2iDI6IAPijBqBP01DpExQ5DODLxn44GdDuBKxGuEHe0=n0=rrqGPxxD78Gqh5DigOxQegleQ5GaFQAhcvroSxoxeq0gEkyYB9cMH0K=zbKzOR4D',
+    'token': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjExNTA4YTk5LTdjNGEtNGExMi1hODliLTZkZmVkYmJkNDljYSIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzgzNTI1MDAwLCJleHAiOjE3ODYxMTcwMDN9.bafkXguNS5DKFcE4K50RbaHVs2oYrieE9d4TjRhds6E',
+    'isg': 'BIOD9dsm7aQvMaFQy7X1lTK5Ekct-Bc6NwNjT7Vgx-JZdKOWPcrAi4pm6hw6VG8y',
+    'atpsida': '544cd5154e09b79c4a2c541f_1783525003_6',
+    'ssxmod_itna': '1-QqGx9DcGqiw=DODhx_xmq0QKex3k7ohDBP011D_xQ5DODLxn4eGdquWDB0tbxCq/DeCYih4mzKK=G5D/AifqDyGxA3DT=4Ft4lQnwD_vWCzn4PzQ7iGEP4L=_k=tqw=0exOGQvqoVGZKny8C1KDHxi8rP2YQQ4DxxGTDCeDQxirDD4DADibrxD11DDkD04IzKfA84GWDm4IDGeDehEmDYveDD5DA1YDwE4Idi0IeDDzUg9PKZfj58k5//gDRFeID7v3DlP48TCUky=xI3dcPc3Tb40kfq0O_92ErgMQk_SA6t4eQ0n/w0Pe02YSxOSh8i_xbRN0xP70CS2blxetiGYDqjDN/vKg4DG3wChdQG4oO1UqzRwzlD4SkQLxNVgQqA5i0DG2DBA57lQ/DY4xxeOsHCeY04F0DQ7I4rwiDwQ_oq7DD2_6rmQhdoxwCxw8Ow4D',
+    'ssxmod_itna2': '1-QqGx9DcGqiw=DODhx_xmq0QKex3k7ohDBP011D_xQ5DODLxn4eGdquWDB0tbxCq/DeCYih4mzKK=7eDABgkOXxZDj4wzFAFWSY4w/S=QNzV4tnYqKFSRFQxxD',
 }
 
 

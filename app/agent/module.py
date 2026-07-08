@@ -329,23 +329,25 @@ def parse_stream(response) -> Generator[dict, None, None]:
                     data=errorObj.get("data")
                     
                     if data.get("code")=="RateLimited":
-                        yield {
-                            "type":"error",
-                            "value":data.get("details")
-                        }
                         Logger.error(json.dumps({
                             "type":"error",
                             "value":data.get("details")
                         }))
+                        yield {
+                            "type":"error",
+                            "value":data.get("details")
+                        }
+                        
                         
                         return
                     
                     if data.get("code")=="Bad_Request":
+                        Logger.error(json.dumps(errorObj))
                         yield {
                             "type":"error",
                             "value":"There is an error in Creds"
                         }
-                        Logger.error(json.dumps(errorObj))
+                        
                         return
             except json.JSONDecodeError:
                 errorScanned=True

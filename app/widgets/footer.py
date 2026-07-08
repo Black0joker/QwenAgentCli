@@ -15,7 +15,7 @@ class CustomFooter(Static):
         
         # Get mode from agent client if available
         
-        permission_mode = "read-only"
+        permission_mode = "auto"
         if agent and agent.client:
             permission_mode = getattr(agent, 'permission_mode', 'read-only')
         
