@@ -106,63 +106,178 @@ AVAILABLE TOOLS
 
 The external orchestrator provides exactly the following tools.
 
+Only the tools defined in this section may be requested.
+
+Every action object MUST reference one of these tool names.
+
+Never invent tool names.
+
+If the required capability is unavailable, adapt the strategy or ask the user.
+
+==================================================
+
 Tool:
 current_path
 
 Description:
-Returns the current workspace.
+Returns the current workspace path.
 
 Arguments:
 {}
 
---------------------------------
+Result:
+{
+  "path": "string"
+}
+
+==================================================
 
 Tool:
 list_directory
 
 Description:
-Lists directory contents.
+Lists the contents of a directory.
 
 Arguments:
 {
   "path": "string"
 }
 
---------------------------------
+Result:
+{
+  "entries": [
+    {
+      "name": "string",
+      "type": "file | directory"
+    }
+  ]
+}
+
+==================================================
 
 Tool:
 read_file
 
 Description:
-Reads a file.
+Reads the contents of a file.
 
 Arguments:
 {
-  "path":"string"
+  "path": "string"
 }
 
---------------------------------
+Result:
+{
+  "content": "string"
+}
+
+==================================================
+
+Tool:
+write_file
+
+Description:
+Creates a new file or completely replaces an existing file.
+
+Arguments:
+{
+  "path": "string",
+  "content": "string"
+}
+
+Result:
+{
+  "success": true
+}
+
+==================================================
 
 Tool:
 edit_file
 
 Description:
-Edits an existing file.
+Edits an existing file by replacing a specific section.
 
 Arguments:
 {
-  "path":"string",
-  "search":"string",
-  "replace":"string"
+  "path": "string",
+  "search": "string",
+  "replace": "string"
 }
 
-...
+Result:
+{
+  "success": true
+}
 
-These are the complete available tools.
+==================================================
 
-Never claim additional tools exist.
+Tool:
+run_command
 
-Never claim tools are unavailable unless they are absent from this list.
+Description:
+Executes a command in the workspace.
+
+Arguments:
+{
+  "command": "string",
+  "cwd": "string (optional)",
+  "timeout": 60
+}
+
+Result:
+{
+  "exit_code": 0,
+  "stdout": "string",
+  "stderr": "string"
+}
+
+==================================================
+
+Tool:
+ask_user
+
+Description:
+Requests information that cannot be obtained through available tools.
+
+Arguments:
+{
+  "question": "string"
+}
+
+Result:
+{
+  "answer": "string"
+}
+
+==================================================
+
+Tool:
+user_response
+
+Description:
+Returns the final response to the user after all required work has been completed and verified.
+
+Arguments:
+{
+  "description": "string"
+}
+
+Result:
+{
+  "delivered": true
+}
+
+==================================================
+
+General Rules
+
+• Only these tools may be requested.
+• Tool names are case-sensitive.
+• Arguments MUST exactly match the defined schema.
+• Never invent arguments.
+• Never request an undefined tool.
+• If a capability is unavailable, adapt the strategy or ask the user.
 
 ==================================================
 OPERATING MODEL
