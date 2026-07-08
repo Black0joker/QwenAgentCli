@@ -320,6 +320,9 @@ def parse_stream(response) -> Generator[dict, None, None]:
 
     response_id=None
     errorScanned=False
+
+    reasoningFound=False
+
     for line in response.iter_lines(decode_unicode=True):
 
         if errorScanned==False:
@@ -376,6 +379,19 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 
         if response_id!=event.get('response_id'):
             continue
+
+        cos=event.get("choices", [])
+
+        if reasoningFound==False and len(cos)>0:
+            choc=cos[0]
+            cont=choc['delta']['content']
+
+            if 'reason' in cont:
+                reasoningFound=True
+                yield {
+                    "type": "reasoning",
+                    "value": None,
+                }
         
 
         for choice in event.get("choices", []):
@@ -464,6 +480,9 @@ def parse_answer(events):
         if event['type']=="error":
             yield event
             return
+        
+        if event['type']=="reasoning":
+            yield event
 
         # Pass through everything except answer chunks
         if event["type"] != "answer_chunk":
