@@ -11,4 +11,4 @@ build/
 *.env
 session_id.txt
 error.log
-logs/
+logs/**

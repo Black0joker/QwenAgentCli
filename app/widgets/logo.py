@@ -16,12 +16,12 @@ class Logo(Static):
         # Asymmetrical arrow/ribbon design built with block characters
         # Width ranges from 3 to 8 characters, height is 7 lines
         lines = [
-            "[color=#58a6ff]   ▄▄▄[/color]",
-            "[color=#6b9eff]  ▄████▄[/color]",
-            "[color=#7e96ff] ▄██████▄[/color]",
-            "[color=#918eff]████████[/color]",
-            "[color=#a486ff] ██████▀[/color]",
-            "[color=#b080ff]  ████▀[/color]",
-            "[color=#bc8cff]   ██▀[/color]"
+            "[#58a6ff]   ▄▄▄[/]",
+            "[#6b9eff]  ▄████▄[/]",
+            "[#7e96ff] ▄██████▄[/]",
+            "[#918eff]████████[/]",
+            "[#a486ff] ██████▀[/]",
+            "[#b080ff]  ████▀[/]",
+            "[#bc8cff]   ██▀[/]"
         ]
         return Text.from_markup("\n".join(lines))

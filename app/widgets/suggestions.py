@@ -17,15 +17,21 @@ class CommandListItem(ListItem):
 
 class SuggestionsList(ListView):
     DEFAULT_CSS = """
+    CommandListItem {
+        height: 1;
+    }
     .command-row {
+        height: 1;
         padding: 0 1;
     }
     .command-name {
         color: #3fb950;
         width: 15;
+        height: 1;
     }
     .command-desc {
         color: #8b949e;
+        height: 1;
     }
     .highlight .command-name {
         color: #c9d1d9;
