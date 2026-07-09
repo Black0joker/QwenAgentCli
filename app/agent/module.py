@@ -323,7 +323,16 @@ def parse_stream(response) -> Generator[dict, None, None]:
 
     reasoningFound=False
 
+
     for line in response.iter_lines(decode_unicode=True):
+        if not line:
+            continue
+
+        if response_id:
+            LOG_FILE = Path(__file__).parent.parent.parent / "logs" / f"logs/stream_log_{response_id}.log"
+            LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with LOG_FILE.open('a',encoding="utf-8") as file:
+                file.write(str(line)+"\n")
 
         if errorScanned==False:
             try:
@@ -331,31 +340,32 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 if errorObj!=None and errorObj.get("success") == False:
                     data=errorObj.get("data")
                     
-                    if data.get("code")=="RateLimited":
-                        Logger.error(json.dumps({
-                            "type":"error",
-                            "value":data.get("details")
-                        }))
-                        yield {
-                            "type":"error",
-                            "value":data.get("details")
-                        }
+                    # if data.get("code")=="RateLimited":
+                    #     Logger.error(json.dumps({
+                    #         "type":"error",
+                    #         "value":data.get("details")
+                    #     }))
+                    #     yield {
+                    #         "type":"error",
+                    #         "value":data.get("details")
+                    #     }
                         
                         
-                        return
+                    #     return
                     
-                    if data.get("code")=="Bad_Request":
-                        Logger.error(json.dumps(errorObj))
-                        yield {
-                            "type":"error",
-                            "value":"There is an error in Creds"
-                        }
-                        
-                        return
+                    # if data.get("code")=="Bad_Request":
+                    Logger.error(json.dumps(errorObj))
+                    yield {
+                        "type":"error",
+                        "code":data.get("code"),
+                        "value":data.get("details")
+                    }
+                    
+                    return
             except json.JSONDecodeError:
                 errorScanned=True
 
-        if not line or not line.startswith("data: "):
+        if not line.startswith("data: "):
             continue
 
         payload = line[6:].strip()

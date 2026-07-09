@@ -18,60 +18,54 @@ A terminal-based AI assistant built with the Textual framework that provides an 
 ```
 QuenAgentCli/
 ├── main.py                    # Application entry point
-├── appApi.py                  # FastAPI server for log streaming
 ├── changePref.py              # Script to update Qwen personalization
 ├── removeChat.py              # Utility to delete old chats
-├── test.py                    # Stream parsing utilities
+├── test.py                    # Cookie export utility
 ├── requirements.txt           # Python dependencies
-├── pyproject.toml            # Project metadata
-├── PROJECT_DESCRIPTION.md    # Detailed project documentation
-├── tasks.md                  # Bug analysis and task list
-├── README.md                 # This file
+├── pyproject.toml             # Project metadata
+├── README.md                  # This file
 │
-├── app/                      # Main application package
+├── app/                       # Main application package
 │   ├── __init__.py
-│   ├── app.py                # MainApp class - core UI and logic
-│   ├── agent_wrapper.py      # Agent integration layer with threading
-│   ├── command_defs.py       # Command definitions (/clear, /help, etc.)
-│   ├── commands.py           # Legacy command definitions
+│   ├── app.py                 # MainApp class - core UI and logic
+│   ├── agent_wrapper.py       # Agent integration layer (asyncio-based)
+│   ├── command_defs.py        # Command definitions (/clear, /help, etc.)
 │   │
-│   ├── agent/                # Agent module
-│   │   ├── __init__.py
-│   │   ├── module.py         # QuenClient, tool execution, stream parsing
-│   │   ├── configData.py     # API credentials (cookies, headers)
-│   │   ├── logger.py         # Custom logging with colored output
-│   │   ├── system_quen.md    # System prompt for agent
-│   │   └── requirements.txt  # Agent-specific dependencies
+│   ├── agent/                 # Agent module
+│   │   ├── configData.py      # API credentials (cookies, headers)
+│   │   ├── logger.py          # Custom logging with colored output
+│   │   ├── module.py          # QuenClient, tool execution, stream parsing
+│   │   ├── requirements.txt   # Agent-specific dependencies
+│   │   └── system_quen.md     # System prompt for agent
 │   │
-│   ├── state/                # State management
+│   ├── state/                 # State management
 │   │   ├── __init__.py
-│   │   └── app_state.py      # AppState dataclass
+│   │   └── app_state.py       # AppState dataclass
 │   │
-│   ├── widgets/              # Custom Textual widgets
+│   ├── widgets/               # Custom Textual widgets
 │   │   ├── __init__.py
-│   │   ├── conversation.py   # Chat message display
-│   │   ├── input_box.py      # User input with command detection
-│   │   ├── header.py         # Status header
-│   │   ├── footer.py         # Metadata footer
-│   │   ├── status.py         # Animated status bar with timer
-│   │   ├── suggestions.py    # Command autocomplete dropdown
+│   │   ├── conversation.py    # Chat message display
+│   │   ├── input_box.py       # User input with command detection
+│   │   ├── header.py          # Status header
+│   │   ├── footer.py          # Metadata footer
+│   │   ├── status.py          # Animated status bar with timer
+│   │   ├── suggestions.py     # Command autocomplete dropdown
 │   │   ├── tool_permission.py # Interactive permission selector
-│   │   └── logo.py           # Gradient logo widget
+│   │   └── logo.py            # Gradient logo widget
 │   │
-│   ├── commands/             # Future command modules (placeholder)
-│   ├── events/               # Custom event handlers (placeholder)
-│   ├── layouts/              # Layout definitions (placeholder)
-│   ├── screens/              # Full-screen views (placeholder)
-│   ├── theme/                # Theming (placeholder)
-│   ├── animations/           # Animation utilities (placeholder)
-│   └── utils/                # Utility functions
-│       └── syntax_highlighter.py
+│   ├── animations/            # Animation utilities (placeholder)
+│   ├── commands/              # Future command modules (placeholder)
+│   ├── events/                # Custom event handlers (placeholder)
+│   ├── layouts/               # Layout definitions (placeholder)
+│   ├── screens/               # Full-screen views (placeholder)
+│   ├── theme/                 # Theming (placeholder)
+│   └── utils/                 # Utility functions
+│       └── syntax_highlighter.py  # VSCode-like syntax highlighting
 │
-├── config/                   # Configuration files (placeholder)
-├── assets/                   # Static assets (placeholder)
-├── logs/                     # Application logs
-│   └── agent.log
-└── __pycache__/              # Python cache
+├── assets/                    # Static assets (placeholder)
+├── config/                    # Configuration files (placeholder)
+└── logs/                      # Application logs
+    └── agent.log
 ```
 
 ## Installation
@@ -158,10 +152,10 @@ The central application class that:
 
 #### AgentWrapper (`app/agent_wrapper.py`)
 Bridges the UI and agent logic:
-- Runs agent in background thread to prevent UI blocking
-- Manages callbacks for UI updates
-- Handles tool permission decisions
-- Implements thread-safe communication patterns
+- Runs agent as asyncio task to prevent UI blocking
+- Manages callbacks for UI updates via `call_later`
+- Handles tool permission decisions asynchronously
+- Implements async/await communication patterns with event-based synchronization
 
 #### QuenClient (`app/agent/module.py`)
 API client for Qwen:
@@ -193,6 +187,7 @@ Custom Textual widgets provide:
 - **SuggestionsList**: Autocomplete dropdown for commands
 - **ToolPermissionWidget**: Interactive permission selector with keyboard navigation
 - **Logo**: Gradient branding element
+- **SyntaxHighlighter**: VSCode Dark+ themed code highlighting using Pygments and Rich
 
 ## Development
 

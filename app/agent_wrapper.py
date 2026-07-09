@@ -200,6 +200,16 @@ class AgentWrapper:
                 try:
                     if action['type']=="error":
                         self._call_callback('on_error', f"{action['value']}")
+                        if action['code']=="Bad_Request" and action['value']=='The chat is in progress!':
+                            continue
+                        elif action['code']=="RateLimited":
+                            return
+                        
+                        else:
+                            return
+                        
+                    if action['type']=="function":
+                        self._call_callback('on_error', f"The Model Is hallucinating => {action['name']}")
                         return
                     
                     if action['type']=="reasoning":
