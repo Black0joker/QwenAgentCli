@@ -322,14 +322,14 @@ def parse_stream(response) -> Generator[dict, None, None]:
     errorScanned=False
 
     reasoningFound=False
-
+    chat_id=None
 
     for line in response.iter_lines(decode_unicode=True):
         if not line:
             continue
 
-        if response_id:
-            LOG_FILE = Path(__file__).parent.parent.parent / "logs" / f"logs/stream_log_{response_id}.log"
+        if response_id and chat_id:
+            LOG_FILE = Path(__file__).parent.parent.parent / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
             LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
             with LOG_FILE.open('a',encoding="utf-8") as file:
                 file.write(str(line)+"\n")
@@ -340,20 +340,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 if errorObj!=None and errorObj.get("success") == False:
                     data=errorObj.get("data")
                     
-                    # if data.get("code")=="RateLimited":
-                    #     Logger.error(json.dumps({
-                    #         "type":"error",
-                    #         "value":data.get("details")
-                    #     }))
-                    #     yield {
-                    #         "type":"error",
-                    #         "value":data.get("details")
-                    #     }
-                        
-                        
-                    #     return
                     
-                    # if data.get("code")=="Bad_Request":
                     Logger.error(json.dumps(errorObj))
                     yield {
                         "type":"error",
@@ -379,8 +366,9 @@ def parse_stream(response) -> Generator[dict, None, None]:
             continue
 
         if not response_id_sent:
-            response_id = event.get("response_id")
-            if response_id:
+            response_id = event.get("response.created").get("response_id")
+            chat_id=event.get('response.created').get("chat_id")
+            if response_id and chat_id:
                 response_id_sent = True
                 yield {
                     "type": "response_id",
