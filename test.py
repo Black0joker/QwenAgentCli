@@ -9,30 +9,33 @@ import json
 
 # print(js)
 
-cookie_string = """x-ap=na-vancouver-pop; sca=2a8faafa; cna=0DDZIp5uKmECAcU7H6nX2JAH; qwen-locale=en-US; _c_WBKFRo=74YOjRlcjccLdIz9XD0noKAsej5qEdMoqX9iNhsR; _nb_ioWEgULi=; cnaui=d83e0440-32a7-45f5-a15a-ee1b3c71eebe; aui=d83e0440-32a7-45f5-a15a-ee1b3c71eebe; qwen-theme=dark; atpsida=165287debc875489b1482162_1783778189_21; isg=BGNjQNJpDRhqu8EsxyOK3zQ58qcNWPeaV2MD75XB90Nx1IL2HSgq69bMyrxa9E-S; ssxmod_itna=1-QqU2GK4jOKAKi7G7DgDQuo1tDQDCDeTx0dGMD3qe7tDRDFqAPDODCOGFRw1W_0L0Ht5eR2dqNDlEOnoDUxqiaDI8ejCCBEGDvQOW3wDPoltCGqb3CtTBGemzWBFIbmj5lFhvS5IqHVOjm7QDU4Gn88DOKOGrDYYDC4GwDGoD34DiDDPDbfoDAMeD7qDFUjTiq=TDm4GWUeDmDGAdweDgGDDBDD64x7QaUnhxBiTtDDNcWL4om2c7dj9TScux_a0dx0taDBd59I7Cg9kt3=9fPmam_eGyF5Gu4ZeTkfH8nlWrO1eOtDo/5xdR0qwGD32qdA5qG4W7r2oNlTKtBDlGDRGq3ixFlDQCQTed7xDi2qtQKPcroi49ZUB=XS2qPxKmCIgDAParP0pleIZ=IzlqqBxxteN0i5jiPmGYfADR0rnN=ihxli3iWOt4b0ij0iLDiD3D; ssxmod_itna2=1-QqU2GK4jOKAKi7G7DgDQuo1tDQDCDeTx0dGMD3qe7tDRDFqAPDODCOGFRw1W_0L0Ht5eR2duYDi=S0IqlmgBDGatiOGW=PWDGNtbvopryXR0zGLH7HZYkjS0594TRHN7peN1OoNCXXfsyrrGq0hkn1GhSoPx3bF7qeANx3F8Tox5gZYGE1Px6pK1qAgCWgY7deBxmzo5rUBffzSaWG9Hnp2hbg0GdbDEpEDxSS0LNSx0Wck17g3hvFF2SbmkH2HRq7kEqjCEzC3_u3p5ti7g03UxStGeRaFEtDSHn9zAba7GbYrkp4uW5BxyBDK1U52vS1dfA=LpEDgGD9E2E6RCIlhEc60IrfxfNbr5oAGDb50ixAoPOnGloqNttYtX1PEyEDEixe/IxYXyAXhcNLoqUQRLCGj6prFK_IK4iTHzPOGR4UNfeTji29i5ACNkoqroXjpagnnOR=gmw0Bpex9xzKTxFp_5fnt0lr3QY7nh1rhMayb8Kc8YcGYr6jRjaAt02b7XQ9OGaVaINrGW8yXYFUQqptqcKyh/pqCnD4qQwbBFnEDwl_FXSN9zDSCFtQ__gx30qXnqhRxp3MxENjeOTEWPDM3lqPBeoQ47qM6RqsDe9itsikpuwfuxxD"""
+cookie_string = """x-ap=na-vancouver-pop; qwen-locale=en-US; sca=00f98df3; cna=9D/ZIqf50y4CAcU7H6nlS/KG; _c_WBKFRo=URLaVgwlNIQXNFmohahDVYB4K3nExFddqfVGtbAD; _nb_ioWEgULi=; cnaui=fca95a88-3dcc-4267-886f-27fa357c6420; aui=fca95a88-3dcc-4267-886f-27fa357c6420; qwen-theme=dark; atpsida=b95c37bf4dec9bb6dbd2e5d3_1783780048_7; isg=BFxc5RnEWj1gvC5ht7rIsvFoLXoO1QD_5PYs4jZfAccLgfsLXudGjuqz5fF5CThX; ssxmod_itna=1-eqRxyD0ii=GQc4eFx79fG8IK4BPBtGRDeq7tDRDFqApKDHDI21DDvuUxq87qq4SdSAcxD=q0xGXxdSe4GkLDWPGESjfIvxDjo2pd3ciBBD_erGmD_uq8iMQ=6qizIY7GYhTu/4lCvNXAtDB3Dbuo78AwexYYDC4GwDGoD34DiDDPDbRoDAdeD7qDFfCTNVlbDm4GWfeDmDGA3seDg_DDBDD=4x7jbfCx7iDTeDDNcWLD97Za4v=m1geIH57G3x0UbDBLPRF7kcIkeKZaEEFamzeGyb5Gu/Qeb18HH0jWiaa2S8GAtlA6tQDbGxrn44Ghq3qVG2tA2FFAx02KiGFn45Y4x0rVnA5DDWPorz0qKrd1i16M12kzBYr=GDYExYoGRgYlAxPCx8hK/Y_rC5Si=V7_mCxeGD8hYk0x8jp1AY4ChxM_Y0YD_m7nq7l3kWDD; ssxmod_itna2=1-eqRxyD0ii=GQc4eFx79fG8IK4BPBtGRDeq7tDRDFqApKDHDI21DDvuUxq87qq4SdSAcxD=qSDDftKGrju4eYDjbwPbObeDsNGo69W7dRIwAy0bo_YdjKb6ItMnRswT6QQ7OHO01OBLQ4=//qDkBLDnWkpx8L6CWCDnm4KPofL93C3gfjjazqRElQrZ_CrXi0G2m82UGhDakxuxfkP8KaTy9Yd4iwHw94=khdbhadW_=za4vlcb5YRV36xQamyFKWrkHWBOkOcxldgaBccS8dQ2I8DL7LtehkU0xtbKaLL8OKFdrLk8jzD7jjA6GM6UUlvM1EADj86EtBhtlioShCGq10q8epsGD4rAo/reYD"""
 cookies = {}
 
-# for item in cookie_string.split(";"):
-#     item = item.strip()
-#     if "=" in item:
-#         key, value = item.split("=", 1)  # split only on the first '='
-#         cookies[key] = value
-
-cookies = {
-    'aliyungf_tc': '453960c28b792862b96f29dbae5a1d26ec2985a0462f45a9e6412a524a61cdf0',
-    'acw_tc': '0a06abda17837759505022611e4c6277c4fdf648d1e4b25d8cb511e35d88c1',
+cookies={
+    'aliyungf_tc': '5209190afb5d92e1ae17ec50f0d8d6d8f963a5c447cc5ea90f63ec37bfbf8ca1',
+    'acw_tc': '0a03e58c17837798245053442e495a7771faa2062dd37063e82c756061b1e5',
     'x-ap': 'na-vancouver-pop',
-    'sca': '2a8faafa',
-    'cna': '0DDZIp5uKmECAcU7H6nX2JAH',
-    'qwen-theme': 'light',
     'qwen-locale': 'en-US',
-    '_c_WBKFRo': '74YOjRlcjccLdIz9XD0noKAsej5qEdMoqX9iNhsR',
+    'sca': '00f98df3',
+    'cna': '9D/ZIqf50y4CAcU7H6nlS/KG',
+    '_c_WBKFRo': 'URLaVgwlNIQXNFmohahDVYB4K3nExFddqfVGtbAD',
     '_nb_ioWEgULi': '',
-    'atpsida': '165287debc875489b1482162_1783775983_3',
-    'token': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImQ4M2UwNDQwLTMyYTctNDVmNS1hMTVhLWVlMWIzYzcxZWViZSIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzgzNzc1OTc5LCJleHAiOjE3ODYzNjc5OTZ9.GGBnh6BIeIRuBLXuhOmIwKfI7rOovTA6aUt3lsJnmO0',
-    'isg': 'BEhIL4H4tjl8utq98DphnnvwGbZa8az76Nq4XgL5lUO23ehHqgOeix9TUa2tbWTT',
-    'ssxmod_itna': '1-QqU2GK4jOKAKi7G7DgDQuo1tDQDCDeTx0dGMD3qe7tDRDFqAPDODCOGFRw1W_0LGGq3WWC7DvrWBxGN=wtx0=7Df40WwGpqEePeBmoTTOeAYhyhqCFbhw8oRlA9w4odpcWjvMuZmXtVpWkLrDB3DbqfxmOmxKxGGD0oDt4DIDAYDDxDWDYoADGUTDG=D7xTNqaW=xi3DbxTDi4D_0WbDmq4DGqDnQeG2WxT5t8TtDDX98L_yzaFq6ZesVCDOpi4Qx0taDBd59IqQupkXg0WOE9SFHbbDzw1DtTnTtP3sEOTW56crmgDMt7eYxtwGD=2qdA5q7YQ_t3iN5iKtDGZiKCix3A_5ioIxo1CeDD3ze0rzDUQ_9xNgrNM2wPoqPeApBGpQGI0Y4lRXBiRYRzlqqYmhYhwQ_GFeCSGPoipQ4VEx3QD53q3Bx3eAri4pGepmprRxxD',
-    'ssxmod_itna2': '1-QqU2GK4jOKAKi7G7DgDQuo1tDQDCDeTx0dGMD3qe7tDRDFqAPDODCOGFRw1W_0LGGq3WWC7DvrWKxD3z5WAm0DNDFERDLNa_CnYmsg2u5ihqpCnk80CeD',
+    'cnaui': 'fca95a88-3dcc-4267-886f-27fa357c6420',
+    'aui': 'fca95a88-3dcc-4267-886f-27fa357c6420',
+    'token': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImZjYTk1YTg4LTNkY2MtNDI2Ny04ODZmLTI3ZmEzNTdjNjQyMCIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzgzNzc5ODQ3LCJleHAiOjE3ODYzNzIwMzl9.kc9iulY1sPcbh76LxPc0aNUyYewPdp0o1-LWVS_tMSk',
+    'qwen-theme': 'dark',
+    'atpsida': 'b95c37bf4dec9bb6dbd2e5d3_1783780048_7',
+    'ssxmod_itna': '1-eqRxyD0ii=GQc4eFx79fG8IK4BPBtGRDeq7tDRDFqApKDHDI21DDvuUxq871eeD8i7YYt4V0xGXxdSe4GkLDWPGESjfIvxDjo2pd3ci7DUsxrb05RhqibTdkeYVE/vh98ErHM1M2u9xGLDY=vGEhtteGGD0oDt4DIDAYDDxDWDYovDGUiDG=D7ORQgju3xi3DbObDi4D_IjrDmd4DGqDneeG23ORPGxxdrDDll2v4KAxaka07qoH=hEcxK7bDjLeD/8xjxI9jyKhik=SErPEKxB=nxBjtqrWvRcPd5cTWrCUKtRwKAEqMG2Nn44Ghq3urG2tA2FbAx02KiGFn45/xx0r5Gr5lG5DDWBDxwO8HmDZLqEw1UqzRq55fxMotdDo0io7CqqCxB2DFniNC5ZAD8xKYLqdGDeidcExtiwYR_17t0YhVf_Dxt1id10_z0_HhEYiDD',
+    'ssxmod_itna2': '1-eqRxyD0ii=GQc4eFx79fG8IK4BPBtGRDeq7tDRDFqApKDHDI21DDvuUxq871eeD8i7YYt4VSDDftdlD0IvDFxFwKi5QAOq8DBkPQALFYPFyxGPN6Myf=/21cD22p9Akq4iknmzysjL4uDZrwWwEK4G1pW=6P_hOcPkacNKbOqsxq4krgKKFP=IpFdbPfIw/PApxKIc64pv3ALo4cN4SAO2aHavfEOwIwx9xczO3EpK05Qe/qp0i9N7_C8uhKx=I7u6UMpbZucIg9FqGBNbHyDLrYQzNP6DRP5Fo6GwTds/Fst053Inwl3=rtlG3zqt=iQ02OmfdeGiojOmEPBoQIkdVqNxbCs2dlxraODcbCixNikdsoWvuhj8Tkj=deKM2d7mQ87aeMCYlxydryl8CQY/eTm2r=dFI2w6rmLjILjCo4p_M_CR5f2Ht7rpgs7hNw4rg0Wjr3I8NaWFfTkPbWh=mtSTc2r7bTz1mXrOFozlAd=hbgD_92b26Ng23eGr0OOfd76DOwLjSW5C63Q/xf4tdnr7l6GxX8KtOURewDS43Y3xxThqDi4S5BrrExKRxrPq1ir1m2QDR8wfj6K=6_ick1fO7_a7AOAix=nu3ovr_r9cxNisdbvNW4SPhcBDHcjoK7NHhzYS4QFnFEoeAHIhleFRCosWoN/hFhWrEI=uvx_qrNrcjxYnwOnsmRveQcTgioOrLg5DxwAYYB0C5c9g0s3RKBadiTeGqwPKN=xQj1dDT0QBi5Bxz0WGqSDNiqYixlhEIo3wei5iwYGDD',
+    'isg': 'BGFhTEy_r2I8VgMWYhEdHRzDcC17DtUAmQ1BNcM1z2jmKoj8ClyG0l-siEas4m04',
 }
+
+for item in cookie_string.split(";"):
+    item = item.strip()
+    if "=" in item:
+        key, value = item.split("=", 1)  # split only on the first '='
+        cookies[key] = value
+
 
 print(json.dumps(cookies,indent=4))

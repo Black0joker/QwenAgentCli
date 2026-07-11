@@ -21,4 +21,5 @@ COMMANDS = [
     Command("/chats", "List all chats"),
     Command("/change_chat", "Change to a different chat (use number or ID)", requires_arguments=True),
     Command("/permission", "Toggle permission mode between auto and read-only"),
+    Command("/change_cookies", "Update cookies from a cookie string and recreate client", requires_arguments=True),
 ]

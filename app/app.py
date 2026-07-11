@@ -14,6 +14,9 @@ from .widgets import Logo
 from .state import AppState
 from app.command_defs import COMMANDS
 from .agent_wrapper import AgentWrapper
+from app.agent.configData import save_cookies
+from app.agent.module import create_client
+import json
 import traceback
 class MainApp(App):
     BINDINGS = [
@@ -361,6 +364,13 @@ class MainApp(App):
         elif cmd == "permission":
             self.handle_permission_command(conversation)
             self.set_status_with_input("Ready")
+        elif cmd == "change_cookies":
+            if len(parts) < 2:
+                conversation.write("Usage: /change_cookies <cookie_string>")
+                self.set_status_with_input("Ready")
+            else:
+                cookie_string = " ".join(parts[1:])
+                self.handle_change_cookies_command(conversation, cookie_string)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -719,6 +729,44 @@ class MainApp(App):
         
         # Refresh the footer to show the new permission mode
         self.query_one("#footer").refresh()
+
+    def handle_change_cookies_command(self, conversation, cookie_string: str) -> None:
+        """Handle the /change_cookies command to update cookies and recreate client."""
+        try:
+            # Parse cookie string into dict
+            cookies = {}
+            for item in cookie_string.split(";"):
+                item = item.strip()
+                if "=" in item:
+                    key, value = item.split("=", 1)
+                    cookies[key] = value
+
+            if not cookies:
+                conversation.write("No valid cookies found in the provided string.")
+                self.set_status_with_input("Ready")
+                return
+
+            # Save cookies to JSON file
+            if save_cookies(cookies):
+                conversation.write(f"Saved {len(cookies)} cookies to cookies.json")
+            else:
+                conversation.write("Failed to save cookies to file.")
+                self.set_status_with_input("Ready")
+                return
+
+            # Recreate client with new cookies
+            if self.agent:
+                self.agent.client = create_client()
+                self.agent.session_id = None
+                self.agent.parent_message_id = None
+                conversation.write("Client recreated with new cookies. New chat session will be created on next message.")
+            else:
+                conversation.write("Agent not initialized. Cookies saved but client not recreated.")
+
+            self.set_status_with_input("Ready")
+        except Exception as e:
+            conversation.write(f"Error changing cookies: {e}")
+            self.set_status_with_input("Ready")
 
     def _scroll_to_bottom(self) -> None:
         """Scroll the scrollable area to the bottom."""

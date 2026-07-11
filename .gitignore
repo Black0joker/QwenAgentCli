@@ -12,3 +12,5 @@ build/
 session_id.txt
 error.log
 logs/
+logs/agent.log
+test.py

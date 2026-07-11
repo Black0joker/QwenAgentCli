@@ -6,7 +6,7 @@ from pathlib import Path
 COOKIE_FILE = Path(__file__).parent.parent.parent / "config" / "cookies.json"
 
 # Headers as constants
-HEADERS = headers = {
+HEADERS = {
     'Host': 'chat.qwen.ai',
     'X-Request-Id': '4a16e33c-c53d-43c6-8f5f-ed155e04439f',
     'sec-ch-ua-platform': '"Windows"',
