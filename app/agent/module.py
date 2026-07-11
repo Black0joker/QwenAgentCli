@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Generator, Dict, Any, Optional
 import requests
 
-from app.agent.configData import cookies, headers
+from app.agent.configData import HEADERS, load_cookies, save_cookies
 from app.agent.logger import Logger
 
 # Global working directory that can be updated dynamically
@@ -29,17 +29,24 @@ def get_working_directory():
 
 class QuenClient:
     """Client for interacting with the DeepSeek chat API."""
-    def __init__(self, cookies, headers, model="qwen3.7-max"):
+    
+    # Headers as class constant
+    HEADERS = HEADERS
+    
+    def __init__(self, model="qwen3.7-max"):
         self.session = requests.Session()
-
-        self.session.cookies.update(cookies)
-        self.session.headers.update(headers)
+        
+        # Load cookies from JSON file
+        self._cookies = load_cookies()
+        self.session.cookies.update(self._cookies)
+        self.session.headers.update(self.HEADERS)
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
         self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
         
-        self.Mode="thinking"  # Default mode is "normal"
+        self.Mode="normal"  # Default mode is "normal"
         self.model = model  # Configurable model name
         
+        Logger.error(json.dumps(self._cookies))
     
 
     def _request(self, method, url, **kwargs):
@@ -66,9 +73,9 @@ class QuenClient:
             'project_id': '',
         }
 
-        response = self._request("POST", self.new_chat_url, cookies=cookies, headers=headers, json=json_data)
+        response = self._request("POST", self.new_chat_url, json=json_data)
 
-
+        Logger.error(response.text)
         
         chat_id = response.json()['data']['id']
         return chat_id
@@ -83,7 +90,7 @@ class QuenClient:
         response = self._request(
             "GET",
             "https://chat.qwen.ai/api/v2/chats/",
-            params=params,cookies=cookies, headers=headers
+            params=params
         )
         chats = response.json()["data"]
         Logger.success(f"Fetched {len(chats)} chat sessions.")
@@ -95,8 +102,6 @@ class QuenClient:
         response = self._request(
             "GET",
            f'https://chat.qwen.ai/api/v2/chats/{chat_session_id}',
-            cookies=cookies,
-            headers=headers,
         )
         id= response.json()['data']['currentId']
         Logger.success(f"Fetched history for session: {chat_session_id}")
@@ -108,8 +113,7 @@ class QuenClient:
         response = self._request(
             "GET",
             f'https://chat.qwen.ai/api/v2/chats/{chat_session_id}',
-            cookies=cookies,
-            headers=headers,
+            
         )
         data = response.json()
         Logger.success(f"Fetched history for session: {chat_session_id}")
@@ -120,8 +124,6 @@ class QuenClient:
         response = self._request(
             "DELETE",
             f'https://chat.qwen.ai/api/v2/chats/{chat_session_id}',
-            cookies=cookies,
-            headers=headers,
         )
         data = response.json()
         Logger.success(f"Deleted chat session: {chat_session_id}")
@@ -139,8 +141,6 @@ class QuenClient:
 
         response = self._request("POST",'https://chat.qwen.ai/api/v2/chat/completions/stop',
             params=params,
-            cookies=cookies,
-            headers=headers,
             json=json_data)
         
         return response.json()['success']
@@ -214,11 +214,9 @@ class QuenClient:
             'timestamp': timestamp+1,
         }
 
-        stream = requests.post(
+        stream = self.session.post(
             'https://chat.qwen.ai/api/v2/chat/completions',
             params=params,
-            cookies=cookies,
-            headers=headers,
             json=json_data,
             stream=True,
         )
@@ -248,8 +246,8 @@ def load_system_prompt(path: str = "system_quen.md") -> str:
 
 
 def create_client() -> QuenClient:
-    """Creates and configures a DeepSeekClient using validated configuration."""
-    return QuenClient(cookies=cookies, headers=headers)
+    """Creates and configures a QuenClient using cookies from JSON and constant headers."""
+    return QuenClient()
 
 
 EXPECTED_TOOLS=[

@@ -1,34 +1,13 @@
-[2026-07-09 20:11:35] [INFO] Creating agent client...
-[2026-07-09 20:11:35] [SUCCESS] Agent client initialized successfully
-[2026-07-09 20:11:38] [INFO] Creating chat session...
-[2026-07-09 20:11:39] [SUCCESS] Chat session created: 80205426-ce2f-4a40-ba84-0b063ac17a6b
-[2026-07-09 20:12:30] [INFO] Creating agent client...
-[2026-07-09 20:12:30] [SUCCESS] Agent client initialized successfully
-[2026-07-09 20:12:32] [INFO] Creating chat session...
-[2026-07-09 20:12:33] [SUCCESS] Chat session created: 363d1dfa-c519-4503-bf07-fb81e0f255f6
-[2026-07-09 20:15:09] [INFO] Creating agent client...
-[2026-07-09 20:15:09] [SUCCESS] Agent client initialized successfully
-[2026-07-09 20:15:10] [INFO] Creating chat session...
-[2026-07-09 20:15:11] [SUCCESS] Chat session created: 90aafc49-7c7c-4d2f-ac7e-58930f79133b
-[2026-07-10 18:29:57] [INFO] Fetching chat sessions...
-[2026-07-10 18:29:58] [SUCCESS] Fetched 11 chat sessions.
-[2026-07-10 18:29:58] [INFO] Deleting chat session: b4670744-56fc-42ad-8efb-b640eca37088
-[2026-07-10 18:30:00] [SUCCESS] Deleted chat session: b4670744-56fc-42ad-8efb-b640eca37088
-[2026-07-10 18:30:00] [INFO] Deleting chat session: 180385d1-fa57-4078-a603-0b3d6c934eed
-[2026-07-10 18:30:00] [SUCCESS] Deleted chat session: 180385d1-fa57-4078-a603-0b3d6c934eed
-[2026-07-10 18:30:00] [INFO] Deleting chat session: 90aafc49-7c7c-4d2f-ac7e-58930f79133b
-[2026-07-10 18:30:01] [SUCCESS] Deleted chat session: 90aafc49-7c7c-4d2f-ac7e-58930f79133b
-[2026-07-10 18:30:01] [INFO] Deleting chat session: 363d1dfa-c519-4503-bf07-fb81e0f255f6
-[2026-07-10 18:30:03] [SUCCESS] Deleted chat session: 363d1dfa-c519-4503-bf07-fb81e0f255f6
-[2026-07-10 18:30:03] [INFO] Deleting chat session: 80205426-ce2f-4a40-ba84-0b063ac17a6b
-[2026-07-10 18:30:03] [SUCCESS] Deleted chat session: 80205426-ce2f-4a40-ba84-0b063ac17a6b
-[2026-07-10 18:30:03] [INFO] Deleting chat session: c10982db-5a3f-41a4-8ef4-903001bdcc6e
-[2026-07-10 18:30:05] [SUCCESS] Deleted chat session: c10982db-5a3f-41a4-8ef4-903001bdcc6e
-[2026-07-10 18:30:05] [INFO] Deleting chat session: 63c0d900-8a49-4023-af0d-c915ba3293fe
-[2026-07-10 18:30:06] [SUCCESS] Deleted chat session: 63c0d900-8a49-4023-af0d-c915ba3293fe
-[2026-07-10 18:30:06] [INFO] Deleting chat session: 76377423-a84d-46f1-a628-0c79da544f7f
-[2026-07-10 18:30:08] [SUCCESS] Deleted chat session: 76377423-a84d-46f1-a628-0c79da544f7f
-[2026-07-10 18:30:08] [INFO] Deleting chat session: f2efef47-8a7a-4c6a-9a0c-160978b6b6a8
-[2026-07-10 18:30:09] [SUCCESS] Deleted chat session: f2efef47-8a7a-4c6a-9a0c-160978b6b6a8
-[2026-07-10 18:30:09] [INFO] Deleting chat session: 9b17077b-7ec0-4091-bcf9-dd1d1b61a09b
-[2026-07-10 18:30:09] [SUCCESS] Deleted chat session: 9b17077b-7ec0-4091-bcf9-dd1d1b61a09b
+[2026-07-11 17:10:53] [INFO] Creating agent client...
+[2026-07-11 17:10:53] [ERROR] {"aliyungf_tc": "453960c28b792862b96f29dbae5a1d26ec2985a0462f45a9e6412a524a61cdf0", "acw_tc": "0a06abda17837759505022611e4c6277c4fdf648d1e4b25d8cb511e35d88c1", "x-ap": "na-vancouver-pop", "sca": "2a8faafa", "cna": "0DDZIp5uKmECAcU7H6nX2JAH", "qwen-theme": "light", "qwen-locale": "en-US", "_c_WBKFRo": "74YOjRlcjccLdIz9XD0noKAsej5qEdMoqX9iNhsR", "_nb_ioWEgULi": "", "atpsida": "165287debc875489b1482162_1783775983_3", "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImQ4M2UwNDQwLTMyYTctNDVmNS1hMTVhLWVlMWIzYzcxZWViZSIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzgzNzc1OTc5LCJleHAiOjE3ODYzNjc5OTZ9.GGBnh6BIeIRuBLXuhOmIwKfI7rOovTA6aUt3lsJnmO0", "isg": "BEhIL4H4tjl8utq98DphnnvwGbZa8az76Nq4XgL5lUO23ehHqgOeix9TUa2tbWTT", "ssxmod_itna": "1-QqU2GK4jOKAKi7G7DgDQuo1tDQDCDeTx0dGMD3qe7tDRDFqAPDODCOGFRw1W_0LGGq3WWC7DvrWBxGN=wtx0=7Df40WwGpqEePeBmoTTOeAYhyhqCFbhw8oRlA9w4odpcWjvMuZmXtVpWkLrDB3DbqfxmOmxKxGGD0oDt4DIDAYDDxDWDYoADGUTDG=D7xTNqaW=xi3DbxTDi4D_0WbDmq4DGqDnQeG2WxT5t8TtDDX98L_yzaFq6ZesVCDOpi4Qx0taDBd59IqQupkXg0WOE9SFHbbDzw1DtTnTtP3sEOTW56crmgDMt7eYxtwGD=2qdA5q7YQ_t3iN5iKtDGZiKCix3A_5ioIxo1CeDD3ze0rzDUQ_9xNgrNM2wPoqPeApBGpQGI0Y4lRXBiRYRzlqqYmhYhwQ_GFeCSGPoipQ4VEx3QD53q3Bx3eAri4pGepmprRxxD", "ssxmod_itna2": "1-QqU2GK4jOKAKi7G7DgDQuo1tDQDCDeTx0dGMD3qe7tDRDFqAPDODCOGFRw1W_0LGGq3WWC7DvrWKxD3z5WAm0DNDFERDLNa_CnYmsg2u5ihqpCnk80CeD"}
+[2026-07-11 17:10:53] [SUCCESS] Agent client initialized successfully
+[2026-07-11 17:10:57] [INFO] Creating chat session...
+[2026-07-11 17:10:58] [ERROR] {"success":true,"request_id":"ec4b5ddb-4d61-4bf3-8d84-0d6f801f9210","data":{"id":"8a4fb44d-6a6b-4f52-8b3d-68ad7cf3cdf6"}}
+[2026-07-11 17:10:58] [SUCCESS] Chat session created: 8a4fb44d-6a6b-4f52-8b3d-68ad7cf3cdf6
+[2026-07-11 17:10:59] [ERROR] {"success": false, "request_id": "ec4b5ddb-4d61-4bf3-8d84-0d6f801f9210", "data": {"code": "Bad_Request", "details": "Internal error..."}}
+[2026-07-11 17:12:21] [INFO] Creating agent client...
+[2026-07-11 17:12:21] [ERROR] {"aliyungf_tc": "453960c28b792862b96f29dbae5a1d26ec2985a0462f45a9e6412a524a61cdf0", "acw_tc": "0a06abda17837759505022611e4c6277c4fdf648d1e4b25d8cb511e35d88c1", "x-ap": "na-vancouver-pop", "sca": "2a8faafa", "cna": "0DDZIp5uKmECAcU7H6nX2JAH", "qwen-theme": "light", "qwen-locale": "en-US", "_c_WBKFRo": "74YOjRlcjccLdIz9XD0noKAsej5qEdMoqX9iNhsR", "_nb_ioWEgULi": "", "atpsida": "165287debc875489b1482162_1783775983_3", "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImQ4M2UwNDQwLTMyYTctNDVmNS1hMTVhLWVlMWIzYzcxZWViZSIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzgzNzc1OTc5LCJleHAiOjE3ODYzNjc5OTZ9.GGBnh6BIeIRuBLXuhOmIwKfI7rOovTA6aUt3lsJnmO0", "isg": "BEhIL4H4tjl8utq98DphnnvwGbZa8az76Nq4XgL5lUO23ehHqgOeix9TUa2tbWTT", "ssxmod_itna": "1-QqU2GK4jOKAKi7G7DgDQuo1tDQDCDeTx0dGMD3qe7tDRDFqAPDODCOGFRw1W_0LGGq3WWC7DvrWBxGN=wtx0=7Df40WwGpqEePeBmoTTOeAYhyhqCFbhw8oRlA9w4odpcWjvMuZmXtVpWkLrDB3DbqfxmOmxKxGGD0oDt4DIDAYDDxDWDYoADGUTDG=D7xTNqaW=xi3DbxTDi4D_0WbDmq4DGqDnQeG2WxT5t8TtDDX98L_yzaFq6ZesVCDOpi4Qx0taDBd59IqQupkXg0WOE9SFHbbDzw1DtTnTtP3sEOTW56crmgDMt7eYxtwGD=2qdA5q7YQ_t3iN5iKtDGZiKCix3A_5ioIxo1CeDD3ze0rzDUQ_9xNgrNM2wPoqPeApBGpQGI0Y4lRXBiRYRzlqqYmhYhwQ_GFeCSGPoipQ4VEx3QD53q3Bx3eAri4pGepmprRxxD", "ssxmod_itna2": "1-QqU2GK4jOKAKi7G7DgDQuo1tDQDCDeTx0dGMD3qe7tDRDFqAPDODCOGFRw1W_0LGGq3WWC7DvrWKxD3z5WAm0DNDFERDLNa_CnYmsg2u5ihqpCnk80CeD"}
+[2026-07-11 17:12:21] [SUCCESS] Agent client initialized successfully
+[2026-07-11 17:12:23] [INFO] Creating chat session...
+[2026-07-11 17:12:24] [ERROR] {"success":true,"request_id":"4a16e33c-c53d-43c6-8f5f-ed155e04439f","data":{"id":"a77e87f7-0f30-46e7-b5a9-36efe7ae4aa2"}}
+[2026-07-11 17:12:24] [SUCCESS] Chat session created: a77e87f7-0f30-46e7-b5a9-36efe7ae4aa2
