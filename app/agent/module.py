@@ -221,6 +221,14 @@ class QuenClient:
             stream=True,
         )
         return stream
+    
+    def Me(self):
+        response = self._request("GET",'https://chat.qwen.ai/api/v1/auths/')
+
+        jsonD=response.json()
+
+        return jsonD
+        
 
 
 def replace_code(file_path, old_code, new_code):

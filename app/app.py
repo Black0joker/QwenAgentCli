@@ -371,6 +371,8 @@ class MainApp(App):
             else:
                 cookie_string = " ".join(parts[1:])
                 self.handle_change_cookies_command(conversation, cookie_string)
+        elif cmd == "me":
+            self.handle_me_command(conversation)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -729,6 +731,57 @@ class MainApp(App):
         
         # Refresh the footer to show the new permission mode
         self.query_one("#footer").refresh()
+
+    def handle_me_command(self, conversation) -> None:
+        """Handle the /Me command to display current user info."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading while fetching
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Loading...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._fetch_and_display_me_async(conversation))
+
+    async def _fetch_and_display_me_async(self, conversation) -> None:
+        """Async worker to fetch user info via Me()."""
+        try:
+            result = await asyncio.to_thread(self.agent.client.Me)
+            self._display_me_result(conversation, result)
+        except Exception as e:
+            self._display_me_error(conversation, str(e))
+
+    def _display_me_result(self, conversation, data) -> None:
+        """Display user info extracted from Me() response."""
+        if not isinstance(data, dict):
+            conversation.write("Unexpected response format from Me().")
+            self._reset_loading_status()
+            self.query_one("#input_box").focus()
+            return
+
+        user_id = data.get('id', 'N/A')
+        name = data.get('name', 'N/A')
+        email = data.get('email', 'N/A')
+
+        conversation.write("[bold cyan]User Info:[/bold cyan]")
+        conversation.write(f"  [dim]ID:[/dim]    {user_id}")
+        conversation.write(f"  [dim]Name:[/dim]  {name}")
+        conversation.write(f"  [dim]Email:[/dim] {email}")
+
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_me_error(self, conversation, error_msg: str) -> None:
+        """Display error for /Me command."""
+        conversation.write(f"Error fetching user info: {error_msg}")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
 
     def handle_change_cookies_command(self, conversation, cookie_string: str) -> None:
         """Handle the /change_cookies command to update cookies and recreate client."""
