@@ -210,7 +210,8 @@ class AgentWrapper:
                         
                     if action['type']=="function":
                         self._call_callback('on_error', f"The Model Is hallucinating => {action['name']}")
-                        return
+                        prompt="you should request the tool"
+                        break
                     
                     if action['type']=="reasoning":
                         self._call_callback('on_status', "Reasoning...")

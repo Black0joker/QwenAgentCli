@@ -37,9 +37,9 @@ class QuenClient:
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
         self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
         
-        self.Mode="normal"  # Default mode is "normal"
+        self.Mode="thinking"  # Default mode is "normal"
         self.model = model  # Configurable model name
-
+        
     
 
     def _request(self, method, url, **kwargs):
