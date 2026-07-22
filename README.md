@@ -1,49 +1,75 @@
 # QuenAgent
 
-QuenAgent is a terminal-based UI application for interacting with the Qwen AI chat API. Built with [Textual](https://github.com/Textualize/textual), it provides an autonomous software engineering agent interface directly in your terminal, supporting streaming responses, tool execution, chat management, and permission controls.
+QuenAgent is a terminal-based UI application for interacting with the Qwen AI chat API. Built with [Textual](https://github.com/Textualize/textual), it provides an autonomous software engineering agent interface directly in your terminal, supporting streaming responses, tool execution, chat management, permission controls, and dual operating modes.
 
 ## Features
 
-- **Terminal UI**: Rich terminal interface powered by Textual with custom widgets (header, footer, conversation view, input box, status bar, suggestions).
-- **Qwen Chat API Integration**: Communicates with `chat.qwen.ai` API v2 for chat completions, session management, and user settings.
-- **Streaming Responses**: Real-time streaming of AI responses with thinking summaries, reasoning indicators, and token usage tracking.
-- **Tool Execution**: Built-in tool system supporting file operations, shell commands, web search, glob/grep search, background processes, and more.
-- **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts.
-- **Chat Management**: Create, list, switch, and delete chat sessions.
-- **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, etc.).
+- **Terminal UI**: Rich terminal interface powered by Textual with custom widgets (header, footer, conversation view, input box, status bar, suggestions, tool permission dialog).
+- **Qwen Chat API Integration**: Communicates with `chat.qwen.ai` API v2 for chat completions, session management, user settings, and personalization.
+- **Dual Operating Modes**: Toggle between `normal` (fast) and `thinking` (deep reasoning with summaries) modes via `/mode` or `Ctrl+T`.
+- **Streaming Responses**: Real-time streaming of AI responses with thinking summaries, reasoning indicators, token usage tracking, and incremental JSON parsing.
+- **Tool Execution**: Built-in tool system supporting file operations, shell commands, web search (DuckDuckGo fallback), glob/grep search, background processes, plan mode, and more.
+- **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
+- **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats except the current one.
+- **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt from `system_quen.md` via `/update_system_prompt`.
-- **Background Process Support**: Run long-running shell commands in the background and retrieve their output.
-- **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory.
+- **Background Process Support**: Run long-running shell commands in the background and retrieve their output; also lists active system processes.
+- **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory using `os.path.commonpath`.
+- **Syntax Highlighting**: VSCode Dark+ themed code display using Pygments and Rich.
+- **Async Architecture**: Agent runs as asyncio tasks with threaded stream workers to keep the UI responsive.
+- **PyInstaller Bundling**: Build standalone executables with bundled system prompt.
 
 ## Project Structure
 
 ```
-NewQwen/
+QuenAgentCli/
 ├── main.py                 # Application entry point
 ├── test.py                 # Test/example script for QuenClient
 ├── plan.md                 # Tool reference documentation
 ├── system_quen.md          # System prompt for the agent
+├── QuenAgent.spec          # PyInstaller spec for building executable
 ├── cert.pem                # SSL certificate (gitignored)
 ├── config/
 │   └── cookies.json        # Authentication cookies (gitignored)
-├── logs/                   # Stream logs per chat session
+├── logs/                   # Stream and tool call logs
+│   ├── agent.log           # General agent log
+│   ├── tool_calls.log      # Structured tool invocation log (JSON lines)
+│   └── logs/               # Per-chat stream logs
 └── app/
+    ├── __init__.py
     ├── app.py              # MainApp Textual application class
-    ├── agent_wrapper.py    # Agent wrapper bridging UI and client
-    ├── command_defs.py     # Slash command definitions
-    ├── commands.py         # Command implementations
+    ├── agent_wrapper.py    # Agent wrapper bridging UI and client (async)
+    ├── command_defs.py     # Slash command definitions (canonical)
+    ├── commands.py         # Legacy command definitions
     ├── agent/
     │   ├── module.py       # QuenClient, tool execution, stream parsing
     │   ├── configData.py   # Headers, cookie load/save utilities
     │   ├── jsonrepair.py   # JSON repair utility for malformed streams
-    │   └── logger.py       # Logging utilities
+    │   └── logger.py       # Logging utilities (console + file + structured)
     ├── widgets/            # Custom Textual widgets
+    │   ├── conversation.py # Conversation display view
+    │   ├── footer.py       # Footer bar (model, mode, permission)
+    │   ├── header.py       # Header widget
+    │   ├── input_box.py    # Input box with @ mentions and suggestions
+    │   ├── logo.py         # ASCII logo display
+    │   ├── status.py       # Status bar with timer and token count
+    │   ├── suggestions.py  # Command/file suggestion list
+    │   └── tool_permission.py # Tool permission dialog widget
     ├── screens/            # Textual screens
+    │   └── __init__.py
     ├── layouts/            # Layout components
-    ├── state/              # Application state management
+    │   └── __init__.py
+    ├── state/
+    │   ├── __init__.py
+    │   └── app_state.py    # Application state management
     ├── theme/              # Theme configuration
+    │   └── __init__.py
     ├── animations/         # UI animations
-    └── utils/              # Utility modules
+    │   └── __init__.py
+    ├── commands/           # Command modules
+    │   └── __init__.py
+    └── utils/
+        └── syntax_highlighter.py  # VSCode-themed syntax highlighting
 ```
 
 ## Requirements
@@ -51,11 +77,12 @@ NewQwen/
 - Python 3.8+
 - [Textual](https://github.com/Textualize/textual)
 - [Requests](https://github.com/psf/requests)
+- [Pygments](https://pygments.org/) (for syntax highlighting)
 
 Install dependencies:
 
 ```bash
-pip install textual requests
+pip install textual requests pygments
 ```
 
 ## Configuration
@@ -75,7 +102,7 @@ You can update the token at runtime using the `/change_token <token>` command.
 
 ### System Prompt
 
-Edit `system_quen.md` to customize the agent's behavior, then apply it with `/update_system_prompt`.
+Edit `system_quen.md` to customize the agent's behavior, then apply it with `/update_system_prompt`. This updates both the personalization instruction and disables built-in server-side tools to avoid conflicts.
 
 ### Model Selection
 
@@ -98,6 +125,7 @@ python main.py
 | Shortcut | Action |
 |----------|--------|
 | `Ctrl+Q` | Toggle permission mode (auto / read-only) |
+| `Ctrl+T` | Toggle mode (normal / thinking) |
 | `Ctrl+E` | Exit application |
 
 ### Slash Commands
@@ -109,6 +137,7 @@ python main.py
 | `/new` | Start a new conversation |
 | `/settings` | Display current settings |
 | `/model <name>` | Set the active model |
+| `/mode` | Toggle between normal and thinking mode |
 | `/quit` | Exit the application |
 | `/chats` | List all chat sessions |
 | `/change_chat <id\|number>` | Switch to a different chat |
@@ -134,11 +163,39 @@ The agent can invoke the following tools during conversations:
 - `enter_plan_mode` – Switch to read-only planning mode
 - `ask_user` / `user_response` – Interactive user prompts
 
+### Permission Modes
+
+- **Auto** (default): All tools execute without confirmation.
+- **Read-only**: Only read-only tools (`current_path`, `list_directory`, `read_file`) run automatically. Write/execute tools prompt for permission with three options:
+  - **Allow once**: Execute this single invocation.
+  - **Allow for session**: Add the tool to the session allow-list.
+  - **Deny**: Block execution and report denial to the agent.
+
+Toggle with `Ctrl+Q` or `/permission`.
+
+## Building
+
+A PyInstaller spec file (`QuenAgent.spec`) is included for building a standalone executable:
+
+```bash
+pyinstaller QuenAgent.spec
+```
+
+The resulting executable will be named `QuenAgent` and includes `system_quen.md` as bundled data. Config and logs are stored relative to the executable location when running as a bundle.
+
 ## Security
 
-- All file and shell tool operations are validated against the workspace root to prevent path traversal attacks.
+- All file and shell tool operations are validated against the workspace root using `os.path.commonpath` to prevent path traversal attacks.
 - Sensitive files (`cookies.json`, `cert.pem`, logs) are excluded from version control via `.gitignore`.
-- Tool permission system allows users to approve, deny, or auto-approve tool executions.
+- Tool permission system allows users to approve, deny, or auto-approve tool executions per-session.
+- Shell commands fall back to PowerShell on Windows when the command is not found as a direct executable.
+
+## Architecture Notes
+
+- **Async Agent Loop**: The agent runs as an `asyncio.Task` with a threaded stream worker to keep the Textual event loop unblocked.
+- **Incremental JSON Parsing**: Streamed agent responses are parsed incrementally to emit status, actions, and final results as soon as they are complete, without waiting for the full response.
+- **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis.
+- **State Management**: `AppState` tracks model, workspace, branch, and settings independently from the agent lifecycle.
 
 ## License
 
