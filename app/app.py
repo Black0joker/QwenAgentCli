@@ -391,6 +391,8 @@ class MainApp(App):
                 self.handle_remove_chat_command(conversation, chat_identifier)
         elif cmd == "remove_chats":
             self.handle_remove_chats_command(conversation)
+        elif cmd == "mode":
+            self.handle_mode_command(conversation)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -1050,6 +1052,18 @@ class MainApp(App):
         conversation.write(f"[red]Error removing chats: {error_msg}[/red]")
         self._reset_loading_status()
         self.query_one("#input_box").focus()
+
+    def handle_mode_command(self, conversation) -> None:
+        """Handle the /mode command to toggle between normal and thinking modes."""
+        if self.agent is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        new_mode = self.agent.toggle_mode()
+        conversation.write(f"Mode changed to: '{new_mode}'. New client created with updated mode.")
+        self.query_one("#footer").refresh()
+        self.set_status_with_input("Ready")
 
     def _scroll_to_bottom(self) -> None:
         """Scroll the scrollable area to the bottom."""

@@ -47,7 +47,7 @@ class QuenClient:
     # Headers as class constant
     HEADERS = HEADERS
     
-    def __init__(self, model="qwen3.7-max"):
+    def __init__(self, model="qwen3.7-max", mode="normal"):
         self.session = requests.Session()
         
         # Configure SSL certificate verification using cert.pem
@@ -62,7 +62,7 @@ class QuenClient:
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
         self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
         
-        self.Mode="thinking"  # Default mode is "normal"
+        self.Mode = mode  # Mode: "normal" or "thinking"
         self.model = model  # Configurable model name
         
         
@@ -286,9 +286,9 @@ def load_system_prompt(path: str = "system_quen.md") -> str:
         return f.read()
 
 
-def create_client() -> QuenClient:
+def create_client(mode="normal") -> QuenClient:
     """Creates and configures a QuenClient using cookies from JSON and constant headers."""
-    return QuenClient()
+    return QuenClient(mode=mode)
 
 
 EXPECTED_TOOLS=[
@@ -695,7 +695,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
             if delta.get('role')=='function':
                 yield {
                     "type": "function",
-                    "name": phase,
+                    "name": delta.get("name"),
                 }
                 return
                 

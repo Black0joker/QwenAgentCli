@@ -40,6 +40,8 @@ class AgentWrapper:
         self.permission_mode = "auto"
         # Token tracking: accumulated total across all loop iterations
         self.total_tokens = 0
+        # Mode tracking: "normal" or "thinking"
+        self.mode = "normal"
     
     def _get_allowed_tools(self):
         """Getter for allowed_tools_session."""
@@ -62,7 +64,7 @@ class AgentWrapper:
         try:
             # Step 1: Create client
             Logger.info("Creating agent client...")
-            self.client = create_client()
+            self.client = create_client(mode=self.mode)
             
             Logger.success("Agent client initialized successfully")
             return True
@@ -393,3 +395,10 @@ class AgentWrapper:
             Logger.info(f"Agent model updated to: {model_name}")
             return True
         return False
+
+    def toggle_mode(self):
+        """Toggle between normal and thinking mode, recreating the client with the new mode."""
+        self.mode = "thinking" if self.mode == "normal" else "normal"
+        self.client = create_client(mode=self.mode)
+        Logger.info(f"Agent mode toggled to: {self.mode}")
+        return self.mode
