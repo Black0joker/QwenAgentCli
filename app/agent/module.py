@@ -261,6 +261,28 @@ class QuenClient:
             json=json_data,
         )
         return response.json()
+
+    def update_settings(self) -> dict:
+            
+        json_data = {
+            'tools_enabled': {
+                'web_extractor': False,
+                'web_search_image': False,
+                'web_search': False,
+                'image_gen_tool': False,
+                'code_interpreter': False,
+                'history_retriever': False,
+                'image_edit_tool': False,
+                'bio': False,
+                'image_zoom_in_tool': False,
+            },
+        }
+        response = self._request(
+            "POST",
+            'https://chat.qwen.ai/api/v2/users/user/settings/update',
+            json=json_data,
+        )
+        return response.json()
         
 
 

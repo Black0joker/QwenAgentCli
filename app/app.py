@@ -929,6 +929,9 @@ class MainApp(App):
                 self.agent.client.update_system_prompt,
                 instruction
             )
+            await asyncio.to_thread(
+                self.agent.client.update_settings
+            )
             self._display_update_system_prompt_result(conversation, result)
         except FileNotFoundError:
             self._display_update_system_prompt_error(conversation, f"{system_prompt_path} system_quen.md not found")

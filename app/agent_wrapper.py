@@ -221,7 +221,6 @@ class AgentWrapper:
                     elif evt_type == 'function':
                         # self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
-                        prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                         break
                     
                     elif evt_type == 'tokens':
