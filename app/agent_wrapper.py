@@ -221,7 +221,7 @@ class AgentWrapper:
                     elif evt_type == 'function':
                         # self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
-                        prompt = f"you should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
+                        prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                         break
                     
                     elif evt_type == 'tokens':
@@ -325,7 +325,7 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
 
             if not action_received and status not in ('finished', 'waiting'):
-                prompt = "you should request tools in json block"
+                prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
 
     

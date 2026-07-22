@@ -22,6 +22,7 @@ import traceback
 class MainApp(App):
     BINDINGS = [
         Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
+        Binding("ctrl+t", "toggle_mode", "Toggle Mode", show=True),
         Binding("ctrl+e", "quit", "Exit App", show=False),
     ]
     
@@ -355,7 +356,8 @@ class MainApp(App):
                 if self.agent and self.agent.client:
                     self.agent.update_model(new_model)
                 conversation.write(f"Model changed to: {new_model}")
-                self.query_one("#footer").refresh()
+                footer = self.query_one("#footer")
+                footer.update(footer.render())
             self.set_status_with_input("Ready")
         elif cmd == "quit":
             self.exit()
@@ -767,6 +769,18 @@ class MainApp(App):
 
     
 
+    def action_toggle_mode(self) -> None:
+        """Toggle mode via Ctrl+T shortcut."""
+        if self.agent is None:
+            return
+        new_mode = self.agent.toggle_mode()
+        conversation = self.query_one("#conversation")
+        conversation.write(f"[dim]Mode toggled to: '{new_mode}'[/dim]")
+        # Force footer to update with new mode
+        footer = self.query_one("#footer")
+        footer.update(footer.render())
+        self.call_after_refresh(self._scroll_to_bottom)
+
     def action_toggle_permission(self) -> None:
         """Toggle permission mode via Ctrl+Q shortcut."""
         if self.agent is None:
@@ -781,7 +795,8 @@ class MainApp(App):
         # conversation.write(f"[dim]Permission mode toggled: '{current_mode}' \u2192 '{new_mode}'[/dim]")
         
         # Refresh the footer to show the new permission mode
-        self.query_one("#footer").refresh()
+        footer = self.query_one("#footer")
+        footer.update(footer.render())
         self.call_after_refresh(self._scroll_to_bottom)
 
     def handle_permission_command(self, conversation) -> None:
@@ -798,7 +813,8 @@ class MainApp(App):
         conversation.write(f"Permission mode changed from '{current_mode}' to '{new_mode}'")
         
         # Refresh the footer to show the new permission mode
-        self.query_one("#footer").refresh()
+        footer = self.query_one("#footer")
+        footer.update(footer.render())
 
     def handle_me_command(self, conversation) -> None:
         """Handle the /Me command to display current user info."""
@@ -1062,7 +1078,8 @@ class MainApp(App):
 
         new_mode = self.agent.toggle_mode()
         conversation.write(f"Mode changed to: '{new_mode}'. New client created with updated mode.")
-        self.query_one("#footer").refresh()
+        footer = self.query_one("#footer")
+        footer.update(footer.render())
         self.set_status_with_input("Ready")
 
     def _scroll_to_bottom(self) -> None:
