@@ -7,16 +7,8 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QuenClient, FullParseStream
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QuenClient, stream_events
 from app.agent.logger import Logger
-
-
-def full_stream_events(response):
-    """
-    High-level generator using FullParseStream for complete answer accumulation.
-    Yields parsed final JSON directly without incremental action parsing.
-    """
-    yield from FullParseStream(response)
 
 
 class AgentWrapper:
@@ -184,174 +176,155 @@ class AgentWrapper:
             
             status = None
             results = []
-            current_tokens = 0
-            last_display_status = 'running'
             
-            # Stream actions one-by-one from a background thread via asyncio.Queue
-            # This avoids blocking the event loop while processing incrementally
+            # Stream events one-by-one from a background thread via asyncio.Queue
             queue: asyncio.Queue = asyncio.Queue()
             
             def _stream_worker():
                 try:
-                    for act in full_stream_events(response):
-                        queue.put_nowait(act)
+                    for evt in stream_events(response):
+                        queue.put_nowait(evt)
                 except Exception as stream_err:
                     Logger.error(f"Stream worker error: {stream_err}")
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
-                    queue.put_nowait(None)  # Sentinel to signal completion
+                    queue.put_nowait(None)
             
             import threading as _threading
             _stream_thread = _threading.Thread(target=_stream_worker, daemon=True)
             _stream_thread.start()
             
             while True:
-                action = await queue.get()
-                if action is None:
+                event = await queue.get()
+                if event is None:
                     break
 
                 try:
-                    if action['type']=="error":
-
-                        if action['value']=='The chat is in progress!':
+                    evt_type = event.get('type')
+                    
+                    if evt_type == 'error':
+                        if event.get('value') == 'The chat is in progress!':
                             continue
-                        self._call_callback('on_error', f"{action['value']}")
-                        if action['code']=="Bad_Request":
+                        self._call_callback('on_error', f"{event.get('value')}")
+                        code = event.get('code')
+                        if code == 'Bad_Request':
                             continue
-                        elif action['code']=="RateLimited":
+                        elif code == 'RateLimited':
                             return
-                        
                         else:
                             return
-                        
-                    if action['type']=="function":
-                        self._call_callback('on_error', f"The Model Is hallucinating => {action['name']}")
-                        prompt=f"you should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
+                    
+                    elif evt_type == 'function':
+                        self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
+                        prompt = f"you should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                         break
                     
-                    if action['type']=="tokens":
-                        self.total_tokens = action['value']
+                    elif evt_type == 'tokens':
+                        self.total_tokens = event['value']
                         self._call_callback('on_status', {'tokens': self.total_tokens})
                         continue
-
                     
-
-                    if action['type'] == 'response_id':
-                        self.parent_message_id = action['value']
+                    elif evt_type == 'response_id':
+                        self.parent_message_id = event['value']
                         continue
                     
-                    if action['type']=='final':
-
-                        respAction=action['value']
-
-                        if respAction==None:
-                            prompt="you should request the tools"
-                            break
-
-                        status = respAction['status']
-                            
+                    elif evt_type == 'status':
+                        status = event['value']
+                        self._call_callback('on_status', status)
+                        continue
                     
+                    elif evt_type == 'action':
+                        action_data = event['value']
+                        tool = action_data.get('tool')
+                        args = action_data.get('arguments', {})
                         
+                        if not tool:
+                            continue
                         
-                        if status == 'finished':
-                            try:
-                                desc = respAction['actions'][0]['arguments'].get('description', '')
-                            except KeyError as ex:
-                                Logger.error(json.dumps(respAction))
-                                raise ex
-                        
-                            self._call_callback('on_finish', desc)
-                            
+                        # Handle user_response tool specially
+                        if tool == 'user_response':
+                            user_response = args.get('description', '')
+                            self._call_callback('on_finish', user_response)
                             return
                         
-
-                        ToolActions=respAction['actions']
+                        # Handle ask_user tool
+                        if tool == 'ask_user':
+                            question = args.get('question', '')
+                            self._call_callback('on_finish', question)
+                            self._call_callback('on_status', 'finished')
+                            return
                         
-                        for toolAction in ToolActions:
-                            if status == 'running' and toolAction['tool'] == 'user_response':
-                                user_response = toolAction['arguments'].get('description', '')
-                                self._call_callback('on_message', user_response)
-                                continue
+                        # Execute tool based on permission mode
+                        if self.permission_mode == 'auto':
+                            Logger.tool(tool, args)
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args})
+                            result = await asyncio.to_thread(execute_tool, tool, args)
+                            Logger.tool_result(tool, result)
+                            results.append(result)
+                            prompt = f"Tool output:\n{json.dumps(results)}"
+                        elif tool not in self._get_allowed_tools():
+                            self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
+                            permission = await self._wait_for_tool_permission()
                             
-                            elif status == 'running':
-                                tool = toolAction['tool']
-                                args = toolAction['arguments']
-                                
-                                # Check permission mode
-                                if self.permission_mode == "auto":
-                                    # Auto mode: allow all tools without permission
-                                    Logger.tool(tool, args)
-                                    self._call_callback('on_tool', {'tool': tool, 'arguments': args})
-                                    result = await asyncio.to_thread(execute_tool, tool, args)
-                                    Logger.tool_result(tool, result)
-                                    results.append(result)
-                                    prompt = f"Tool output:\n{json.dumps(results)}"
-                                elif tool not in self._get_allowed_tools():
-                                    # Read-only mode: ask for permission for non-read-only tools
-                                    self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
-                                    
-                                    # Wait for user response asynchronously
-                                    permission = await self._wait_for_tool_permission()
-                                    
-                                    # Validate permission value
-                                    valid_permissions = ['allow_once', 'allow_session', 'deny']
-                                    if permission not in valid_permissions:
-                                        Logger.warn(f"Invalid permission value '{permission}', defaulting to 'deny'")
-                                        permission = 'deny'
-                                    
-                                    if permission == 'allow_once':
-                                        # Execute the tool
-                                        Logger.tool(tool, args)
-                                        self._call_callback('on_tool', {'tool': tool, 'arguments': args})
-                                        result = await asyncio.to_thread(execute_tool, tool, args)
-                                        Logger.tool_result(tool, result)
-                                        prompt = f"Tool output:\n{json.dumps(results)}"
-                                    elif permission == 'allow_session':
-                                        # Add to allowed tools and execute
-                                        self._add_allowed_tool(tool)
-                                        Logger.tool(tool, args)
-                                        self._call_callback('on_tool', {'tool': tool, 'arguments': args})
-                                        result = await asyncio.to_thread(execute_tool, tool, args)
-                                        Logger.tool_result(tool, result)
-                                        prompt = f"Tool output:\n{json.dumps(results)}"
-                                    elif permission == 'deny':
-                                        # Show the tool was denied in the UI
-                                        self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'denied': True})
-                                        result = {'error': 'Tool execution denied by user'}
-                                        prompt = f"Tool output:\n{json.dumps(results)}"
-                                else:
-                                    # Tool is already allowed for this session
-                                    Logger.tool(tool, args)
-                                    self._call_callback('on_tool', {'tool': tool, 'arguments': args})
-                                    result = await asyncio.to_thread(execute_tool, tool, args)
-                                    Logger.tool_result(tool, result)
-                                    prompt = f"Tool output:\n{json.dumps(results)}"
-                                
-                                # Prepare the next prompt with ONLY the latest tool output
-                                
-                                continue
+                            valid_permissions = ['allow_once', 'allow_session', 'deny']
+                            if permission not in valid_permissions:
+                                Logger.warn(f"Invalid permission value '{permission}', defaulting to 'deny'")
+                                permission = 'deny'
                             
-                            elif status == 'waiting':
-                                if toolAction['tool'] == 'ask_user':
-                                    question = toolAction['arguments'].get('question', '')
-                                    
-                                    # Ask the user via callback
-                                    self._call_callback('on_finish', question)
-                                    self._call_callback('on_status', 'finished')
-                                    
-                                    
-                                    return
-                                else:
-                                    # Unknown waiting state - log and exit to prevent infinite loop
-                                    Logger.warn(f"Unknown waiting state with tool: {toolAction['tool']}")
-                                    self._call_callback('on_error', f"Unexpected agent state: {status}")
-                                    return
-                            else:
-                                # Unknown status - log and exit to prevent infinite loop
-                                Logger.warn(f"Unknown status received: {status}")
-                                self._call_callback('on_error', f"Unexpected agent status: {status}")
-                                return
+                            if permission == 'allow_once':
+                                Logger.tool(tool, args)
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args})
+                                result = await asyncio.to_thread(execute_tool, tool, args)
+                                Logger.tool_result(tool, result)
+                                results.append(result)
+                                prompt = f"Tool output:\n{json.dumps(results)}"
+                            elif permission == 'allow_session':
+                                self._add_allowed_tool(tool)
+                                Logger.tool(tool, args)
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args})
+                                result = await asyncio.to_thread(execute_tool, tool, args)
+                                Logger.tool_result(tool, result)
+                                results.append(result)
+                                prompt = f"Tool output:\n{json.dumps(results)}"
+                            elif permission == 'deny':
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'denied': True})
+                                result = {'error': 'Tool execution denied by user'}
+                                results.append(result)
+                                prompt = f"Tool output:\n{json.dumps(results)}"
+                        else:
+                            Logger.tool(tool, args)
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args})
+                            result = await asyncio.to_thread(execute_tool, tool, args)
+                            Logger.tool_result(tool, result)
+                            results.append(result)
+                            prompt = f"Tool output:\n{json.dumps(results)}"
+                        continue
+                    
+                    elif evt_type == 'answer_finished':
+                        # Stream complete - determine next step based on accumulated state
+                        if status == 'finished':
+                            # Find the user_response action from results or use default
+                            desc = ''
+                            self._call_callback('on_finish', desc)
+                            return
+                        elif status == 'running' and results:
+                            # Tools were executed, continue loop with results
+                            break
+                        elif status == 'waiting':
+                            # Already handled via ask_user action events
+                            return
+                        else:
+                            # No actions were yielded and no finished status
+                            prompt = "you should request the tools"
+                            break
+                    
+                    elif evt_type == 'summary_title':
+                        self._call_callback('on_thinking_title', event.get('value'))
+                        continue
+                    
+                    elif evt_type == 'reasoning':
+                        continue
                     
                 except Exception as ex:
                     Logger.error(traceback.format_exc())

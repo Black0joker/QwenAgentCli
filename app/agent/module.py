@@ -381,6 +381,17 @@ EXPECTED_TOOLS=[
 ]
 
 
+def parse_json_block(s: str) -> str:
+    """Extract content between ```json and ```, removing markers and surrounding chars."""
+    start = s.find('```json')
+    if start == -1:
+        return s
+    content_start = start + 7
+    end = s.rfind('```', content_start)
+    if end == -1:
+        return s[content_start:].strip()
+    return s[content_start:end].strip()
+
 def FullParseStream(response) -> Generator[dict, None, None]:
     response_id_sent = False
     last_summary_title = None
@@ -396,6 +407,8 @@ def FullParseStream(response) -> Generator[dict, None, None]:
     reasoningFound=False
     chat_id=None
     answerText=''
+    last_yielded_status=None
+    yielded_action_ids=set()
     for line in response.iter_lines(decode_unicode=True):
         if not line:
             continue
@@ -413,7 +426,7 @@ def FullParseStream(response) -> Generator[dict, None, None]:
                     data=errorObj.get("data")
                     
                     
-                    Logger.error(json.dumps(errorObj)+'yeeeeeh')
+
                     yield {
                         "type":"error",
                         "code":data.get("code"),
@@ -515,40 +528,425 @@ def FullParseStream(response) -> Generator[dict, None, None]:
 
                 answerText+=delta.get("content", "")
 
+                try:
+                    repaired = jsonrepair(answerText)
+                    obj = json.loads(repaired)
+                    if isinstance(obj, dict):
+                        new_status = obj.get("status")
+                        if new_status and new_status != last_yielded_status:
+                            last_yielded_status = new_status
+                            yield {"type": "status", "value": new_status}
+                        actions = obj.get("actions")
+                        if isinstance(actions, list):
+                            for idx, action in enumerate(actions):
+                                if isinstance(action, dict) and action.get("tool"):
+                                    action_id = action.get("id", idx)
+                                    if action_id not in yielded_action_ids:
+                                        yielded_action_ids.add(action_id)
+                                        yield {"type": "action", "value": action}
+                except Exception:
+                    pass
+
                 if delta.get("status") == "finished":
                     finished=True
                     yield {
                         "type": "answer_finished",
                     }
                     try:
-                        obj=json.loads(jsonrepair(answerText))
-                        answerObj=obj
-                        if isinstance(obj,dict):
+                        obj = json.loads(jsonrepair(answerText))
+                        answerObj = obj
+                        if isinstance(obj, dict):
                             yield {
                                 "type": "final",
-                                'value':obj
+                                'value': obj
                             }
-                        elif isinstance(obj,list) and len(obj)==3 and obj[0]=='```json':
-                        
+                        elif isinstance(obj, list) and len(obj) == 3 and obj[0] == '```json':
                             yield {
                                 "type": "final",
-                                'value':obj[1]
+                                'value': obj[1]
                             }
-                        
                         else:
                             yield {
                                 "type": "final",
-                                'value':obj
+                                'value': obj
                             }
-                    except:
+                    except Exception:
                         yield {
                             "type": "final",
-                            'value':None
+                            'value': None
                         }
                     return
     
     if answerObj==None and isinstance(answerObj,str):
         yield functionRun
+
+
+def parse_stream(response) -> Generator[dict, None, None]:
+    response_id_sent = False
+    last_summary_title = None
+    functionRun={
+        "type": "function",
+        "name": '',
+    }
+    response_id=None
+    errorScanned=False
+    finished=False
+    answerObj=None
+
+    reasoningFound=False
+    chat_id=None
+    answerText=''
+    last_yielded_status=None
+    yielded_action_ids=set()
+    for line in response.iter_lines(decode_unicode=True):
+        if not line:
+            continue
+
+        if response_id and chat_id:
+            LOG_FILE = Path(__file__).parent.parent.parent / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
+            LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with LOG_FILE.open('a',encoding="utf-8") as file:
+                file.write(str(line)+"\n")
+
+        if errorScanned==False:
+            try:
+                errorObj = json.loads(line)
+                if errorObj!=None and errorObj.get("success") == False:
+                    data=errorObj.get("data")
+                    
+                    yield {
+                        "type":"error",
+                        "code":data.get("code"),
+                        "value":data.get("details")
+                    }
+                    
+                    return
+            except json.JSONDecodeError:
+                errorScanned=True
+
+        if not line.startswith("data: "):
+            continue
+
+        payload = line[6:].strip()
+
+        if payload == "[DONE]":
+            break
+
+        try:
+            event = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
+
+
+
+        if not response_id_sent:
+            response_id = event.get("response.created").get("response_id")
+            chat_id=event.get('response.created').get("chat_id")
+            if response_id and chat_id:
+                response_id_sent = True
+                yield {
+                    "type": "response_id",
+                    "value": response_id,
+                }
+                
+        if response_id!=event.get('response_id'):
+            continue
+
+        usage=event.get('usage')
+
+        if usage!=None:
+            if usage.get("total_tokens")!=None:
+                yield{
+                    'type':'tokens',
+                    'value':int(usage.get("total_tokens"))
+                }
+
+        cos=event.get("choices", [])
+
+        if reasoningFound==False and len(cos)>0:
+            choc=cos[0]
+            cont=choc['delta']['content']
+
+            if 'reason' in cont:
+                reasoningFound=True
+                yield {
+                    "type": "reasoning",
+                    "value": None,
+                }
+        
+
+        for choice in event.get("choices", []):
+            
+            delta = choice.get("delta", {})
+            phase = delta.get("phase")
+
+            if delta.get('role')=='function':
+                functionRun= {
+                    "type": "function",
+                    "name": phase,
+                }
+                
+
+            if phase == "thinking_summary":
+                titles = (
+                    delta.get("extra", {})
+                    .get("summary_title", {})
+                    .get("content", [])
+                )
+
+                if titles:
+                    title = titles[-1]
+
+                    if title != last_summary_title:
+                        last_summary_title = title
+                        yield {
+                            "type": "summary_title",
+                            "value": title,
+                        }
+
+            elif phase == "answer":
+
+                if delta.get("role") == "function":
+                    functionRun= {
+                        "type": "function",
+                        "name": delta.get("name", ""),
+                    }
+                    
+
+                yield {
+                    "type": "answer_chunk",
+                    "value": delta.get("content", ""),
+                }
+    
+    if answerObj==None and isinstance(answerObj,str):
+        yield functionRun
+
+def parse_answer(events):
+    """
+    Convert streamed answer chunks into structured events.
+    
+    Yields events incrementally:
+    - status: as soon as the status string value is fully received.
+    - action: as soon as EACH individual action object is fully received.
+    - final: when the entire outer JSON object is complete.
+    """
+
+    collecting = False
+    outer_brace_depth = 0
+    in_string = False
+    escape = False
+
+    json_buffer = ""
+
+    # State machine for tracking keys and arrays
+    current_string = ""
+    last_string = None
+    current_key = None
+    in_actions_array = False
+
+    # State machine for tracking individual action objects
+    in_action_object = False
+    action_brace_depth = 0
+    action_buffer = ""
+
+    status_sent = False
+    reasoning_sent=False
+    actions_sent = set()
+
+    for event in events:
+        # Pass through function calls immediately
+        if event["type"] == "function":
+            yield event
+            return
+
+        if event['type']=="error":
+            yield event
+            return
+
+        # Pass through everything except answer chunks
+        if event["type"] != "answer_chunk":
+            yield event
+            continue
+
+        chunk = event["value"]
+
+        for ch in chunk:
+            # 1. Ignore everything until the first JSON object starts
+            if not collecting:
+                if ch == "{":
+                    collecting = True
+                    outer_brace_depth = 1
+                    json_buffer = "{"
+                continue
+
+            # Add to the main buffer (for the final fallback parse)
+            json_buffer += ch
+
+            # Add to the action buffer if we are inside an action object
+            if in_action_object:
+                action_buffer += ch
+
+            # 2. Handle escaping inside strings
+            if escape:
+                escape = False
+                continue
+
+            if ch == "\\":
+                escape = True
+                continue
+
+            # 3. Handle string state
+            if ch == '"':
+                if in_string:
+                    in_string = False
+                    last_string = current_string
+                    current_string = ""
+
+                    # Yield status immediately when its string value is complete
+                    if current_key == "status" and not status_sent:
+                        status_sent = True
+                        yield {
+                            "type": "status",
+                            "value": last_string,
+                        }
+                        current_key = None
+
+                    elif current_key == "reasoning" and not reasoning_sent:
+                        reasoning_sent = True
+                        yield {
+                            "type": "reasoning",
+                            "value": last_string,
+                        }
+                        current_key = None
+
+                else:
+                    in_string = True
+                    current_string = ""
+                continue
+
+            if in_string:
+                current_string += ch
+                continue
+
+            # 4. Outside string logic: track keys and arrays
+            if ch == ':':
+                current_key = last_string
+                last_string = None
+            elif ch in ',}]':
+                last_string = None
+
+            if ch == '[':
+                if current_key == "actions":
+                    in_actions_array = True
+                    current_key = None
+            elif ch == ']':
+                if in_actions_array:
+                    in_actions_array = False
+
+            # 5. Track braces for outer JSON and inner action objects
+            if ch == '{':
+                if in_actions_array and not in_action_object:
+                    # Starting a new action object
+                    in_action_object = True
+                    action_brace_depth = 1
+                    action_buffer = "{"  # <--- FIX: Initialize buffer with the opening brace
+                else:
+                    # Nested brace
+                    if in_action_object:
+                        action_brace_depth += 1
+                    else:
+                        outer_brace_depth += 1
+
+            elif ch == '}':
+                if in_action_object:
+                    action_brace_depth -= 1
+
+                    # Action object is fully complete!
+                    if action_brace_depth == 0:
+                        try:
+                            obj = json.loads(action_buffer)
+                            action_id = obj.get("id")
+
+                            # Yield the action individually right now
+                            if action_id and action_id not in actions_sent:
+                                actions_sent.add(action_id)
+                                yield {
+                                    "type": "action",
+                                    "value": obj,
+                                }
+                        except json.JSONDecodeError as e:
+                            # Fallback warning if parsing fails
+                            print(f"[!] Failed to parse action JSON: {e}")
+
+                        # Reset action state for the next action in the array
+                        in_action_object = False
+                        action_buffer = ""
+                else:
+                    outer_brace_depth -= 1
+
+            # 6. Entire outer JSON object received
+            if collecting and outer_brace_depth == 0 and not in_action_object:
+                try:
+                    obj = json.loads(json_buffer)
+                except json.JSONDecodeError as e:
+                    print(f"[!] Failed to parse final JSON: {e}")
+                    collecting = False
+                    json_buffer = ""
+                    continue
+
+                # Fallback for status if it wasn't caught as a string
+                if not status_sent and "status" in obj:
+                    status_sent = True
+                    yield {
+                        "type": "status",
+                        "value": obj["status"],
+                    }
+
+                if not reasoning_sent and "reasoning" in obj:
+                    reasoning_sent = True
+                    yield {
+                        "type": "reasoning",
+                        "value": obj["reasoning"],
+                    }
+
+                # Fallback for any actions that might have been missed
+                for action in obj.get("actions", []):
+                    action_id = action.get("id")
+                    if action_id and action_id not in actions_sent:
+                        actions_sent.add(action_id)
+                        yield {
+                            "type": "action",
+                            "value": action,
+                        }
+
+                # Yield the final complete object
+                yield {
+                    "type": "final",
+                    "value": obj,
+                }
+
+                # Reset ALL state for potential subsequent JSON objects in the stream
+                collecting = False
+                json_buffer = ""
+                outer_brace_depth = 0
+                in_string = False
+                escape = False
+                current_string = ""
+                last_string = None
+                current_key = None
+                in_actions_array = False
+                in_action_object = False
+                action_brace_depth = 0
+                action_buffer = ""
+                status_sent = False
+                reasoning_sent = False
+                actions_sent = set()
+
+def stream_events(response):
+    """
+    High-level generator used by the application.
+    """
+    yield from parse_answer(parse_stream(response))
 
 # ---------------------------------------------------------------------------
 # Tool execution
