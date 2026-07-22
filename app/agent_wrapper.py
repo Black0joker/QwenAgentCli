@@ -231,6 +231,8 @@ class AgentWrapper:
                     
                     elif evt_type == 'status':
                         status = event['value']
+                        if status=='finished' or status=='waiting':
+                            continue
                         self._call_callback('on_status', status)
                         continue
                     
@@ -246,10 +248,12 @@ class AgentWrapper:
                         if tool == 'user_response':
                             user_response = args.get('description', '')
                             self._call_callback('on_finish', user_response)
+                            self._call_callback('on_status', status)
                             return
                         
                         # Handle ask_user tool
                         if tool == 'ask_user':
+                            
                             question = args.get('question', '')
                             self._call_callback('on_finish', question)
                             self._call_callback('on_status', 'finished')
@@ -301,23 +305,7 @@ class AgentWrapper:
                             prompt = f"Tool output:\n{json.dumps(results)}"
                         continue
                     
-                    elif evt_type == 'answer_finished':
-                        # Stream complete - determine next step based on accumulated state
-                        if status == 'finished':
-                            # Find the user_response action from results or use default
-                            desc = ''
-                            self._call_callback('on_finish', desc)
-                            return
-                        elif status == 'running' and results:
-                            # Tools were executed, continue loop with results
-                            break
-                        elif status == 'waiting':
-                            # Already handled via ask_user action events
-                            return
-                        else:
-                            # No actions were yielded and no finished status
-                            prompt = "you should request the tools"
-                            break
+                    
                     
                     elif evt_type == 'summary_title':
                         self._call_callback('on_thinking_title', event.get('value'))
