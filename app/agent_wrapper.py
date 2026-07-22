@@ -195,6 +195,7 @@ class AgentWrapper:
             _stream_thread = _threading.Thread(target=_stream_worker, daemon=True)
             _stream_thread.start()
             
+            action_received = False
             while True:
                 event = await queue.get()
                 if event is None:
@@ -216,7 +217,8 @@ class AgentWrapper:
                             return
                     
                     elif evt_type == 'function':
-                        self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
+                        # self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
+                        self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                         prompt = f"you should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                         break
                     
@@ -230,6 +232,7 @@ class AgentWrapper:
                         continue
                     
                     elif evt_type == 'status':
+                        # self._call_callback('on_thinking_title', '')
                         status = event['value']
                         if status=='finished' or status=='waiting':
                             continue
@@ -237,6 +240,8 @@ class AgentWrapper:
                         continue
                     
                     elif evt_type == 'action':
+                        self._call_callback('on_thinking_title', '')
+                        action_received = True
                         action_data = event['value']
                         tool = action_data.get('tool')
                         args = action_data.get('arguments', {})
@@ -317,7 +322,9 @@ class AgentWrapper:
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
 
-
+            if not action_received and status not in ('finished', 'waiting'):
+                prompt = "you should request tools in json block"
+                continue
 
     
     async def _wait_for_response(self) -> Optional[str]:

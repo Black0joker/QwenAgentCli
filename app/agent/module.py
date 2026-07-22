@@ -8,6 +8,7 @@ import glob as glob_module
 import re
 import threading
 import uuid
+import sys
 from pathlib import Path
 from typing import Generator, Dict, Any, Optional
 import requests
@@ -17,6 +18,11 @@ from app.agent.logger import Logger
 
 # Global working directory that can be updated dynamically
 CURRENT_PATH = os.getcwd()
+
+if getattr(sys, 'frozen', False):
+    _BASE = Path(sys.executable).parent
+else:
+    _BASE = Path(__file__).parent.parent.parent
 
 # Background process tracking
 BACKGROUND_PROCESSES = {}
@@ -56,7 +62,7 @@ class QuenClient:
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
         self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
         
-        self.Mode="normal"  # Default mode is "normal"
+        self.Mode="thinking"  # Default mode is "normal"
         self.model = model  # Configurable model name
         
         
@@ -494,10 +500,11 @@ def FullParseStream(response) -> Generator[dict, None, None]:
             phase = delta.get("phase")
 
             if delta.get('role')=='function':
-                functionRun= {
+                yield  {
                     "type": "function",
                     "name": phase,
                 }
+                return
                 
 
             if phase == "thinking_summary":
@@ -592,18 +599,19 @@ def parse_stream(response) -> Generator[dict, None, None]:
     errorScanned=False
     finished=False
     answerObj=None
-
+    
     reasoningFound=False
     chat_id=None
     answerText=''
     last_yielded_status=None
     yielded_action_ids=set()
+    firstLine=''
     for line in response.iter_lines(decode_unicode=True):
         if not line:
             continue
 
         if response_id and chat_id:
-            LOG_FILE = Path(__file__).parent.parent.parent / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
+            LOG_FILE = _BASE / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
             LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
             with LOG_FILE.open('a',encoding="utf-8") as file:
                 file.write(str(line)+"\n")
@@ -644,6 +652,10 @@ def parse_stream(response) -> Generator[dict, None, None]:
             chat_id=event.get('response.created').get("chat_id")
             if response_id and chat_id:
                 response_id_sent = True
+                LOG_FILE = _BASE / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
+                LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+                with LOG_FILE.open('a',encoding="utf-8") as file:
+                    file.write(str(line)+"\n")
                 yield {
                     "type": "response_id",
                     "value": response_id,
@@ -681,10 +693,11 @@ def parse_stream(response) -> Generator[dict, None, None]:
             phase = delta.get("phase")
 
             if delta.get('role')=='function':
-                functionRun= {
+                yield {
                     "type": "function",
                     "name": phase,
                 }
+                return
                 
 
             if phase == "thinking_summary":
@@ -707,10 +720,11 @@ def parse_stream(response) -> Generator[dict, None, None]:
             elif phase == "answer":
 
                 if delta.get("role") == "function":
-                    functionRun= {
+                    yield {
                         "type": "function",
                         "name": delta.get("name", ""),
                     }
+                    return
                     
 
                 yield {
