@@ -1,25 +1,37 @@
 import json
 import os
+import sys
 from pathlib import Path
 
 # Cookie JSON file path
-COOKIE_FILE = Path(__file__).parent.parent.parent / "config" / "cookies.json"
+# When running as a PyInstaller bundle, use the exe's directory for writable config.
+# Otherwise (development), use the project root config folder.
+if getattr(sys, 'frozen', False):
+    # Running as compiled executable
+    _BASE_DIR = Path(sys.executable).parent
+else:
+    # Running in development
+    _BASE_DIR = Path(__file__).parent.parent.parent
+
+COOKIE_FILE = _BASE_DIR / "config" / "cookies.json"
 
 # Headers as constants
 HEADERS = {
     'Host': 'chat.qwen.ai',
-    'X-Request-Id': '4a16e33c-c53d-43c6-8f5f-ed155e04439f',
+    'Pragma': 'no-cache',
+    'Cache-Control': 'no-cache',
+    'X-Request-Id': '43f6ae12-a8c4-435f-8369-de5184b64591',
     'sec-ch-ua-platform': '"Windows"',
     'X-Accel-Buffering': 'no',
     'Accept-Language': 'en-US,en;q=0.9',
-    'Timezone': 'Mon Jul 06 2026 15:57:47 GMT+0300',
+    'Timezone': 'Sun Jul 19 2026 11:20:27 GMT+0300',
     'sec-ch-ua': '"Not;A=Brand";v="8", "Chromium";v="150", "Brave";v="150"',
     'sec-ch-ua-mobile': '?0',
     'source': 'web',
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36',
     'Accept': 'application/json',
     'Content-Type': 'application/json',
-    'Version': '0.2.71',
+    'Version': '0.2.74',
     'bx-v': '2.5.36',
     'Sec-GPC': '1',
     'Origin': 'https://chat.qwen.ai',
@@ -32,11 +44,9 @@ HEADERS = {
 def load_cookies() -> dict:
     """Load cookies from JSON file. Returns empty dict if file doesn't exist."""
     if COOKIE_FILE.exists():
-
         with open(COOKIE_FILE, 'r', encoding='utf-8') as f:
             return json.load(f)
-        
-    raise Exception("The File Is Not Found")
+    return {}
 
 
 def save_cookies(cookies_dict: dict) -> bool:

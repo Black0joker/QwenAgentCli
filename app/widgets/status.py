@@ -15,6 +15,7 @@ class StatusBar(Static):
         self.elapsed_active = False
         self.elapsed_seconds = 0
         self.elapsed_timer: Timer | None = None
+        self.tokens: int | None = None
 
     def on_mount(self) -> None:
         self.render()
@@ -30,18 +31,19 @@ class StatusBar(Static):
         else:
             status_style = "bold #d29922"  # Amber for other states
 
+        tokens_part = Text(f" | Tokens: {self.tokens}", style="#8b949e") if self.tokens is not None else Text("")
         if self.elapsed_active:
             spinner = self.spinner_chars[self.spinner_index] if self.spinner_active else ""
             # Build status with elapsed seconds
             status_part = Text(self.status_text, style=status_style)
             elapsed_part = Text(f" ({self.elapsed_seconds}s)", style="#8b949e")
-            return Text(spinner + " ", style="#58a6ff") + status_part + elapsed_part
+            return Text(spinner + " ", style="#58a6ff") + status_part + elapsed_part + tokens_part
         elif self.spinner_active and self.status_text != "Ready":
             spinner = self.spinner_chars[self.spinner_index]
             status_part = Text(self.status_text, style=status_style)
-            return Text(spinner + " ", style="#58a6ff") + status_part
+            return Text(spinner + " ", style="#58a6ff") + status_part + tokens_part
         else:
-            return Text(self.status_text, style=status_style)
+            return Text(self.status_text, style=status_style) + tokens_part
 
     def set_status(self, text: str) -> None:
         """Update the status text and stop any running timer if status becomes Ready."""
@@ -51,6 +53,16 @@ class StatusBar(Static):
             self.stop_spinner()
         else:
             self.start_spinner()
+        self.refresh()
+
+    def clear_tokens(self) -> None:
+        """Clear the token count display."""
+        self.tokens = None
+        self.refresh()
+
+    def set_tokens(self, tokens: int) -> None:
+        """Update the token count displayed in the status bar."""
+        self.tokens = tokens
         self.refresh()
 
     def start_elapsed_timer(self, text: str) -> None:

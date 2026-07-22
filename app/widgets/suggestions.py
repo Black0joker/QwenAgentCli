@@ -1,6 +1,7 @@
 from textual.widgets import ListView, ListItem, Static
 from textual.containers import Horizontal
 from textual.message import Message
+from typing import Union
 
 from app.command_defs import Command
 
@@ -15,9 +16,22 @@ class CommandListItem(ListItem):
         container = Horizontal(name_static, desc_static, classes="command-row")
         super().__init__(container)
 
+class FileListItem(ListItem):
+    """Custom ListItem for displaying a file or folder path."""
+    def __init__(self, path: str, is_dir: bool = False):
+        self.path = path
+        self.is_dir = is_dir
+        icon = "📁 " if is_dir else "📄 "
+        label = icon + path
+        static = Static(label, classes="file-label")
+        super().__init__(static)
+
 class SuggestionsList(ListView):
     DEFAULT_CSS = """
     CommandListItem {
+        height: 1;
+    }
+    FileListItem {
         height: 1;
     }
     .command-row {
@@ -33,11 +47,18 @@ class SuggestionsList(ListView):
         color: #8b949e;
         height: 1;
     }
+    .file-label {
+        color: #c9d1d9;
+        padding: 0 1;
+    }
     .highlight .command-name {
         color: #c9d1d9;
     }
     .highlight .command-desc {
         color: #c9d1d9;
+    }
+    .highlight .file-label {
+        color: #ffffff;
     }
     .highlight {
         background: #1f6feb;
@@ -62,16 +83,28 @@ class SuggestionsList(ListView):
         self.remove_class("visible")
         self.refresh()
 
-    def update_items(self, items: list[Command]) -> None:
-        """Update the list of suggestions with Command objects."""
+    def update_items(self, items: list[Union[Command, dict]]) -> None:
+        """Update the list of suggestions with Command objects or file dicts.
+        
+        Args:
+            items: List of Command objects or dicts with 'name' and 'is_dir' keys.
+        """
         self.clear()
         self._items = items
         if not items:
             self.hide()
             return
-        max_name_len = max(len(cmd.name) for cmd in items) if items else 15
-        for cmd in items:
-            self.append(CommandListItem(cmd, max_name_len))
+        
+        # Check if items are Commands or file entries
+        if items and isinstance(items[0], Command):
+            max_name_len = max(len(cmd.name) for cmd in items) if items else 15
+            for cmd in items:
+                self.append(CommandListItem(cmd, max_name_len))
+        else:
+            # File/folder items
+            for item in items:
+                self.append(FileListItem(item['name'], item.get('is_dir', False)))
+        
         self._highlighted_index = 0
         self._highlight_item(0)
         self.show()
@@ -107,10 +140,15 @@ class SuggestionsList(ListView):
         self._highlight_item(new_index)
 
     def get_selected_value(self) -> str | None:
-        """Return the name of the currently highlighted command, or None."""
+        """Return the name/path of the currently highlighted item, or None."""
         if not self._items:
             return None
-        return self._items[self._highlighted_index].name
+        item = self._items[self._highlighted_index]
+        if isinstance(item, Command):
+            return item.name
+        elif isinstance(item, dict):
+            return item['name']
+        return str(item)
 
     def select_current(self) -> None:
         """Select the currently highlighted item and emit Selected event."""

@@ -1,275 +1,145 @@
-# QuenAgentCli
+# QuenAgent
 
-A terminal-based AI assistant built with the Textual framework that provides an interactive chat interface with Qwen AI. The application features a rich terminal UI with command autocompletion, tool execution permissions, and real-time status updates.
+QuenAgent is a terminal-based UI application for interacting with the Qwen AI chat API. Built with [Textual](https://github.com/Textualize/textual), it provides an autonomous software engineering agent interface directly in your terminal, supporting streaming responses, tool execution, chat management, and permission controls.
 
 ## Features
 
-- 🖥️ **Rich Terminal UI**: Built with Textual framework featuring animated status indicators, gradient logo, and responsive layout
-- 💬 **Interactive Chat**: Real-time conversation with Qwen AI with streaming responses
-- 🛠️ **Tool Execution**: Agent can read files, list directories, edit files, write files, and run commands
-- 🔐 **Permission System**: Interactive permission widget allowing granular control over tool execution (allow once, allow session, deny)
-- ⚡ **Command Autocomplete**: Slash commands with intelligent suggestions and keyboard navigation
-- 📊 **Status Tracking**: Animated spinner with elapsed time counter for long-running operations
-- 🔄 **Session Management**: List, switch, and manage chat sessions
-- 🎨 **Customizable Models**: Support for different AI models with runtime switching
+- **Terminal UI**: Rich terminal interface powered by Textual with custom widgets (header, footer, conversation view, input box, status bar, suggestions).
+- **Qwen Chat API Integration**: Communicates with `chat.qwen.ai` API v2 for chat completions, session management, and user settings.
+- **Streaming Responses**: Real-time streaming of AI responses with thinking summaries, reasoning indicators, and token usage tracking.
+- **Tool Execution**: Built-in tool system supporting file operations, shell commands, web search, glob/grep search, background processes, and more.
+- **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts.
+- **Chat Management**: Create, list, switch, and delete chat sessions.
+- **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, etc.).
+- **System Prompt Customization**: Update the agent's system prompt from `system_quen.md` via `/update_system_prompt`.
+- **Background Process Support**: Run long-running shell commands in the background and retrieve their output.
+- **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory.
 
 ## Project Structure
 
 ```
-QuenAgentCli/
-├── main.py                    # Application entry point
-├── changePref.py              # Script to update Qwen personalization
-├── removeChat.py              # Utility to delete old chats
-├── test.py                    # Cookie export utility
-├── requirements.txt           # Python dependencies
-├── pyproject.toml             # Project metadata
-├── README.md                  # This file
-│
-├── app/                       # Main application package
-│   ├── __init__.py
-│   ├── app.py                 # MainApp class - core UI and logic
-│   ├── agent_wrapper.py       # Agent integration layer (asyncio-based)
-│   ├── command_defs.py        # Command definitions (/clear, /help, etc.)
-│   │
-│   ├── agent/                 # Agent module
-│   │   ├── configData.py      # API credentials (cookies, headers)
-│   │   ├── logger.py          # Custom logging with colored output
-│   │   ├── module.py          # QuenClient, tool execution, stream parsing
-│   │   ├── requirements.txt   # Agent-specific dependencies
-│   │   └── system_quen.md     # System prompt for agent
-│   │
-│   ├── state/                 # State management
-│   │   ├── __init__.py
-│   │   └── app_state.py       # AppState dataclass
-│   │
-│   ├── widgets/               # Custom Textual widgets
-│   │   ├── __init__.py
-│   │   ├── conversation.py    # Chat message display
-│   │   ├── input_box.py       # User input with command detection
-│   │   ├── header.py          # Status header
-│   │   ├── footer.py          # Metadata footer
-│   │   ├── status.py          # Animated status bar with timer
-│   │   ├── suggestions.py     # Command autocomplete dropdown
-│   │   ├── tool_permission.py # Interactive permission selector
-│   │   └── logo.py            # Gradient logo widget
-│   │
-│   ├── animations/            # Animation utilities (placeholder)
-│   ├── commands/              # Future command modules (placeholder)
-│   ├── events/                # Custom event handlers (placeholder)
-│   ├── layouts/               # Layout definitions (placeholder)
-│   ├── screens/               # Full-screen views (placeholder)
-│   ├── theme/                 # Theming (placeholder)
-│   └── utils/                 # Utility functions
-│       └── syntax_highlighter.py  # VSCode-like syntax highlighting
-│
-├── assets/                    # Static assets (placeholder)
-├── config/                    # Configuration files (placeholder)
-└── logs/                      # Application logs
-    └── agent.log
+NewQwen/
+├── main.py                 # Application entry point
+├── test.py                 # Test/example script for QuenClient
+├── plan.md                 # Tool reference documentation
+├── system_quen.md          # System prompt for the agent
+├── cert.pem                # SSL certificate (gitignored)
+├── config/
+│   └── cookies.json        # Authentication cookies (gitignored)
+├── logs/                   # Stream logs per chat session
+└── app/
+    ├── app.py              # MainApp Textual application class
+    ├── agent_wrapper.py    # Agent wrapper bridging UI and client
+    ├── command_defs.py     # Slash command definitions
+    ├── commands.py         # Command implementations
+    ├── agent/
+    │   ├── module.py       # QuenClient, tool execution, stream parsing
+    │   ├── configData.py   # Headers, cookie load/save utilities
+    │   ├── jsonrepair.py   # JSON repair utility for malformed streams
+    │   └── logger.py       # Logging utilities
+    ├── widgets/            # Custom Textual widgets
+    ├── screens/            # Textual screens
+    ├── layouts/            # Layout components
+    ├── state/              # Application state management
+    ├── theme/              # Theme configuration
+    ├── animations/         # UI animations
+    └── utils/              # Utility modules
 ```
 
-## Installation
+## Requirements
 
-### Prerequisites
+- Python 3.8+
+- [Textual](https://github.com/Textualize/textual)
+- [Requests](https://github.com/psf/requests)
 
-- Python 3.8 or higher
-- pip package manager
+Install dependencies:
 
-### Setup
-
-1. Clone the repository:
 ```bash
-git clone <repository-url>
-cd QuenAgentCli
+pip install textual requests
 ```
 
-2. Install dependencies:
-```bash
-pip install -r requirements.txt
+## Configuration
+
+### Authentication
+
+The application requires valid Qwen chat cookies stored in `config/cookies.json`. At minimum, a `token` field is required:
+
+```json
+{
+  "qwen-theme": "dark",
+  "token": "your-jwt-token-here"
+}
 ```
 
-Or using poetry (if configured):
-```bash
-poetry install
-```
+You can update the token at runtime using the `/change_token <token>` command.
 
-3. Configure API credentials:
-   - Edit `app/agent/configData.py` with your Qwen API cookies and headers
-   - **Note**: For security, consider moving credentials to environment variables
+### System Prompt
+
+Edit `system_quen.md` to customize the agent's behavior, then apply it with `/update_system_prompt`.
+
+### Model Selection
+
+The default model is `qwen3.7-max`. Change it at runtime with:
+
+```
+/model qwen3.7-max
+```
 
 ## Usage
 
-### Running the Application
+Run the application:
 
 ```bash
 python main.py
 ```
 
-### Available Commands
+### Keyboard Shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+Q` | Toggle permission mode (auto / read-only) |
+| `Ctrl+E` | Exit application |
+
+### Slash Commands
 
 | Command | Description |
 |---------|-------------|
-| `/clear` | Clear the conversation history |
+| `/clear` | Clear the conversation |
 | `/help` | Show available commands |
 | `/new` | Start a new conversation |
 | `/settings` | Display current settings |
-| `/model <name>` | Set the active AI model |
+| `/model <name>` | Set the active model |
 | `/quit` | Exit the application |
 | `/chats` | List all chat sessions |
-| `/change_chat <id>` | Switch to a different chat (use number or ID) |
-| `/permission` | Toggle permission mode (auto/read-only) |
+| `/change_chat <id\|number>` | Switch to a different chat |
+| `/permission` | Toggle permission mode |
+| `/change_token <token>` | Update authentication token |
+| `/me` | Display current user info |
+| `/update_system_prompt` | Reload system prompt from `system_quen.md` |
+| `/remove_chat <id\|number>` | Remove a specific chat (by ID or index from `/chats`) |
+| `/remove_chats` | Remove all chats except the current one |
 
-### Keyboard Shortcuts
+### Available Tools
 
-- **Enter**: Send message or select suggestion
-- **Tab**: Complete suggestion
-- **Up/Down**: Navigate suggestions
-- **Escape**: Close suggestions
-- **Ctrl+Q**: Toggle permission mode
+The agent can invoke the following tools during conversations:
 
-### Permission Modes
+- `current_path` – Get current workspace path
+- `list_directory` – List directory contents
+- `glob` – Find files matching patterns
+- `grep_search` – Search file contents with regex
+- `read_file` / `write_file` / `replace` – File operations
+- `run_shell_command` – Execute shell commands (foreground or background)
+- `list_background_processes` / `read_background_output` – Background process management
+- `google_web_search` / `web_fetch` – Web search and content fetching
+- `enter_plan_mode` – Switch to read-only planning mode
+- `ask_user` / `user_response` – Interactive user prompts
 
-The application supports two permission modes:
+## Security
 
-1. **Auto Mode**: All tools execute without permission prompts
-2. **Read-Only Mode**: Only read operations (read_file, list_directory, current_path) are allowed automatically; write/edit/command operations require explicit permission
-
-When a tool requires permission, you'll see three options:
-- **Allow once**: Execute this tool once
-- **Allow for this session**: Always allow this tool type during current session
-- **Deny**: Block this tool execution
-
-## Architecture
-
-### Core Components
-
-#### MainApp (`app/app.py`)
-The central application class that:
-- Manages the Textual UI layout and styling
-- Handles user input and command parsing
-- Coordinates with the AgentWrapper for AI interactions
-- Manages application state via AppState
-
-#### AgentWrapper (`app/agent_wrapper.py`)
-Bridges the UI and agent logic:
-- Runs agent as asyncio task to prevent UI blocking
-- Manages callbacks for UI updates via `call_later`
-- Handles tool permission decisions asynchronously
-- Implements async/await communication patterns with event-based synchronization
-
-#### QuenClient (`app/agent/module.py`)
-API client for Qwen:
-- Creates and manages chat sessions
-- Sends prompts and receives streaming responses
-- Fetches chat history and manages sessions
-- Executes tools (file operations, commands)
-
-#### Stream Parser (`app/agent/module.py`)
-Sophisticated state machine that:
-- Parses streaming JSON responses incrementally
-- Extracts actions, status updates, and thinking titles
-- Yields structured events for UI consumption
-
-### State Management
-
-AppState (`app/state/app_state.py`) maintains:
-- Current AI model
-- Workspace directory
-- Git branch
-- Custom settings dictionary
-
-### Widget System
-
-Custom Textual widgets provide:
-- **ConversationView**: Scrollable chat display with styled messages
-- **InputBox**: Smart input with command detection and suggestions
-- **StatusBar**: Animated status with elapsed time counter
-- **SuggestionsList**: Autocomplete dropdown for commands
-- **ToolPermissionWidget**: Interactive permission selector with keyboard navigation
-- **Logo**: Gradient branding element
-- **SyntaxHighlighter**: VSCode Dark+ themed code highlighting using Pygments and Rich
-
-## Development
-
-### Code Organization
-
-The project follows a modular architecture:
-- **UI Layer**: Textual widgets and CSS styling
-- **Business Logic**: Agent wrapper and command handling
-- **Integration Layer**: API client and tool execution
-- **State Layer**: Application state management
-
-### Adding New Commands
-
-1. Define command in `app/command_defs.py`:
-```python
-Command("/mycommand", "Description", requires_arguments=False)
-```
-
-2. Add handler in `MainApp.handle_command()` method
-
-### Adding New Tools
-
-1. Define tool schema in `EXPECTED_TOOLS` list in `app/agent/module.py`
-2. Implement tool execution in `execute_tool()` function
-3. Add display name in `display_names` dictionaries
-4. Update permission lists if needed
-
-### Testing
-
-Currently, the project lacks formal tests. To add tests:
-1. Create test files in a `tests/` directory
-2. Use pytest or unittest framework
-3. Test core components: stream parser, tool execution, state management
-
-## Known Issues
-
-See `tasks.md` for comprehensive issue tracking. Key areas needing attention:
-
-### Critical
-- Hardcoded API credentials in source code
-- Thread safety gaps in shared state access
-- Missing error handling in tool execution
-- Path traversal protection needs strengthening
-
-### High Priority
-- Working directory management is static
-- Chat pagination not implemented
-- Response timeout handling incomplete
-- Model name hardcoded in multiple places
-
-### Security Concerns
-- Credentials stored in plaintext
-- No command injection protection
-- Path traversal validation partial
-- No rate limiting on API calls
-
-## Dependencies
-
-- **textual**: Terminal UI framework
-- **rich**: Rich text formatting and progress bars
-- **pygments**: Syntax highlighting
-- **markdown-it-py**: Markdown parsing
-- **python-dotenv**: Environment variable loading
-- **requests**: HTTP client for API calls
-- **fastapi**: Web framework for log streaming (optional)
+- All file and shell tool operations are validated against the workspace root to prevent path traversal attacks.
+- Sensitive files (`cookies.json`, `cert.pem`, logs) are excluded from version control via `.gitignore`.
+- Tool permission system allows users to approve, deny, or auto-approve tool executions.
 
 ## License
 
-This project is licensed under the terms specified in `pyproject.toml`.
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
-
-Please address critical security issues before contributing new features.
-
-## Acknowledgments
-
-- Built with [Textual](https://textual.textualize.io/) framework
-- Integrates with Qwen AI API
-- Inspired by modern CLI design patterns
+This project is provided as-is. See individual dependency licenses for terms.

@@ -1,16 +1,61 @@
+# Python
 __pycache__/
-QuenAgentCli/
-*.pyc
-*.pyo
-*.egg-info/
-dist/
+*.py[cod]
+*$py.class
+*.so
+.Python
 build/
+develop-eggs/
+dist/
+downloads/
+eggs/
 .eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
 *.egg
-.env
-*.env
-session_id.txt
-error.log
+
+# Virtual environments
+venv/
+ENV/
+env/
+.venv/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
 logs/
-logs/agent.log
+*.log
+
+# Certificates and secrets
+cert.pem
+*.pem
+*.key
+*.crt
+
+# Config with sensitive data
+config/cookies.json
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Test files
 test.py
+
+# Specific log files
+logs/agent.log
+
+# Downloaded dependencies
+jsonrepair.js
+TBM9hLzE.js

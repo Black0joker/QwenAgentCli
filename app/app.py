@@ -1,5 +1,6 @@
 import os
 import asyncio
+from pathlib import Path
 from textual.app import App, ComposeResult
 from textual.containers import Container, VerticalScroll
 from textual.binding import Binding
@@ -203,6 +204,10 @@ class MainApp(App):
             else:
                 self.suggestions.hide()
                 self.suggestions.refresh()
+        elif "@" in text:
+            # Handle @ mention for file/folder suggestions
+            input_box = self.query_one("#input_box")
+            input_box._check_at_mention(text)
         else:
             self.suggestions.hide()
             self.suggestions.refresh()
@@ -313,16 +318,18 @@ class MainApp(App):
             conversation = self.query_one("#conversation")
             conversation.write("Agent is already running.")
             return
-        # Disable input and set status
+        # Clear previous tokens and disable input
+        status_bar = self.query_one("#status")
+        status_bar.clear_tokens()
         self.set_status_with_input("Thinking...")
         # Run agent in background thread
         self.agent.run(prompt)
 
     def handle_command(self, command: str, conversation, status) -> None:
-        parts = command[1:].strip().lower().split()
+        parts = command[1:].strip().split()
         if not parts:
             return
-        cmd = parts[0]
+        cmd = parts[0].lower()
 
         if cmd == "clear":
             conversation.clear()
@@ -364,15 +371,26 @@ class MainApp(App):
         elif cmd == "permission":
             self.handle_permission_command(conversation)
             self.set_status_with_input("Ready")
-        elif cmd == "change_cookies":
+        elif cmd == "change_token":
             if len(parts) < 2:
-                conversation.write("Usage: /change_cookies <cookie_string>")
+                conversation.write("Usage: /change_token <token>")
                 self.set_status_with_input("Ready")
             else:
-                cookie_string = " ".join(parts[1:])
-                self.handle_change_cookies_command(conversation, cookie_string)
+                token = parts[1]
+                self.handle_change_token_command(conversation, token)
         elif cmd == "me":
             self.handle_me_command(conversation)
+        elif cmd == "update_system_prompt":
+            self.handle_update_system_prompt_command(conversation)
+        elif cmd == "remove_chat":
+            if len(parts) < 2:
+                conversation.write("Usage: /remove_chat <chat_id or index>")
+                self.set_status_with_input("Ready")
+            else:
+                chat_identifier = parts[1]
+                self.handle_remove_chat_command(conversation, chat_identifier)
+        elif cmd == "remove_chats":
+            self.handle_remove_chats_command(conversation)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -395,11 +413,17 @@ class MainApp(App):
         display_names = {
             "read_file": "ReadFile",
             "list_directory": "ListDir",
-            "edit_file": "EditFile",
+            "replace": "EditFile",
             "write_file": "WriteFile",
-            "run_command": "RunCommand",
+            "run_shell_command": "RunCommand",
             "current_path": "CurrentPath",
-            "search_file": "SearchFile",
+            "glob": "Glob",
+            "grep_search": "GrepSearch",
+            "google_web_search": "WebSearch",
+            "web_fetch": "WebFetch",
+            "enter_plan_mode": "PlanMode",
+            "list_background_processes": "ListBgProcs",
+            "read_background_output": "ReadBgOutput",
             "ask_user": "AskUser",
             "user_response": "UserResponse"
         }
@@ -409,9 +433,23 @@ class MainApp(App):
         check = "[red]\u2717[/red]" if denied else "[green]\u2713[/green]"
         
         # Determine path/command to display
-        if tool == "run_command":
+        if tool == "run_shell_command":
             path = args.get('command', '')
-        elif tool in ["list_directory", "read_file", "current_path"]:
+        elif tool == "grep_search":
+            pattern = args.get('pattern', '')
+            include = args.get('include', '')
+            path = f"pattern='{pattern}'" + (f" include={include}" if include else "")
+        elif tool == "glob":
+            pattern = args.get('pattern', '')
+            search_path = args.get('path', '.')
+            path = f"pattern='{pattern}' in {search_path}"
+        elif tool == "google_web_search":
+            path = args.get('query', '')
+        elif tool == "web_fetch":
+            path = args.get('url', '')
+        elif tool == "read_background_output":
+            path = f"id={args.get('id', '')}"
+        elif tool in ["list_directory", "read_file", "current_path", "enter_plan_mode", "list_background_processes"]:
             path = args.get('path', '')
         else:
             path = args.get('path', '')
@@ -428,11 +466,32 @@ class MainApp(App):
         
         self.call_after_refresh(self._scroll_to_bottom)
 
-    def _on_agent_status(self, status: str) -> None:
-        """Called when agent status changes."""
+    def _on_agent_status(self, data) -> None:
+        """Called when agent status changes.
+        
+        Args:
+            data: Either a string (legacy) or dict with 'status' and optional 'tokens' keys.
+        """
+        # Support both legacy string format and new dict format
+        if isinstance(data, dict):
+            status = data.get('status', '')
+            tokens = data.get('tokens')
+        else:
+            status = data
+            tokens = None
+        
+        status_bar = self.query_one("#status")
+        
+        # Update tokens if provided (without triggering status changes)
+        if tokens is not None:
+            status_bar.set_tokens(tokens)
+        
+        # Only process status transitions if a status value was explicitly provided
+        if not status:
+            return
+        
         if status == 'running':
             if not self.timer_active:
-                status_bar = self.query_one("#status")
                 status_bar.start_elapsed_timer("Thinking...")
                 self.timer_active = True
         elif status == 'waiting':
@@ -443,8 +502,7 @@ class MainApp(App):
         elif status == 'finished':
             self.timer_active = False
             self.set_status_with_input("Ready")
-        else:
-            status_bar = self.query_one("#status")
+        elif status:
             status_bar.set_status(status)
 
     # def _on_agent_question(self, question: str) -> None:
@@ -476,6 +534,8 @@ class MainApp(App):
         """Called when agent encounters an error."""
         conversation = self.query_one("#conversation")
         conversation.write(f"[red]Error: {error}[/red]")
+        if error=='The chat is in progress!':
+            return
         # Reset states
         self.waiting_for_agent_response = False
         self.timer_active = False
@@ -506,11 +566,17 @@ class MainApp(App):
         display_names = {
             "read_file": "ReadFile",
             "list_directory": "ListDir",
-            "edit_file": "EditFile",
+            "replace": "EditFile",
             "write_file": "WriteFile",
-            "run_command": "RunCommand",
+            "run_shell_command": "RunCommand",
             "current_path": "CurrentPath",
-            "search_file": "SearchFile",
+            "glob": "Glob",
+            "grep_search": "GrepSearch",
+            "google_web_search": "WebSearch",
+            "web_fetch": "WebFetch",
+            "enter_plan_mode": "PlanMode",
+            "list_background_processes": "ListBgProcs",
+            "read_background_output": "ReadBgOutput",
             "ask_user": "AskUser",
             "user_response": "UserResponse"
         }
@@ -783,25 +849,18 @@ class MainApp(App):
         self._reset_loading_status()
         self.query_one("#input_box").focus()
 
-    def handle_change_cookies_command(self, conversation, cookie_string: str) -> None:
-        """Handle the /change_cookies command to update cookies and recreate client."""
+    def handle_change_token_command(self, conversation, token: str) -> None:
+        """Handle the /change_token command to update token in cookies and recreate client."""
         try:
-            # Parse cookie string into dict
-            cookies = {}
-            for item in cookie_string.split(";"):
-                item = item.strip()
-                if "=" in item:
-                    key, value = item.split("=", 1)
-                    cookies[key] = value
-
-            if not cookies:
-                conversation.write("No valid cookies found in the provided string.")
-                self.set_status_with_input("Ready")
-                return
+            # Construct cookies dict with required structure
+            cookies = {
+                "qwen-theme": "dark",
+                "token": token
+            }
 
             # Save cookies to JSON file
             if save_cookies(cookies):
-                conversation.write(f"Saved {len(cookies)} cookies to cookies.json")
+                conversation.write("Token saved to cookies.json")
             else:
                 conversation.write("Failed to save cookies to file.")
                 self.set_status_with_input("Ready")
@@ -812,14 +871,185 @@ class MainApp(App):
                 self.agent.client = create_client()
                 self.agent.session_id = None
                 self.agent.parent_message_id = None
-                conversation.write("Client recreated with new cookies. New chat session will be created on next message.")
+                conversation.write("Client recreated with new token. New chat session will be created on next message.")
             else:
-                conversation.write("Agent not initialized. Cookies saved but client not recreated.")
+                conversation.write("Agent not initialized. Token saved but client not recreated.")
 
             self.set_status_with_input("Ready")
         except Exception as e:
-            conversation.write(f"Error changing cookies: {e}")
+            conversation.write(f"Error changing token: {e}")
             self.set_status_with_input("Ready")
+
+    def handle_update_system_prompt_command(self, conversation) -> None:
+        """Handle the /update_system_prompt command to update system prompt from system_quen.md."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading while updating
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Updating...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._update_system_prompt_async(conversation))
+
+    async def _update_system_prompt_async(self, conversation) -> None:
+        """Async worker to read system_quen.md and update system prompt."""
+        try:
+            # Read system_quen.md content
+            import os
+            system_prompt_path = os.path.join(Path(__file__).parent.parent, "system_quen.md")
+            with open(system_prompt_path, 'r', encoding='utf-8') as f:
+                instruction = f.read()
+
+            # Call the API to update system prompt
+            result = await asyncio.to_thread(
+                self.agent.client.update_system_prompt,
+                instruction
+            )
+            self._display_update_system_prompt_result(conversation, result)
+        except FileNotFoundError:
+            self._display_update_system_prompt_error(conversation, f"{system_prompt_path} system_quen.md not found")
+        except Exception as e:
+            self._display_update_system_prompt_error(conversation, str(e))
+
+    def _display_update_system_prompt_result(self, conversation, data) -> None:
+        """Display update system prompt result in the UI thread."""
+        if isinstance(data, dict) and data.get('success', False):
+            conversation.write("[green]System prompt updated successfully.[/green]")
+        else:
+            conversation.write(f"[yellow]System prompt update response: {data}[/yellow]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_update_system_prompt_error(self, conversation, error_msg: str) -> None:
+        """Display error for /update_system_prompt command."""
+        conversation.write(f"[red]Error updating system prompt: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def handle_remove_chat_command(self, conversation, chat_identifier: str) -> None:
+        """Handle the /remove_chat command to delete a specific chat by ID or index."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Resolve identifier to actual chat_id
+        target_chat_id = chat_identifier
+        if chat_identifier.isdigit():
+            index = int(chat_identifier)
+            if not self.last_chats:
+                conversation.write("No chats loaded. Please run /chats first.")
+                self.set_status_with_input("Ready")
+                return
+            if index < 1 or index > len(self.last_chats):
+                conversation.write(f"Invalid number. Please enter a number between 1 and {len(self.last_chats)}.")
+                self.set_status_with_input("Ready")
+                return
+            target_chat_id = self.last_chats[index - 1].get('id')
+            if not target_chat_id:
+                conversation.write("Invalid chat data.")
+                self.set_status_with_input("Ready")
+                return
+
+        # Prevent removing the currently active chat
+        if self.agent.session_id and target_chat_id == self.agent.session_id:
+            conversation.write("Cannot remove the current active chat.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Removing...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._remove_chat_async(conversation, target_chat_id))
+
+    async def _remove_chat_async(self, conversation, chat_id: str) -> None:
+        """Async worker to delete a single chat."""
+        try:
+            await asyncio.to_thread(self.agent.client.delete_chat, chat_id)
+            self._display_remove_chat_result(conversation, chat_id)
+        except Exception as e:
+            self._display_remove_chat_error(conversation, str(e))
+
+    def _display_remove_chat_result(self, conversation, chat_id: str) -> None:
+        """Display successful chat removal."""
+        conversation.write(f"[green]Chat removed: {chat_id}[/green]")
+        # Invalidate cached list so indices stay accurate
+        self.last_chats = []
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_remove_chat_error(self, conversation, error_msg: str) -> None:
+        """Display chat removal error."""
+        conversation.write(f"[red]Error removing chat: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def handle_remove_chats_command(self, conversation) -> None:
+        """Handle the /remove_chats command to delete all chats except the current one."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Removing all chats...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._remove_all_chats_async(conversation))
+
+    async def _remove_all_chats_async(self, conversation) -> None:
+        """Async worker to fetch and delete all chats except the current one."""
+        try:
+            chats = await asyncio.to_thread(self.agent.client.fetch_chats)
+            current_id = self.agent.session_id
+            removed_count = 0
+            errors = []
+            for chat in chats:
+                cid = chat.get('id')
+                if not cid:
+                    continue
+                if current_id and cid == current_id:
+                    continue
+                try:
+                    await asyncio.to_thread(self.agent.client.delete_chat, cid)
+                    removed_count += 1
+                except Exception as e:
+                    errors.append(f"{cid}: {e}")
+            self._display_remove_chats_result(conversation, removed_count, errors)
+        except Exception as e:
+            self._display_remove_chats_error(conversation, str(e))
+
+    def _display_remove_chats_result(self, conversation, removed_count: int, errors: list) -> None:
+        """Display bulk chat removal result."""
+        conversation.write(f"[green]Removed {removed_count} chat(s). Current chat preserved.[/green]")
+        if errors:
+            for err in errors:
+                conversation.write(f"[yellow]Failed: {err}[/yellow]")
+        # Invalidate cached list
+        self.last_chats = []
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_remove_chats_error(self, conversation, error_msg: str) -> None:
+        """Display bulk chat removal error."""
+        conversation.write(f"[red]Error removing chats: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
 
     def _scroll_to_bottom(self) -> None:
         """Scroll the scrollable area to the bottom."""

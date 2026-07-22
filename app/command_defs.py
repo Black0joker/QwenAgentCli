@@ -21,6 +21,9 @@ COMMANDS = [
     Command("/chats", "List all chats"),
     Command("/change_chat", "Change to a different chat (use number or ID)", requires_arguments=True),
     Command("/permission", "Toggle permission mode between auto and read-only"),
-    Command("/change_cookies", "Update cookies from a cookie string and recreate client", requires_arguments=True),
+    Command("/change_token", "Update authentication token and recreate client", requires_arguments=True),
     Command("/me", "Display current user info (id, name, email)"),
+    Command("/update_system_prompt", "Update system prompt from system_quen.md"),
+    Command("/remove_chat", "Remove a specific chat by ID or index", requires_arguments=True),
+    Command("/remove_chats", "Remove all chats except the current one"),
 ]

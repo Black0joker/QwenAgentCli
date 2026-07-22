@@ -1,5 +1,0 @@
-textual
-rich
-pygments
-markdown-it-py
-python-dotenv
