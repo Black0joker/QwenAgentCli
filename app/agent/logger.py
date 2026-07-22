@@ -1,6 +1,12 @@
 import datetime
 import json
+import sys
 from pathlib import Path
+
+if getattr(sys, 'frozen', False):
+    _BASE = Path(sys.executable).parent
+else:
+    _BASE = Path(__file__).parent.parent.parent
 
 class Logger:
     RESET = "\033[0m"
@@ -13,8 +19,8 @@ class Logger:
     MAGENTA = "\033[38;5;177m" # #d2a8ff
     GRAY = "\033[38;5;245m"    # gray for args
 
-    LOG_FILE = Path(__file__).parent.parent.parent / "logs" / "agent.log"
-    TOOL_LOG_FILE = Path(__file__).parent.parent.parent / "logs" / "tool_calls.log"
+    LOG_FILE = _BASE / "logs" / "agent.log"
+    TOOL_LOG_FILE = _BASE / "logs" / "tool_calls.log"
 
     @staticmethod
     def _timestamp():
