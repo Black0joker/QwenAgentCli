@@ -25,7 +25,6 @@ QuenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 QuenAgentCli/
 ├── main.py                 # Application entry point
 ├── test.py                 # Test/example script for QuenClient
-├── plan.md                 # Tool reference documentation
 ├── system_quen.md          # System prompt for the agent
 ├── QuenAgent.spec          # PyInstaller spec for building executable
 ├── cert.pem                # SSL certificate (gitignored)
@@ -39,8 +38,7 @@ QuenAgentCli/
     ├── __init__.py
     ├── app.py              # MainApp Textual application class
     ├── agent_wrapper.py    # Agent wrapper bridging UI and client (async)
-    ├── command_defs.py     # Slash command definitions (canonical)
-    ├── commands.py         # Legacy command definitions
+    ├── command_defs.py     # Slash command definitions
     ├── agent/
     │   ├── module.py       # QuenClient, tool execution, stream parsing
     │   ├── configData.py   # Headers, cookie load/save utilities
@@ -147,6 +145,7 @@ python main.py
 | `/update_system_prompt` | Reload system prompt from `system_quen.md` |
 | `/remove_chat <id\|number>` | Remove a specific chat (by ID or index from `/chats`) |
 | `/remove_chats` | Remove all chats except the current one |
+| `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
 
 ### Available Tools
 
