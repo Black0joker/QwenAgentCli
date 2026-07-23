@@ -146,6 +146,7 @@ python main.py
 | `/remove_chat <id\|number>` | Remove a specific chat (by ID or index from `/chats`) |
 | `/remove_chats` | Remove all chats except the current one |
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
+| `/current_chat` | Display current chat ID, parent message ID, and title |
 
 ### Available Tools
 

@@ -28,4 +28,5 @@ COMMANDS = [
     Command("/remove_chats", "Remove all chats except the current one"),
     Command("/mode", "Toggle mode between normal and thinking"),
     Command("/download_history", "Download current chat messages to [chat_id]_messages.json"),
+    Command("/current_chat", "Display current chat ID, parent message ID, and title"),
 ]

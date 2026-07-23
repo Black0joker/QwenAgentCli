@@ -410,6 +410,8 @@ class MainApp(App):
             self.handle_mode_command(conversation)
         elif cmd == "download_history":
             self.handle_download_history_command(conversation)
+        elif cmd == "current_chat":
+            self.handle_current_chat_command(conversation)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -1108,6 +1110,54 @@ class MainApp(App):
         footer = self.query_one("#footer")
         footer.update(footer.render())
         self.set_status_with_input("Ready")
+
+    def handle_current_chat_command(self, conversation) -> None:
+        """Handle the /current_chat command to display current chat ID, parent message ID, and title."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        if not self.agent.session_id:
+            conversation.write("No active chat session. Start a conversation first.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading while fetching
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Loading...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._fetch_and_display_current_chat_async(conversation))
+
+    async def _fetch_and_display_current_chat_async(self, conversation) -> None:
+        """Async worker to fetch current chat info."""
+        try:
+            chat_id = self.agent.session_id
+            parent_message_id = self.agent.parent_message_id
+            history = await asyncio.to_thread(self.agent.client.get_chat_history, chat_id)
+            title = history.get("data", {}).get("title", "N/A")
+            self._display_current_chat_result(conversation, chat_id, parent_message_id, title)
+        except Exception as e:
+            self._display_current_chat_error(conversation, str(e))
+
+    def _display_current_chat_result(self, conversation, chat_id: str, parent_message_id, title: str) -> None:
+        """Display current chat info in the UI thread."""
+        conversation.write("[bold cyan]Current Chat:[/bold cyan]")
+        conversation.write(f"  [dim]Chat ID:[/dim]           {chat_id}")
+        conversation.write(f"  [dim]Parent Message ID:[/dim] {parent_message_id if parent_message_id else 'N/A'}")
+        conversation.write(f"  [dim]Title:[/dim]             {title}")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_current_chat_error(self, conversation, error_msg: str) -> None:
+        """Display error for /current_chat command."""
+        conversation.write(f"[red]Error fetching current chat info: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
 
     def handle_download_history_command(self, conversation) -> None:
         """Handle the /download_history command to download current chat messages to a JSON file."""
