@@ -42,6 +42,7 @@ class AgentWrapper:
         self.total_tokens = 0
         # Mode tracking: "normal" or "thinking"
         self.mode = "normal"
+        self.model="qwen3.7-max"
     
     def _get_allowed_tools(self):
         """Getter for allowed_tools_session."""
@@ -388,16 +389,15 @@ class AgentWrapper:
             Logger.info("Agent cancelled")
     
     def update_model(self, model_name: str):
-        """Update the model used by the agent."""
-        if self.client:
-            self.client.model = model_name
-            Logger.info(f"Agent model updated to: {model_name}")
-            return True
-        return False
+        """Update the model used by the agent, recreating the client with the new model while preserving mode."""
+        self.client = create_client(mode=self.mode, model=model_name)
+        self.model=model_name
+        Logger.info(f"Agent model updated to: {model_name} (client recreated)")
+        return True
 
     def toggle_mode(self):
         """Toggle between normal and thinking mode, recreating the client with the new mode."""
         self.mode = "thinking" if self.mode == "normal" else "normal"
-        self.client = create_client(mode=self.mode)
+        self.client = create_client(mode=self.mode,model=self.model)
         Logger.info(f"Agent mode toggled to: {self.mode}")
         return self.mode

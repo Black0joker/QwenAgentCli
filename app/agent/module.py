@@ -308,9 +308,9 @@ def load_system_prompt(path: str = "system_quen.md") -> str:
         return f.read()
 
 
-def create_client(mode="normal") -> QuenClient:
+def create_client(mode="normal", model="qwen3.7-max") -> QuenClient:
     """Creates and configures a QuenClient using cookies from JSON and constant headers."""
-    return QuenClient(mode=mode)
+    return QuenClient(model=model, mode=mode)
 
 
 EXPECTED_TOOLS=[

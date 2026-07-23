@@ -16,7 +16,7 @@ COMMANDS = [
     Command("/help", "Show available commands"),
     Command("/new", "Start a new conversation"),
     Command("/settings", "Display current settings"),
-    Command("/model", "Set the active model", requires_arguments=True),
+    Command("/model", "Toggle active model (qwen3.7-max <-> qwen3.7-plus) or set with /model <name>"),
     Command("/quit", "Exit the application"),
     Command("/chats", "List all chats"),
     Command("/change_chat", "Change to a different chat (use number or ID)", requires_arguments=True),

@@ -347,8 +347,21 @@ class MainApp(App):
             conversation.write(f"Settings: {settings_str}")
             self.set_status_with_input("Ready")
         elif cmd == "model":
+            available_models = ["qwen3.7-max", "qwen3.7-plus"]
             if len(parts) == 1:
-                conversation.write(f"You Should Set Model Using /model <model_name>. Current model: {self.state.model}")
+                # Toggle between available models
+                current = self.state.model
+                try:
+                    current_index = available_models.index(current)
+                except ValueError:
+                    current_index = 0
+                new_model = available_models[(current_index + 1) % len(available_models)]
+                self.state.set_model(new_model)
+                if self.agent and self.agent.client:
+                    self.agent.update_model(new_model)
+                conversation.write(f"Model toggled to: {new_model}")
+                footer = self.query_one("#footer")
+                footer.update(footer.render())
             else:
                 new_model = parts[1]
                 self.state.set_model(new_model)
@@ -1040,17 +1053,23 @@ class MainApp(App):
             current_id = self.agent.session_id
             removed_count = 0
             errors = []
+            index = 0
             for chat in chats:
                 cid = chat.get('id')
                 if not cid:
                     continue
                 if current_id and cid == current_id:
                     continue
+                index += 1
                 try:
                     await asyncio.to_thread(self.agent.client.delete_chat, cid)
                     removed_count += 1
+                    conversation.write(f"[green]{index}. Removed chat: {cid}[/green]")
+                    self._scroll_to_bottom()
                 except Exception as e:
                     errors.append(f"{cid}: {e}")
+                    conversation.write(f"[red]{index}. Failed to remove chat {cid}: {e}[/red]")
+                    self._scroll_to_bottom()
             self._display_remove_chats_result(conversation, removed_count, errors)
         except Exception as e:
             self._display_remove_chats_error(conversation, str(e))
