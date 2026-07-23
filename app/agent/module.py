@@ -135,6 +135,39 @@ class QuenClient:
         data = response.json()
         Logger.success(f"Fetched history for session: {chat_session_id}")
         return data
+
+    def get_chat_messages(self, chat_session_id):
+            """Gets the full chat history for a given chat session."""
+            Logger.info(f"Fetching chat history for session: {chat_session_id}")
+            response = self._request(
+                "GET",
+                f'https://chat.qwen.ai/api/v2/chats/{chat_session_id}',
+                
+            )
+            data = response.json()
+            Logger.success(f"Fetched history for session: {chat_session_id}")
+
+            messages=data.get("data").get("chat").get("messages")
+            msgs=[]
+            for message in messages:
+                role=message.get("role")
+                msg={'role':role}
+
+                if role=='user':
+                    msg['content']=message['content']
+                else:
+                    content=''
+                    for cont in message.get("content_list"):
+                        if cont.get("phase")=='answer':
+                            content+=cont.get("content")
+
+                    msg['content']=content
+
+                msgs.append(msg)
+
+            return msgs
+
+            
     def delete_chat(self, chat_session_id):
         """Deletes a chat session."""
         Logger.info(f"Deleting chat session: {chat_session_id}")
@@ -421,196 +454,6 @@ def parse_json_block(s: str) -> str:
     if end == -1:
         return s[content_start:].strip()
     return s[content_start:end].strip()
-
-def FullParseStream(response) -> Generator[dict, None, None]:
-    response_id_sent = False
-    last_summary_title = None
-    functionRun={
-        "type": "function",
-        "name": '',
-    }
-    response_id=None
-    errorScanned=False
-    finished=False
-    answerObj=None
-
-    reasoningFound=False
-    chat_id=None
-    answerText=''
-    last_yielded_status=None
-    yielded_action_ids=set()
-    for line in response.iter_lines(decode_unicode=True):
-        if not line:
-            continue
-
-        if response_id and chat_id:
-            LOG_FILE = Path(__file__).parent.parent.parent / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
-            LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with LOG_FILE.open('a',encoding="utf-8") as file:
-                file.write(str(line)+"\n")
-
-        if errorScanned==False:
-            try:
-                errorObj = json.loads(line)
-                if errorObj!=None and errorObj.get("success") == False:
-                    data=errorObj.get("data")
-                    
-                    
-
-                    yield {
-                        "type":"error",
-                        "code":data.get("code"),
-                        "value":data.get("details")
-                    }
-                    
-                    return
-            except json.JSONDecodeError:
-                errorScanned=True
-
-        if not line.startswith("data: "):
-            continue
-
-        payload = line[6:].strip()
-
-        if payload == "[DONE]":
-            break
-
-        try:
-            event = json.loads(payload)
-        except json.JSONDecodeError:
-            continue
-
-
-
-        if not response_id_sent:
-            response_id = event.get("response.created").get("response_id")
-            chat_id=event.get('response.created').get("chat_id")
-            if response_id and chat_id:
-                response_id_sent = True
-                yield {
-                    "type": "response_id",
-                    "value": response_id,
-                }
-                
-        if response_id!=event.get('response_id'):
-            continue
-
-        usage=event.get('usage')
-
-        if usage!=None:
-            if usage.get("total_tokens")!=None:
-                yield{
-                    'type':'tokens',
-                    'value':int(usage.get("total_tokens"))
-                }
-
-        cos=event.get("choices", [])
-
-        if reasoningFound==False and len(cos)>0:
-            choc=cos[0]
-            cont=choc['delta']['content']
-
-            if 'reason' in cont:
-                reasoningFound=True
-                yield {
-                    "type": "reasoning",
-                    "value": None,
-                }
-        
-
-        for choice in event.get("choices", []):
-            
-            delta = choice.get("delta", {})
-            phase = delta.get("phase")
-
-            if delta.get('role')=='function':
-                yield  {
-                    "type": "function",
-                    "name": phase,
-                }
-                return
-                
-
-            if phase == "thinking_summary":
-                titles = (
-                    delta.get("extra", {})
-                    .get("summary_title", {})
-                    .get("content", [])
-                )
-
-                if titles:
-                    title = titles[-1]
-
-                    if title != last_summary_title:
-                        last_summary_title = title
-                        yield {
-                            "type": "summary_title",
-                            "value": title,
-                        }
-
-            elif phase == "answer":
-
-                if delta.get("role") == "function":
-                    functionRun= {
-                        "type": "function",
-                        "name": delta.get("name", ""),
-                    }
-                    
-
-                answerText+=delta.get("content", "")
-
-                try:
-                    repaired = jsonrepair(answerText)
-                    obj = json.loads(repaired)
-                    if isinstance(obj, dict):
-                        new_status = obj.get("status")
-                        if new_status and new_status != last_yielded_status:
-                            last_yielded_status = new_status
-                            yield {"type": "status", "value": new_status}
-                        actions = obj.get("actions")
-                        if isinstance(actions, list):
-                            for idx, action in enumerate(actions):
-                                if isinstance(action, dict) and action.get("tool"):
-                                    action_id = action.get("id", idx)
-                                    if action_id not in yielded_action_ids:
-                                        yielded_action_ids.add(action_id)
-                                        yield {"type": "action", "value": action}
-                except Exception:
-                    pass
-
-                if delta.get("status") == "finished":
-                    finished=True
-                    yield {
-                        "type": "answer_finished",
-                    }
-                    try:
-                        obj = json.loads(jsonrepair(answerText))
-                        answerObj = obj
-                        if isinstance(obj, dict):
-                            yield {
-                                "type": "final",
-                                'value': obj
-                            }
-                        elif isinstance(obj, list) and len(obj) == 3 and obj[0] == '```json':
-                            yield {
-                                "type": "final",
-                                'value': obj[1]
-                            }
-                        else:
-                            yield {
-                                "type": "final",
-                                'value': obj
-                            }
-                    except Exception:
-                        yield {
-                            "type": "final",
-                            'value': None
-                        }
-                    return
-    
-    if answerObj==None and isinstance(answerObj,str):
-        yield functionRun
-
 
 def parse_stream(response) -> Generator[dict, None, None]:
     response_id_sent = False

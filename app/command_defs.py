@@ -27,4 +27,5 @@ COMMANDS = [
     Command("/remove_chat", "Remove a specific chat by ID or index", requires_arguments=True),
     Command("/remove_chats", "Remove all chats except the current one"),
     Command("/mode", "Toggle mode between normal and thinking"),
+    Command("/download_history", "Download current chat messages to [chat_id]_messages.json"),
 ]

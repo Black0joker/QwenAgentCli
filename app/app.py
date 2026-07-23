@@ -408,6 +408,8 @@ class MainApp(App):
             self.handle_remove_chats_command(conversation)
         elif cmd == "mode":
             self.handle_mode_command(conversation)
+        elif cmd == "download_history":
+            self.handle_download_history_command(conversation)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -1106,6 +1108,52 @@ class MainApp(App):
         footer = self.query_one("#footer")
         footer.update(footer.render())
         self.set_status_with_input("Ready")
+
+    def handle_download_history_command(self, conversation) -> None:
+        """Handle the /download_history command to download current chat messages to a JSON file."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        if not self.agent.session_id:
+            conversation.write("No active chat session. Start a conversation first.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading while downloading
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Downloading...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._download_history_async(conversation))
+
+    async def _download_history_async(self, conversation) -> None:
+        """Async worker to fetch and save chat messages."""
+        try:
+            chat_id = self.agent.session_id
+            messages = await asyncio.to_thread(self.agent.client.get_chat_messages, chat_id)
+            file_path = f"{chat_id}_messages.json"
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(messages, f, indent=2, ensure_ascii=False)
+            self._display_download_history_result(conversation, chat_id, file_path, len(messages))
+        except Exception as e:
+            self._display_download_history_error(conversation, str(e))
+
+    def _display_download_history_result(self, conversation, chat_id: str, file_path: str, count: int) -> None:
+        """Display download history result in the UI thread."""
+        conversation.write(f"[green]Downloaded {count} message(s) to {file_path}[/green]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_download_history_error(self, conversation, error_msg: str) -> None:
+        """Display download history error."""
+        conversation.write(f"[red]Error downloading history: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
 
     def _scroll_to_bottom(self) -> None:
         """Scroll the scrollable area to the bottom."""
