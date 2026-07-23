@@ -380,7 +380,9 @@ EXPECTED_TOOLS=[
   },
   {
     "tool": "enter_plan_mode",
-    "arguments": {}
+    "arguments": {
+      "plan": "boolean (true to enter plan mode, false to exit plan mode)"
+    }
   },
   {
     "tool": "google_web_search",
@@ -1343,12 +1345,17 @@ def execute_tool(name: str, arguments: dict):
 
         elif name=="enter_plan_mode":
             global PLAN_MODE_ENABLED
-            PLAN_MODE_ENABLED = True
+            plan_value = arguments.get('plan', True)
+            # Accept both bool and string representations
+            if isinstance(plan_value, str):
+                plan_value = plan_value.lower() in ('true', '1', 'yes')
+            PLAN_MODE_ENABLED = bool(plan_value)
             return {
                 "status": "success",
                 "tool": "enter_plan_mode",
                 "result": {
-                    "mode": "plan"
+                    "mode": "plan" if PLAN_MODE_ENABLED else "normal",
+                    "plan_enabled": PLAN_MODE_ENABLED
                 }
             }
 

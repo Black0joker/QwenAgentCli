@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QuenClient, stream_events
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QuenClient, stream_events, PLAN_MODE_ENABLED
 from app.agent.logger import Logger
 
 
@@ -33,7 +33,7 @@ class AgentWrapper:
         self.response_timeout = response_timeout
         # Tool permission tracking
         # Pre-allowed tools that don't require permission (read-only operations)
-        self.allowed_tools_session = {'current_path', 'list_directory', 'read_file'}
+        self.allowed_tools_session = {'current_path', 'list_directory', 'read_file', 'enter_plan_mode'}
         self.pending_tool_permission = None
         self.tool_permission_event = asyncio.Event()
         # Permission mode: "auto" (all tools allowed) or "read-only" (only read-only tools allowed, others ask permission)
@@ -164,9 +164,18 @@ class AgentWrapper:
                     pass
                 else:
                     self._call_callback('on_status', 'running')
+                
+                # Check if plan mode is enabled and prepend a reminder to the prompt
+                from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE
+                if _PLAN_MODE:
+                    plan_mode_prefix = "[PLAN MODE ACTIVE] You are currently in read-only plan mode. Focus on research, analysis, and planning. Do not request write operations (write_file, replace, run_shell_command that modifies state) until you exit plan mode by calling enter_plan_mode with plan=false.\n\n"
+                    prompt_to_send = plan_mode_prefix + prompt
+                else:
+                    prompt_to_send = prompt
+                
                 response = await asyncio.to_thread(
                     self.client.send_prompt,
-                    prompt,
+                    prompt_to_send,
                     self.session_id,
                     self.parent_message_id,
                 )

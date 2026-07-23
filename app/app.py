@@ -466,7 +466,10 @@ class MainApp(App):
             path = args.get('url', '')
         elif tool == "read_background_output":
             path = f"id={args.get('id', '')}"
-        elif tool in ["list_directory", "read_file", "current_path", "enter_plan_mode", "list_background_processes"]:
+        elif tool == "enter_plan_mode":
+            plan_value = args.get('plan', True)
+            path = f"plan={plan_value}"
+        elif tool in ["list_directory", "read_file", "current_path", "list_background_processes"]:
             path = args.get('path', '')
         else:
             path = args.get('path', '')

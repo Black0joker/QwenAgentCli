@@ -142,7 +142,10 @@ class Logger:
         elif tool_name == "list_background_processes":
             msg = "(list all)"
         elif tool_name == "enter_plan_mode":
-            msg = "(enter read-only mode)"
+            plan_value = args.get('plan', True)
+            if isinstance(plan_value, str):
+                plan_value = plan_value.lower() in ('true', '1', 'yes')
+            msg = "(enter read-only mode)" if plan_value else "(exit read-only mode)"
         else:
             msg = json.dumps(args, ensure_ascii=False)
 

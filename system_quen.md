@@ -93,9 +93,11 @@ Args: `{"id": "string"}`
 Result: `{"output": "string", "status": "string"}`
 
 ### enter_plan_mode
-Switch to a read-only mode to safely research and draft design/implementation documents.
-Args: `{}`
-Result: `{"mode": "plan"}`
+Toggle plan mode on or off. Plan mode is a read-only mode to safely research and draft design/implementation documents without making modifications.
+- Use `plan=true` to enter plan mode (disables write operations, focuses on research and planning).
+- Use `plan=false` to exit plan mode and return to normal operation.
+Args: `{"plan": "boolean"}`
+Result: `{"mode": "plan | normal", "plan_enabled": "boolean"}`
 
 ### google_web_search
 Search the web for up-to-date information.
