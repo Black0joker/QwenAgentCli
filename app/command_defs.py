@@ -14,7 +14,7 @@ class Command:
 COMMANDS = [
     Command("/clear", "Clear the conversation"),
     Command("/help", "Show available commands"),
-    Command("/new", "Start a new conversation"),
+    Command("/new", "Start a new chat session on the server"),
     Command("/settings", "Display current settings"),
     Command("/model", "Toggle active model (qwen3.7-max <-> qwen3.7-plus) or set with /model <name>"),
     Command("/quit", "Exit the application"),

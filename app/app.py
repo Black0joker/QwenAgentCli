@@ -339,9 +339,7 @@ class MainApp(App):
             conversation.write(f"Available commands: {', '.join([c.name for c in COMMANDS])}")
             self.set_status_with_input("Ready")
         elif cmd == "new":
-            conversation.clear()
-            conversation.write("New conversation started.")
-            self.set_status_with_input("Ready")
+            self.handle_new_command(conversation)
         elif cmd == "settings":
             settings_str = ", ".join(f"{k}={v}" for k, v in self.state.settings.items()) if self.state.settings else "No settings configured."
             conversation.write(f"Settings: {settings_str}")
@@ -1156,6 +1154,52 @@ class MainApp(App):
     def _display_current_chat_error(self, conversation, error_msg: str) -> None:
         """Display error for /current_chat command."""
         conversation.write(f"[red]Error fetching current chat info: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def handle_new_command(self, conversation) -> None:
+        """Handle the /new command to create a new chat session on the server."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        if self.agent.running:
+            conversation.write("Agent is currently running. Please wait.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading while creating new chat
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Creating new chat...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._create_new_chat_async(conversation))
+
+    async def _create_new_chat_async(self, conversation) -> None:
+        """Async worker to create a new chat session on the server."""
+        try:
+            new_chat_id = await asyncio.to_thread(self.agent.client.create_chat)
+            self.agent.session_id = new_chat_id
+            self.agent.parent_message_id = None
+            self.agent.total_tokens = 0
+            self._display_new_chat_result(conversation, new_chat_id)
+        except Exception as e:
+            self._display_new_chat_error(conversation, str(e))
+
+    def _display_new_chat_result(self, conversation, chat_id: str) -> None:
+        """Display new chat result in the UI thread."""
+        conversation.clear()
+        conversation.write(f"[green]New chat created: {chat_id}[/green]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_new_chat_error(self, conversation, error_msg: str) -> None:
+        """Display new chat error."""
+        conversation.write(f"[red]Error creating new chat: {error_msg}[/red]")
         self._reset_loading_status()
         self.query_one("#input_box").focus()
 

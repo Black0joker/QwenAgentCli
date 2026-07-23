@@ -132,7 +132,7 @@ python main.py
 |---------|-------------|
 | `/clear` | Clear the conversation |
 | `/help` | Show available commands |
-| `/new` | Start a new conversation |
+| `/new` | Create a new chat session on the server |
 | `/settings` | Display current settings |
 | `/model <name>` | Set the active model |
 | `/mode` | Toggle between normal and thinking mode |
