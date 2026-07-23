@@ -643,7 +643,18 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 errorObj = json.loads(line)
                 if errorObj!=None and errorObj.get("success") == False:
                     data=errorObj.get("data")
-                    
+                    if data.get("code")=="RateLimited":
+                        template=str(data.get("template"))
+                        num=str(data.get("num"))
+
+                        value=template.replace('''{{num}}''',num)
+
+                        yield {
+                            "type":"error",
+                            "code":data.get("code"),
+                            "value":value
+                        }
+
                     yield {
                         "type":"error",
                         "code":data.get("code"),
