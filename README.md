@@ -132,21 +132,22 @@ python main.py
 |---------|-------------|
 | `/clear` | Clear the conversation |
 | `/help` | Show available commands |
-| `/new` | Create a new chat session on the server |
+| `/new` | Start a new chat session on the server |
 | `/settings` | Display current settings |
-| `/model <name>` | Set the active model |
-| `/mode` | Toggle between normal and thinking mode |
+| `/model` | Toggle active model (qwen3.7-max <-> qwen3.7-plus) or set with `/model <name>` |
 | `/quit` | Exit the application |
-| `/chats` | List all chat sessions |
-| `/change_chat <id\|number>` | Switch to a different chat |
-| `/permission` | Toggle permission mode |
-| `/change_token <token>` | Update authentication token |
-| `/me` | Display current user info |
-| `/update_system_prompt` | Reload system prompt from `system_quen.md` |
-| `/remove_chat <id\|number>` | Remove a specific chat (by ID or index from `/chats`) |
+| `/chats` | List all chats |
+| `/change_chat <id\|number>` | Change to a different chat (use number or ID) |
+| `/permission` | Toggle permission mode between auto and read-only |
+| `/change_token <token>` | Update authentication token and recreate client |
+| `/me` | Display current user info (id, name, email) |
+| `/update_system_prompt` | Update system prompt from `system_quen.md` |
+| `/remove_chat <id\|number>` | Remove a specific chat by ID or index |
 | `/remove_chats` | Remove all chats except the current one |
+| `/mode` | Toggle mode between normal and thinking |
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
 | `/current_chat` | Display current chat ID, parent message ID, and title |
+| `/upload_chat <path>` | Upload a chat from a JSON file (e.g., `/upload_chat path/to/file.json`) |
 
 ### Available Tools
 
