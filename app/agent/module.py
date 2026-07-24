@@ -12,7 +12,6 @@ import sys
 from pathlib import Path
 from typing import Generator, Dict, Any, Optional
 import requests
-from app.agent.jsonrepair import jsonrepair
 from app.agent.configData import HEADERS, load_cookies, save_cookies
 from app.agent.logger import Logger
 
@@ -144,28 +143,14 @@ class QuenClient:
                 f'https://chat.qwen.ai/api/v2/chats/{chat_session_id}',
                 
             )
-            data = response.json()
+            data = dict(response.json())
             Logger.success(f"Fetched history for session: {chat_session_id}")
 
-            messages=data.get("data").get("chat").get("messages")
-            msgs=[]
-            for message in messages:
-                role=message.get("role")
-                msg={'role':role}
+            messages=data.get("data")
 
-                if role=='user':
-                    msg['content']=message['content']
-                else:
-                    content=''
-                    for cont in message.get("content_list"):
-                        if cont.get("phase")=='answer':
-                            content+=cont.get("content")
+            data['data']=[messages]
 
-                    msg['content']=content
-
-                msgs.append(msg)
-
-            return msgs
+            return data
 
             
     def delete_chat(self, chat_session_id):
@@ -177,6 +162,27 @@ class QuenClient:
         )
         data = response.json()
         Logger.success(f"Deleted chat session: {chat_session_id}")
+        return data
+
+    def upload_chat(self, file_path: str) -> dict:
+        """Upload a chat from a JSON file to the server."""
+        Logger.info(f"Uploading chat from: {file_path}")
+        file_name = os.path.basename(file_path)
+        with open(file_path, 'rb') as f:
+            files = {
+                'file': (file_name, f, 'application/json')
+            }
+            # Set Content-Type to None to override the session-level default
+            # and let requests auto-set the multipart/form-data boundary
+            headers = {'Content-Type': None}
+            response = self.session.post(
+                'https://chat.qwen.ai/api/v2/chats/import',
+                files=files,
+                headers=headers,
+            )
+            response.raise_for_status()
+        data = response.json()
+        Logger.success(f"Chat uploaded: {data}")
         return data
     
     def StopSendingPrompt(self,chat_id,parent_message_id):

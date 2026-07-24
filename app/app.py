@@ -410,6 +410,13 @@ class MainApp(App):
             self.handle_download_history_command(conversation)
         elif cmd == "current_chat":
             self.handle_current_chat_command(conversation)
+        elif cmd == "upload_chat":
+            if len(parts) < 2:
+                conversation.write("Usage: /upload_chat <chat_file_path>")
+                self.set_status_with_input("Ready")
+            else:
+                chat_path = parts[1]
+                self.handle_upload_chat_command(conversation, chat_path)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -1233,6 +1240,7 @@ class MainApp(App):
             file_path = f"{chat_id}_messages.json"
             with open(file_path, 'w', encoding='utf-8') as f:
                 json.dump(messages, f, indent=2, ensure_ascii=False)
+            messages=messages.get("data")[0].get('chat')['messages']
             self._display_download_history_result(conversation, chat_id, file_path, len(messages))
         except Exception as e:
             self._display_download_history_error(conversation, str(e))
@@ -1246,6 +1254,60 @@ class MainApp(App):
     def _display_download_history_error(self, conversation, error_msg: str) -> None:
         """Display download history error."""
         conversation.write(f"[red]Error downloading history: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def handle_upload_chat_command(self, conversation, chat_path: str) -> None:
+        """Handle the /upload_chat command to upload a chat JSON file to the server."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Validate file exists
+        resolved_path = os.path.abspath(os.path.join(os.getcwd(), chat_path))
+        if not os.path.isfile(resolved_path):
+            conversation.write(f"[red]File not found: {chat_path}[/red]")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading while uploading
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Uploading...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._upload_chat_async(conversation, resolved_path))
+
+    async def _upload_chat_async(self, conversation, file_path: str) -> None:
+        """Async worker to upload a chat file."""
+        try:
+            result = await asyncio.to_thread(self.agent.client.upload_chat, file_path)
+            self._display_upload_chat_result(conversation, file_path, result)
+        except Exception as e:
+            self._display_upload_chat_error(conversation, str(e))
+
+    def _display_upload_chat_result(self, conversation, file_path: str, data) -> None:
+        """Display upload chat result in the UI thread."""
+        if isinstance(data, dict) and data.get('success', False):
+            upload_data = data.get('data', {})
+            succeeded = upload_data.get('success', [])
+            failed = upload_data.get('failed', [])
+            conversation.write(f"[green]Chat uploaded successfully from: {os.path.basename(file_path)}[/green]")
+            if succeeded:
+                conversation.write(f"  [dim]Imported chat IDs:[/dim] {', '.join(succeeded)}")
+            if failed:
+                conversation.write(f"  [yellow]Failed IDs:[/yellow] {', '.join(failed)}")
+        else:
+            conversation.write(f"[yellow]Upload response: {data}[/yellow]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_upload_chat_error(self, conversation, error_msg: str) -> None:
+        """Display upload chat error."""
+        conversation.write(f"[red]Error uploading chat: {error_msg}[/red]")
         self._reset_loading_status()
         self.query_one("#input_box").focus()
 
