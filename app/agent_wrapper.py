@@ -331,6 +331,10 @@ class AgentWrapper:
                     
                     elif evt_type == 'reasoning':
                         continue
+
+                    elif evt_type=="final":
+                        self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
+                        break
                     
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
