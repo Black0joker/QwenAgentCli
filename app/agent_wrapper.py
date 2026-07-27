@@ -24,6 +24,7 @@ class AgentWrapper:
         self.client = None
         self.session_id = None
         self.parent_message_id = None
+        self.previous_message_id=None
         self._running = False
         self._task: Optional[asyncio.Task] = None
         self.system_prompt = None
@@ -239,6 +240,7 @@ class AgentWrapper:
                         continue
                     
                     elif evt_type == 'response_id':
+                        self.previous_message_id=self.parent_message_id
                         self.parent_message_id = event['value']
                         continue
                     
@@ -334,6 +336,7 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
 
             if not action_received and status not in ('finished', 'waiting'):
+                self.parent_message_id=self.previous_message_id
                 prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
 

@@ -46,6 +46,15 @@ cert.pem
 # Config with sensitive data
 config/cookies.json
 
+# .NET
+QuenAgentApi/bin/
+QuenAgentApi/obj/
+QuenAgentApi/logs/
+QuenAgentApi/.vs/
+QuenAgentApi/*.user
+QuenAgentApi/*.suo
+logs/quenagent-api-*.log
+
 # OS files
 .DS_Store
 Thumbs.db

@@ -464,21 +464,14 @@ def parse_json_block(s: str) -> str:
 def parse_stream(response) -> Generator[dict, None, None]:
     response_id_sent = False
     last_summary_title = None
-    functionRun={
-        "type": "function",
-        "name": '',
-    }
+    
     response_id=None
     errorScanned=False
-    finished=False
-    answerObj=None
+
     
     reasoningFound=False
     chat_id=None
-    answerText=''
-    last_yielded_status=None
-    yielded_action_ids=set()
-    firstLine=''
+
     for line in response.iter_lines(decode_unicode=True):
         if not line:
             continue
@@ -616,8 +609,6 @@ def parse_stream(response) -> Generator[dict, None, None]:
                     "value": delta.get("content", ""),
                 }
     
-    if answerObj==None and isinstance(answerObj,str):
-        yield functionRun
 
 def parse_answer(events):
     """
