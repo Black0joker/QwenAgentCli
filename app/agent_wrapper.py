@@ -335,7 +335,7 @@ class AgentWrapper:
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
 
-            if not action_received and status not in ('finished', 'waiting'):
+            if not action_received:
                 self.parent_message_id=self.previous_message_id
                 prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
