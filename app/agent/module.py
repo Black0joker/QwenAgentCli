@@ -50,9 +50,9 @@ class QuenClient:
         self.session = requests.Session()
         
         # Configure SSL certificate verification using cert.pem
-        # cert_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cert.pem")
-        # if os.path.exists(cert_path):
-        #     self.session.verify = cert_path
+        cert_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cert.pem")
+        if os.path.exists(cert_path):
+            self.session.verify = cert_path
         
         # Load cookies from JSON file
         self._cookies = load_cookies()
@@ -184,6 +184,76 @@ class QuenClient:
         data = response.json()
         Logger.success(f"Chat uploaded: {data}")
         return data
+
+    def upload_image(self, file_path: str) -> dict:
+        """
+        Upload an image to the external image hosting service and return a
+        file object compatible with the `files` array in send_prompt messages.
+
+        The returned dict follows the structure defined in file.json so it can
+        be embedded directly into the message payload.
+
+        Raises:
+            FileNotFoundError: If the image file does not exist.
+            requests.exceptions.RequestException: On network or HTTP errors.
+        """
+        from app.agent.image_upload import ImageUploader
+
+        Logger.info(f"Uploading image for chat: {file_path}")
+        uploader = ImageUploader()
+        result = uploader.upload_image(file_path)
+
+        # Extract fields from the upload service response
+        url = result.get('url', '')
+        filename = result.get('fileName', os.path.basename(file_path))
+        size = int(result.get('sizeBytes', 0))
+        content_type = result.get('contentType', 'image/jpeg')
+
+        # Generate unique IDs for this upload
+        file_id = str(uuid.uuid4())
+        item_id = str(uuid.uuid4())
+        upload_task_id = str(uuid.uuid4())[:16]
+        now_ms = int(time.time() * 1000)
+
+        file_obj = {
+            "type": "image",
+            "file": {
+                "created_at": now_ms,
+                "data": {},
+                "filename": os.path.basename(file_path),
+                "hash": None,
+                "id": file_id.replace("-", ""),
+                "user_id": "",
+                "meta": {
+                    "name": filename,
+                    "size": size,
+                    "content_type": content_type,
+                },
+                "update_at": now_ms,
+                "lastModified": now_ms,
+                "name": filename,
+                "webkitRelativePath": "",
+                "size": size,
+                "type": content_type,
+            },
+            "id": file_id,
+            "url": url,
+            "name": filename,
+            "collection_name": "",
+            "progress": 0,
+            "status": "uploaded",
+            "greenNet": "success",
+            "size": size,
+            "error": "",
+            "itemId": item_id,
+            "file_type": content_type,
+            "showType": "image",
+            "file_class": "vision",
+            "uploadTaskId": upload_task_id,
+        }
+
+        Logger.success(f"Image uploaded: {filename} -> {url}")
+        return file_obj
     
     def StopSendingPrompt(self,chat_id,parent_message_id):
         params = {
@@ -204,7 +274,9 @@ class QuenClient:
         return response.json()['success']
 
 
-    def send_prompt(self, prompt, chat_id, parent_message_id=None):
+    def send_prompt(self, prompt, chat_id, parent_message_id=None, files=None):
+        if files:
+            Logger.info(f"send_prompt: attaching {len(files)} file(s) to message payload")
 
         if self.Mode=="thinking":
             feature_config = {
@@ -252,7 +324,7 @@ class QuenClient:
                     'role': 'user',
                     'content': prompt,
                     'user_action': 'chat',
-                    'files': [],
+                    'files': files if files else [],
                     'timestamp': timestamp,
                     'models': [
                         self.model,
@@ -507,6 +579,9 @@ def parse_stream(response) -> Generator[dict, None, None]:
                     }
                     
                     return
+
+                
+                
             except json.JSONDecodeError:
                 errorScanned=True
 
@@ -522,6 +597,15 @@ def parse_stream(response) -> Generator[dict, None, None]:
             event = json.loads(payload)
         except json.JSONDecodeError:
             continue
+
+        if event.get("error"):
+            data=event.get("error")
+            yield {
+                "type":"error",
+                "code":data.get("code"),
+                "value":data.get("details")
+            }
+            return
 
         # Check for keep_alive response.info events and track count
         resp_info = event.get("response.info")

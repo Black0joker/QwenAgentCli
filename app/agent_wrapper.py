@@ -44,6 +44,8 @@ class AgentWrapper:
         # Mode tracking: "normal" or "thinking"
         self.mode = "normal"
         self.model="qwen3.7-max"
+        # Pending file attachments (list of file.json-style dicts)
+        self.pending_files = []
     
     def _get_allowed_tools(self):
         """Getter for allowed_tools_session."""
@@ -116,6 +118,24 @@ class AgentWrapper:
         """
         self.callbacks = callbacks
     
+    def attach_file(self, file_path: str) -> dict:
+        """
+        Upload an image and queue it as a pending file attachment.
+
+        Returns the file object dict (file.json structure) on success.
+        Raises on failure.
+        """
+        if not self.client:
+            raise RuntimeError("Agent not initialized")
+        file_obj = self.client.upload_image(file_path)
+        self.pending_files.append(file_obj)
+        Logger.info(f"File attached: {file_obj.get('name', file_path)} ({len(self.pending_files)} pending)")
+        return file_obj
+
+    def clear_pending_files(self):
+        """Remove all pending file attachments."""
+        self.pending_files.clear()
+
     def run(self, user_prompt: str):
         """Run the agent with the given prompt using asyncio."""
         if self.running:
@@ -156,7 +176,7 @@ class AgentWrapper:
     async def _run_agent_loop(self, initial_prompt: str):
         """Main agent loop - async version using asyncio for concurrency."""
         prompt = initial_prompt
-        
+        files_to_send = None
         while True:
             try:
                 # Send prompt to API using asyncio.to_thread to avoid blocking
@@ -174,11 +194,19 @@ class AgentWrapper:
                 else:
                     prompt_to_send = prompt
                 
+                # Collect pending files for the initial prompt only
+                
+                if prompt == initial_prompt and self.pending_files:
+                    files_to_send = list(self.pending_files)
+                    self.pending_files.clear()
+                    Logger.info(f"Sending {len(files_to_send)} attached file(s) with prompt")
+
                 response = await asyncio.to_thread(
                     self.client.send_prompt,
                     prompt_to_send,
                     self.session_id,
                     self.parent_message_id,
+                    files_to_send,
                 )
                 # self._call_callback('on_status', 'Sent ......')
             except Exception as e:

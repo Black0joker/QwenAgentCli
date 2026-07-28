@@ -30,4 +30,7 @@ COMMANDS = [
     Command("/download_history", "Download current chat messages to [chat_id]_messages.json"),
     Command("/current_chat", "Display current chat ID, parent message ID, and title"),
     Command("/upload_chat", "Upload a chat from a JSON file (e.g., /upload_chat path/to/file.json)", requires_arguments=True),
+    Command("/attach", "Attach an image to the next message (e.g., /attach path/to/image.png)", requires_arguments=True),
+    Command("/attachments", "List currently pending image attachments"),
+    Command("/clear_attachments", "Remove all pending image attachments"),
 ]

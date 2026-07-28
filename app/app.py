@@ -19,6 +19,7 @@ from app.agent.configData import save_cookies
 from app.agent.module import create_client
 import json
 import traceback
+from app.agent.logger import Logger
 class MainApp(App):
     BINDINGS = [
         Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
@@ -417,6 +418,20 @@ class MainApp(App):
             else:
                 chat_path = parts[1]
                 self.handle_upload_chat_command(conversation, chat_path)
+        elif cmd == "attach":
+            if len(parts) < 2:
+                conversation.write("Usage: /attach <image_path>")
+                self.set_status_with_input("Ready")
+            else:
+                image_path = " ".join(parts[1:])
+                self.handle_attach_command(conversation, image_path)
+                # handle_attach_command manages its own status lifecycle
+        elif cmd == "attachments":
+            self.handle_attachments_command(conversation)
+            self.set_status_with_input("Ready")
+        elif cmd == "clear_attachments":
+            self.handle_clear_attachments_command(conversation)
+            self.set_status_with_input("Ready")
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -1310,6 +1325,89 @@ class MainApp(App):
         conversation.write(f"[red]Error uploading chat: {error_msg}[/red]")
         self._reset_loading_status()
         self.query_one("#input_box").focus()
+
+    def handle_attach_command(self, conversation, image_path: str) -> None:
+        """Handle the /attach command to upload an image and queue it for the next prompt."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            return
+
+        # Resolve path relative to workspace or CWD
+        if not os.path.isabs(image_path):
+            workspace = getattr(self.state, 'workspace', '.') if hasattr(self, 'state') else '.'
+            image_path = os.path.join(workspace, image_path)
+        resolved_path = os.path.abspath(image_path)
+
+        if not os.path.isfile(resolved_path):
+            conversation.write(f"[red]File not found: {image_path}[/red]")
+            return
+
+        # Set status to Uploading
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Uploading image...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._attach_image_async(conversation, resolved_path))
+
+    async def _attach_image_async(self, conversation, file_path: str) -> None:
+        """Async worker to upload an image and attach it."""
+        try:
+            file_obj = await asyncio.to_thread(self.agent.attach_file, file_path)
+            self._display_attach_result(conversation, file_obj)
+        except Exception as e:
+            Logger.error(f"Attach failed: {e}")
+            Logger.error(traceback.format_exc())
+            self._display_attach_error(conversation, str(e))
+        finally:
+            # Ensure input is re-focused after upload completes
+            self.query_one("#input_box").focus()
+
+    def _display_attach_result(self, conversation, file_obj: dict) -> None:
+        """Display attach success."""
+        name = file_obj.get('name', 'unknown')
+        size = file_obj.get('size', 0)
+        url = file_obj.get('url', '')
+        count = len(self.agent.pending_files) if self.agent else 0
+        conversation.write(f"[green]✓ Image attached: {name}[/green]")
+        conversation.write(f"  [dim]Size: {size} bytes[/dim]")
+        if url:
+            conversation.write(f"  [dim]URL: {url}[/dim]")
+        conversation.write(f"  [dim]Pending attachments: {count}[/dim]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_attach_error(self, conversation, error_msg: str) -> None:
+        """Display attach error."""
+        conversation.write(f"[red]Error attaching image: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def handle_attachments_command(self, conversation) -> None:
+        """Handle the /attachments command to list pending attachments."""
+        if self.agent is None:
+            conversation.write("Agent not initialized.")
+            return
+        pending = self.agent.pending_files
+        if not pending:
+            conversation.write("[dim]No pending attachments. Use /attach <path> to add one.[/dim]")
+            return
+        conversation.write(f"[bold cyan]{len(pending)} pending attachment(s):[/bold cyan]")
+        for i, f in enumerate(pending, 1):
+            name = f.get('name', 'unknown')
+            size = f.get('size', 0)
+            conversation.write(f"  [yellow]{i}.[/yellow] {name} [dim]({size} bytes)[/dim]")
+
+    def handle_clear_attachments_command(self, conversation) -> None:
+        """Handle the /clear_attachments command to remove all pending attachments."""
+        if self.agent is None:
+            conversation.write("Agent not initialized.")
+            return
+        count = len(self.agent.pending_files)
+        self.agent.clear_pending_files()
+        conversation.write(f"[green]Cleared {count} pending attachment(s).[/green]")
 
     def _scroll_to_bottom(self) -> None:
         """Scroll the scrollable area to the bottom."""
