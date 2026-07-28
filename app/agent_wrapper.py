@@ -209,6 +209,7 @@ class AgentWrapper:
             _stream_thread.start()
             
             action_received = False
+            timeout_retry = False
             while True:
                 event = await queue.get()
                 if event is None:
@@ -220,8 +221,19 @@ class AgentWrapper:
                     if evt_type == 'error':
                         if event.get('value') == 'The chat is in progress!':
                             continue
-                        self._call_callback('on_error', f"{event.get('value')}")
                         code = event.get('code')
+                        if code == 'Timeout':
+                            # Stream timeout: stop current completion and retry with previous parent_message_id
+                            Logger.warn(f"Stream timeout detected, stopping completion and retrying with previous parent_message_id")
+                            # self._call_callback('on_error', f"{event.get('value')}")
+                            try:
+                                self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
+                            except Exception as stop_err:
+                                Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
+                            self.parent_message_id = self.previous_message_id
+                            timeout_retry = True
+                            break
+                        self._call_callback('on_error', f"{event.get('value')}")
                         if code == 'Bad_Request':
                             continue
                         elif code == 'RateLimited':
@@ -338,6 +350,10 @@ class AgentWrapper:
                     
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
+
+            if timeout_retry:
+                # Resend the same prompt with the restored previous parent_message_id
+                continue
 
             if not action_received:
                 self.parent_message_id=self.previous_message_id

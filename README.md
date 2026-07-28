@@ -25,9 +25,12 @@ QuenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 QuenAgentCli/
 ├── main.py                 # Application entry point
 ├── test.py                 # Test/example script for QuenClient
+├── test_upload.py          # Test script for image upload API
+├── request.md              # Reference HTTP request/response samples
 ├── system_quen.md          # System prompt for the agent
 ├── QuenAgent.spec          # PyInstaller spec for building executable
-├── cert.pem                # SSL certificate (gitignored)
+├── build/                  # PyInstaller build output (gitignored)
+├── dist/                   # PyInstaller distribution output (gitignored)
 ├── config/
 │   └── cookies.json        # Authentication cookies (gitignored)
 ├── logs/                   # Stream and tool call logs
@@ -42,7 +45,6 @@ QuenAgentCli/
     ├── agent/
     │   ├── module.py       # QuenClient, tool execution, stream parsing
     │   ├── configData.py   # Headers, cookie load/save utilities
-    │   ├── jsonrepair.py   # JSON repair utility for malformed streams
     │   └── logger.py       # Logging utilities (console + file + structured)
     ├── widgets/            # Custom Textual widgets
     │   ├── conversation.py # Conversation display view

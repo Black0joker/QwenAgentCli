@@ -471,6 +471,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
     
     reasoningFound=False
     chat_id=None
+    keep_alive_count=0
 
     for line in response.iter_lines(decode_unicode=True):
         if not line:
@@ -522,7 +523,18 @@ def parse_stream(response) -> Generator[dict, None, None]:
         except json.JSONDecodeError:
             continue
 
-
+        # Check for keep_alive response.info events and track count
+        resp_info = event.get("response.info")
+        if resp_info and isinstance(resp_info, dict) and resp_info.get("action") == "keep_alive":
+            keep_alive_count += 1
+            if keep_alive_count >= 2:
+                yield {
+                    "type": "error",
+                    "code": "Timeout",
+                    "value": "Stream timeout: received 5 keep_alive signals without progress"
+                }
+                return
+            continue
 
         if not response_id_sent:
             response_id = event.get("response.created").get("response_id")
