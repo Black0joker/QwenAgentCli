@@ -1,38 +1,381 @@
+
 import json
-from pathlib import Path
 from typing import Generator
 
-from app.agent.module import QuenClient
 
-client=QuenClient()
+def parse_stream(lines) -> Generator[dict, None, None]:
+    response_id_sent = False
+    last_summary_title = None
+    
+    response_id=None
+    errorScanned=False
+
+    
+    reasoningFound=False
+    chat_id=None
+
+    for line in lines:
+        if not line:
+            continue
+
+        
+
+        if errorScanned==False:
+            try:
+                errorObj = json.loads(line)
+                if errorObj!=None and errorObj.get("success") == False:
+                    data=errorObj.get("data")
+                    if data.get("code")=="RateLimited":
+                        template=str(data.get("template"))
+                        num=str(data.get("num"))
+
+                        value=template.replace('''{{num}}''',num)
+
+                        yield {
+                            "type":"error",
+                            "code":data.get("code"),
+                            "value":value
+                        }
+
+                    yield {
+                        "type":"error",
+                        "code":data.get("code"),
+                        "value":data.get("details")
+                    }
+                    
+                    return
+            except json.JSONDecodeError:
+                errorScanned=True
+
+        if not line.startswith("data: "):
+            continue
+
+        payload = line[6:].strip()
+
+        if payload == "[DONE]":
+            break
+
+        try:
+            event = json.loads(payload)
+        except json.JSONDecodeError:
+            continue
 
 
-chat_id=client.create_chat()
 
-resp=client.send_prompt('hi',chat_id=chat_id)
+        if not response_id_sent:
+            response_id = event.get("response.created").get("response_id")
+            chat_id=event.get('response.created').get("chat_id")
+            if response_id and chat_id:
+                response_id_sent = True
+                
+                yield {
+                    "type": "response_id",
+                    "value": response_id,
+                }
+                
+        if response_id!=event.get('response_id'):
+            continue
 
-for i in resp.iter_lines(decode_unicode=True):
-    print(i)
+        usage=event.get('usage')
+
+        if usage!=None:
+            if usage.get("total_tokens")!=None:
+                yield{
+                    'type':'tokens',
+                    'value':int(usage.get("total_tokens"))
+                }
+
+        cos=event.get("choices", [])
+
+        if reasoningFound==False and len(cos)>0:
+            choc=cos[0]
+            cont=choc['delta']['content']
+
+            if 'reason' in cont:
+                reasoningFound=True
+                yield {
+                    "type": "reasoning",
+                    "value": None,
+                }
+        
+
+        for choice in event.get("choices", []):
+            
+            delta = choice.get("delta", {})
+            phase = delta.get("phase")
+
+            if delta.get('role')=='function':
+                yield {
+                    "type": "function",
+                    "name": delta.get("name"),
+                }
+                return
+                
+
+            if phase == "thinking_summary":
+                titles = (
+                    delta.get("extra", {})
+                    .get("summary_title", {})
+                    .get("content", [])
+                )
+
+                if titles:
+                    title = titles[-1]
+
+                    if title != last_summary_title:
+                        last_summary_title = title
+                        yield {
+                            "type": "summary_title",
+                            "value": title,
+                        }
+
+            elif phase == "answer":
+
+                if delta.get("role") == "function":
+                    yield {
+                        "type": "function",
+                        "name": delta.get("name", ""),
+                    }
+                    return
+                    
+
+                yield {
+                    "type": "answer_chunk",
+                    "value": delta.get("content", ""),
+                }
+    
+
+def parse_answer(events):
+    """
+    Convert streamed answer chunks into structured events.
+    
+    Yields events incrementally:
+    - status: as soon as the status string value is fully received.
+    - action: as soon as EACH individual action object is fully received.
+    - final: when the entire outer JSON object is complete.
+    """
+
+    collecting = False
+    outer_brace_depth = 0
+    in_string = False
+    escape = False
+
+    json_buffer = ""
+
+    # State machine for tracking keys and arrays
+    current_string = ""
+    last_string = None
+    current_key = None
+    in_actions_array = False
+
+    # State machine for tracking individual action objects
+    in_action_object = False
+    action_brace_depth = 0
+    action_buffer = ""
+
+    status_sent = False
+    reasoning_sent=False
+    actions_sent = set()
+
+    for event in events:
+        # Pass through function calls immediately
+        if event["type"] == "function":
+            yield event
+            return
+
+        if event['type']=="error":
+            yield event
+            return
+
+        # Pass through everything except answer chunks
+        if event["type"] != "answer_chunk":
+            yield event
+            continue
+
+        chunk = event["value"]
+
+        for ch in chunk:
+            # 1. Ignore everything until the first JSON object starts
+            if not collecting:
+                if ch == "{":
+                    collecting = True
+                    outer_brace_depth = 1
+                    json_buffer = "{"
+                continue
+
+            # Add to the main buffer (for the final fallback parse)
+            json_buffer += ch
+
+            # Add to the action buffer if we are inside an action object
+            if in_action_object:
+                action_buffer += ch
+
+            # 2. Handle escaping inside strings
+            if escape:
+                escape = False
+                continue
+
+            if ch == "\\":
+                escape = True
+                continue
+
+            # 3. Handle string state
+            if ch == '"':
+                if in_string:
+                    in_string = False
+                    last_string = current_string
+                    current_string = ""
+
+                    # Yield status immediately when its string value is complete
+                    if current_key == "status" and not status_sent:
+                        status_sent = True
+                        yield {
+                            "type": "status",
+                            "value": last_string,
+                        }
+                        current_key = None
+
+                    elif current_key == "reasoning" and not reasoning_sent:
+                        reasoning_sent = True
+                        yield {
+                            "type": "reasoning",
+                            "value": last_string,
+                        }
+                        current_key = None
+
+                else:
+                    in_string = True
+                    current_string = ""
+                continue
+
+            if in_string:
+                current_string += ch
+                continue
+
+            # 4. Outside string logic: track keys and arrays
+            if ch == ':':
+                current_key = last_string
+                last_string = None
+            elif ch in ',}]':
+                last_string = None
+
+            if ch == '[':
+                if current_key == "actions":
+                    in_actions_array = True
+                    current_key = None
+            elif ch == ']':
+                if in_actions_array:
+                    in_actions_array = False
+
+            # 5. Track braces for outer JSON and inner action objects
+            if ch == '{':
+                if in_actions_array and not in_action_object:
+                    # Starting a new action object
+                    in_action_object = True
+                    action_brace_depth = 1
+                    action_buffer = "{"  # <--- FIX: Initialize buffer with the opening brace
+                else:
+                    # Nested brace
+                    if in_action_object:
+                        action_brace_depth += 1
+                    else:
+                        outer_brace_depth += 1
+
+            elif ch == '}':
+                if in_action_object:
+                    action_brace_depth -= 1
+
+                    # Action object is fully complete!
+                    if action_brace_depth == 0:
+                        try:
+                            obj = json.loads(action_buffer)
+                            action_id = obj.get("id")
+
+                            # Yield the action individually right now
+                            if action_id and action_id not in actions_sent:
+                                actions_sent.add(action_id)
+                                yield {
+                                    "type": "action",
+                                    "value": obj,
+                                }
+                        except json.JSONDecodeError as e:
+                            # Fallback warning if parsing fails
+                            print(f"[!] Failed to parse action JSON: {e}")
+
+                        # Reset action state for the next action in the array
+                        in_action_object = False
+                        action_buffer = ""
+                else:
+                    outer_brace_depth -= 1
+
+            # 6. Entire outer JSON object received
+            if collecting and outer_brace_depth == 0 and not in_action_object:
+                try:
+                    obj = json.loads(json_buffer)
+                except json.JSONDecodeError as e:
+                    print(f"[!] Failed to parse final JSON: {e}")
+                    collecting = False
+                    json_buffer = ""
+                    continue
+
+                # Fallback for status if it wasn't caught as a string
+                if not status_sent and "status" in obj:
+                    status_sent = True
+                    yield {
+                        "type": "status",
+                        "value": obj["status"],
+                    }
+
+                if not reasoning_sent and "reasoning" in obj:
+                    reasoning_sent = True
+                    yield {
+                        "type": "reasoning",
+                        "value": obj["reasoning"],
+                    }
+
+                # Fallback for any actions that might have been missed
+                for action in obj.get("actions", []):
+                    action_id = action.get("id")
+                    if action_id and action_id not in actions_sent:
+                        actions_sent.add(action_id)
+                        yield {
+                            "type": "action",
+                            "value": action,
+                        }
+
+                # Yield the final complete object
+                yield {
+                    "type": "final",
+                    "value": obj,
+                }
+
+                # Reset ALL state for potential subsequent JSON objects in the stream
+                collecting = False
+                json_buffer = ""
+                outer_brace_depth = 0
+                in_string = False
+                escape = False
+                current_string = ""
+                last_string = None
+                current_key = None
+                in_actions_array = False
+                in_action_object = False
+                action_brace_depth = 0
+                action_buffer = ""
+                status_sent = False
+                reasoning_sent = False
+                actions_sent = set()
+
+def stream_events(lines):
+    """
+    High-level generator used by the application.
+    """
+    yield from parse_answer(parse_stream(lines))
 
 
-# cookies = {
-#     'qwen-locale': 'en-US',
-#     'qwen-theme': 'dark',
-#     'cna': '0DDZIp5uKmECAcU7H6nX2JAH',
-#     '_c_WBKFRo': 'XI4TZLttyeU5vdUceWvaxkBAetecNRXTY5xI30XF',
-#     'qwen-thinking_mode': 'Fast',
-#     'cnaui': '120d4497-12ed-4447-abaa-787d0f7b6c1c',
-#     'aui': '120d4497-12ed-4447-abaa-787d0f7b6c1c',
-#     'x-ap': 'na-vancouver-pop',
-#     'sca': 'e133ba6d',
-#     'token': 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjEyMGQ0NDk3LTEyZWQtNDQ0Ny1hYmFhLTc4N2QwZjdiNmMxYyIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzg0NDAyMjcxLCJleHAiOjE3ODcwNDEyMTV9.T5eBo9916TZHOiQ_mQcflbhm3-jNSV57ErI_sZ4tjKw',
-#     'atpsida': 'd77eb77b072d241dc3c87aa1_1784449225_126',
-#     'aliyungf_tc': '1b5a1c7142581296ad4e401b676a14ee941f73feaec8a2c14b19ed304e546a53',
-#     'acw_tc': '0a03e58517844492849111434e791fdc7c587fd3dec5598971eebbfb429a03',
-#     'acw_sc__v3': '6a5c8904a8d8b019f27fd59dfa7f633c4f4dfb6d',
-#     'isg': 'BFVVkOiMk8jKKLe6BXmkUZbjZFEPUglktYnVmdf7rUwbLnEgi6LnN2Eo_CqYLiEc',
-#     'ssxmod_itna': '1-GqUxcDuDn0m4hx_xmq0QG=307A3GjdDODl4BtGRDeq7tNGcD8oe0PmgAxX2Y_xKpoh_7YeD7Wjq2G1DBkBATDCqKGfDQcY7B3UM4h_KKK2OY4T_jwrrIT3UIGqIqUQ/4TPQMPb/pog5jyC/6KHK0PDHxi8rhDoYQ4DxxGTDCeDQxirDD4DADibrxD1vDDkD0_IGt3EC4GWDm_IDGeDeEopDYyqDD5DApAKLAO4PcOrDGvkUrrehed6o_Mo8e34nKre84G1LD0HKn12MS=BPh36FwZLQroDXctDvrSoEKpKunEfp/SYhGvVwGdh7oeGoh0iTB4KbQwDxtArTixKg4MGDTWe5O4M7wChdDDf1Wenje3Q_GjeyPXgaXM6qbCiIiA7KuK82dDIdWD=UG3SqKerpGGolYqQhefDdbmD9N=t4lAmx_=PDAx=43/eUAr6jn_YD',
-#     'ssxmod_itna2': '1-GqUxcDuDn0m4hx_xmq0QG=307A3GjdDODl4BtGRDeq7tNGcD8oe0PmgAxX2Y_xKpoh_7YeD7Wjq2GrDG8ehdP=QbOrDLADrYLTGtxDsHhhuf90F5kcBmdswW98eCso7p7gisH014zyrW0Uxld_iUD6q=Lin4Wh_/4ISU_=Y=nfLQd6SQqh/IYiuUDxLK7WuekWqa7D0m2YnYqhYGevyGg4q3qx8d8W7QDnOXP96A7yYteuli6Q0eqO4rdmCgeFfukd7D1OKwFKcYYXhjTyX70fevcG/99lra/LizyX/Gs/a1qFjzQMyiBByGEOrhdrALDXCOX4/NuEXtpXXhj1xqscYqDEDZ=lpIL7G90rj7GxAvLWDnP40non1YlavCgGui2RQLv6NYgLLEv4FAr3XP_6Cxw/7I6CPhDIuhG==LjALRlYpe59ZAPZKwmv/YwW=DF=bOQhj9wSDA0ae4DoqlKDgX5EcBndVeYd20E2pv/5nmu835PWEj=HhhD2AGepvs1AspT77b3tWqd37a7QFv2BNqLR2DNOeWfP7EaUYQBBKWo5xa4XheYBrGDbArOOyl87dej73UxPVWRxoLu7Se=rze5PDk3Fvo7k8=YWSvsEKIkd8vE6QFG1TF8f94gMmoattEw7_HH=NYQhGrQxuKh1Cp0OcxhzFwy06piQYqC9iHIxCph5Y5nKgiVBNDhWUAlk84mMTg7qPiCzqG0/KG_ODfUqe7j44GDU4z7DRD0YDriQWqsduTtQd3n=Sxy0r0Xc0xQiwGfK42oqCqUR=Q_r45n2iAXmqWjiiIV74KAzlNiEVD3FrOexUG174Kh_Y3E4mGqVhNroSeuT3pbmDo34xD',
-# }
+with open('agent.log','r',encoding="utf-8")as file:
+    lines=file.readlines()
 
-# print(json.dumps(cookies,indent=4))
+
+for st in stream_events(lines):
+    print(st)

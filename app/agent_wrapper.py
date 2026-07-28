@@ -333,7 +333,7 @@ class AgentWrapper:
                         continue
 
                     elif evt_type=="final":
-                        self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
+                        self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                         break
                     
                 except Exception as ex:
