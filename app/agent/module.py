@@ -50,9 +50,9 @@ class QuenClient:
         self.session = requests.Session()
         
         # Configure SSL certificate verification using cert.pem
-        cert_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cert.pem")
-        if os.path.exists(cert_path):
-            self.session.verify = cert_path
+        # cert_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cert.pem")
+        # if os.path.exists(cert_path):
+        #     self.session.verify = cert_path
         
         # Load cookies from JSON file
         self._cookies = load_cookies()
@@ -611,7 +611,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
         resp_info = event.get("response.info")
         if resp_info and isinstance(resp_info, dict) and resp_info.get("action") == "keep_alive":
             keep_alive_count += 1
-            if keep_alive_count >= 2:
+            if keep_alive_count >= 5:
                 yield {
                     "type": "error",
                     "code": "Timeout",

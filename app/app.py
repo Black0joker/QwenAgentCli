@@ -13,7 +13,7 @@ from .widgets.suggestions import SuggestionsList
 from .widgets.tool_permission import ToolPermissionWidget
 from .widgets import Logo
 from .state import AppState
-from app.command_defs import COMMANDS
+from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
 from app.agent.configData import save_cookies
 from app.agent.module import create_client
@@ -153,6 +153,7 @@ class MainApp(App):
             # 'on_question': self._on_agent_question,
             'on_finish': self._on_agent_finish,
             'on_error': self._on_agent_error,
+            'on_error_display': self._on_agent_error_display,
             'on_thinking_title': self._on_thinking_title,
             'on_tool_permission': self._on_tool_permission,
         }
@@ -346,30 +347,32 @@ class MainApp(App):
             conversation.write(f"Settings: {settings_str}")
             self.set_status_with_input("Ready")
         elif cmd == "model":
-            available_models = ["qwen3.7-max", "qwen3.7-plus"]
+            available_models = AVAILABLE_MODELS
             if len(parts) == 1:
-                # Toggle between available models
+                # Cycle through available models
                 current = self.state.model
                 try:
                     current_index = available_models.index(current)
                 except ValueError:
                     current_index = 0
                 new_model = available_models[(current_index + 1) % len(available_models)]
-                self.state.set_model(new_model)
-                if self.agent and self.agent.client:
-                    self.agent.update_model(new_model)
-                conversation.write(f"Model toggled to: {new_model}")
-                footer = self.query_one("#footer")
-                footer.update(footer.render())
             else:
-                new_model = parts[1]
-                self.state.set_model(new_model)
-                # Update the agent's model as well
-                if self.agent and self.agent.client:
-                    self.agent.update_model(new_model)
-                conversation.write(f"Model changed to: {new_model}")
-                footer = self.query_one("#footer")
-                footer.update(footer.render())
+                # Explicit model name provided
+                requested = parts[1]
+                if requested not in available_models:
+                    conversation.write(
+                        f"[yellow]Unknown model '{requested}'. Available: {', '.join(available_models)}[/yellow]"
+                    )
+                    self.set_status_with_input("Ready")
+                    return
+                new_model = requested
+
+            self.state.set_model(new_model)
+            if self.agent and self.agent.client:
+                self.agent.update_model(new_model)
+            conversation.write(f"Model changed to: {new_model}")
+            footer = self.query_one("#footer")
+            footer.update(footer.render())
             self.set_status_with_input("Ready")
         elif cmd == "quit":
             self.exit()
@@ -588,6 +591,16 @@ class MainApp(App):
         self.call_after_refresh(self._scroll_to_bottom)
         input_box = self.query_one("#input_box")
         input_box.focus()
+
+    def _on_agent_error_display(self, error: str) -> None:
+        """Called when agent needs to display an error without resetting state or enabling input.
+        
+        Used for transient errors like stream timeouts (where the agent will retry)
+        and quota_limit errors (where the agent has stopped but input should remain disabled).
+        """
+        conversation = self.query_one("#conversation")
+        conversation.write(f"[red]Error: {error}[/red]")
+        self.call_after_refresh(self._scroll_to_bottom)
 
     def _on_thinking_title(self, title: str) -> None:
         """Called when thinking title is updated in thinking mode."""

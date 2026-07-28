@@ -238,6 +238,7 @@ class AgentWrapper:
             
             action_received = False
             timeout_retry = False
+            quota_retry = False
             while True:
                 event = await queue.get()
                 if event is None:
@@ -251,15 +252,27 @@ class AgentWrapper:
                             continue
                         code = event.get('code')
                         if code == 'Timeout':
-                            # Stream timeout: stop current completion and retry with previous parent_message_id
+                            # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
                             Logger.warn(f"Stream timeout detected, stopping completion and retrying with previous parent_message_id")
-                            # self._call_callback('on_error', f"{event.get('value')}")
+                            self._call_callback('on_error_display', f"{event.get('value')}")
                             try:
                                 self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                             except Exception as stop_err:
                                 Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
                             self.parent_message_id = self.previous_message_id
                             timeout_retry = True
+                            break
+                        if code == 'quota_limit':
+                            # Quota limit: display error in red (without enabling input), wait 5s, then retry
+                            Logger.warn(f"Quota limit reached: {event.get('value')}. Retrying in 5 seconds...")
+                            self._call_callback('on_error_display', f"{event.get('value')} (retrying in 5s...)")
+                            try:
+                                self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
+                            except Exception as stop_err:
+                                Logger.error(f"Failed to stop prompt on quota_limit: {stop_err}")
+                            self.parent_message_id = self.previous_message_id
+                            await asyncio.sleep(5)
+                            quota_retry = True
                             break
                         self._call_callback('on_error', f"{event.get('value')}")
                         if code == 'Bad_Request':
@@ -379,7 +392,7 @@ class AgentWrapper:
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
 
-            if timeout_retry:
+            if timeout_retry or quota_retry:
                 # Resend the same prompt with the restored previous parent_message_id
                 continue
 

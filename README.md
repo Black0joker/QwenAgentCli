@@ -14,6 +14,7 @@ QuenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt from `system_quen.md` via `/update_system_prompt`.
 - **Background Process Support**: Run long-running shell commands in the background and retrieve their output; also lists active system processes.
+- **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
 - **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory using `os.path.commonpath`.
 - **Syntax Highlighting**: VSCode Dark+ themed code display using Pygments and Rich.
 - **Async Architecture**: Agent runs as asyncio tasks with threaded stream workers to keep the UI responsive.
@@ -24,11 +25,12 @@ QuenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 ```
 QuenAgentCli/
 ├── main.py                 # Application entry point
-├── test.py                 # Test/example script for QuenClient
-├── test_upload.py          # Test script for image upload API
+├── test.py                 # Test/example script for stream parsing
+├── README.md               # Project documentation
 ├── request.md              # Reference HTTP request/response samples
 ├── system_quen.md          # System prompt for the agent
 ├── QuenAgent.spec          # PyInstaller spec for building executable
+├── cert.pem                # SSL certificate (optional, e.g. Charles Proxy)
 ├── build/                  # PyInstaller build output (gitignored)
 ├── dist/                   # PyInstaller distribution output (gitignored)
 ├── config/
@@ -36,7 +38,7 @@ QuenAgentCli/
 ├── logs/                   # Stream and tool call logs
 │   ├── agent.log           # General agent log
 │   ├── tool_calls.log      # Structured tool invocation log (JSON lines)
-│   └── logs/               # Per-chat stream logs
+│   └── logs/               # Per-chat stream logs (grouped by chat_id)
 └── app/
     ├── __init__.py
     ├── app.py              # MainApp Textual application class
@@ -45,6 +47,7 @@ QuenAgentCli/
     ├── agent/
     │   ├── module.py       # QuenClient, tool execution, stream parsing
     │   ├── configData.py   # Headers, cookie load/save utilities
+    │   ├── image_upload.py # Remote image upload client
     │   └── logger.py       # Logging utilities (console + file + structured)
     ├── widgets/            # Custom Textual widgets
     │   ├── conversation.py # Conversation display view
@@ -74,7 +77,7 @@ QuenAgentCli/
 
 ## Requirements
 
-- Python 3.8+
+- Python 3.10+
 - [Textual](https://github.com/Textualize/textual)
 - [Requests](https://github.com/psf/requests)
 - [Pygments](https://pygments.org/) (for syntax highlighting)
@@ -110,7 +113,11 @@ The default model is `qwen3.7-max`. Change it at runtime with:
 
 ```
 /model qwen3.7-max
+/model qwen3.7-plus
+/model qwen3.8-max-preview
 ```
+
+Calling `/model` without arguments cycles through the available models in order.
 
 ## Usage
 
@@ -136,7 +143,7 @@ python main.py
 | `/help` | Show available commands |
 | `/new` | Start a new chat session on the server |
 | `/settings` | Display current settings |
-| `/model` | Toggle active model (qwen3.7-max <-> qwen3.7-plus) or set with `/model <name>` |
+| `/model` | Cycle active model (qwen3.7-max -> qwen3.7-plus -> qwen3.8-max-preview) or set with `/model <name>` |
 | `/quit` | Exit the application |
 | `/chats` | List all chats |
 | `/change_chat <id\|number>` | Change to a different chat (use number or ID) |
@@ -150,6 +157,9 @@ python main.py
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
 | `/current_chat` | Display current chat ID, parent message ID, and title |
 | `/upload_chat <path>` | Upload a chat from a JSON file (e.g., `/upload_chat path/to/file.json`) |
+| `/attach <path>` | Attach an image to the next message (e.g., `/attach path/to/image.png`) |
+| `/attachments` | List currently pending image attachments |
+| `/clear_attachments` | Remove all pending image attachments |
 
 ### Available Tools
 
@@ -165,6 +175,7 @@ The agent can invoke the following tools during conversations:
 - `google_web_search` / `web_fetch` – Web search and content fetching
 - `enter_plan_mode` – Switch to read-only planning mode
 - `ask_user` / `user_response` – Interactive user prompts
+- Image upload via remote hosting API for vision attachments
 
 ### Permission Modes
 
