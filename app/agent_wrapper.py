@@ -231,6 +231,8 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
+                    self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
+                    self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                     Logger.warn("It's ended")
                     queue.put_nowait({'type': 'end_s'})
             
@@ -431,8 +433,6 @@ class AgentWrapper:
                         continue
 
                     elif evt_type=="final":
-                        self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
-                        self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                         break
                     
                 except Exception as ex:
@@ -446,8 +446,7 @@ class AgentWrapper:
             if not action_received:
                 Logger.warn(f"{self.parent_message_id} - {self.previous_message_id} ==> this message isn't good")
                 self.parent_message_id=self.previous_message_id
-                self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
-                self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
+
                 prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
 
