@@ -261,6 +261,7 @@ class AgentWrapper:
                             except Exception as stop_err:
                                 Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
                             self.parent_message_id = self.previous_message_id
+                            await asyncio.sleep(2)
                             timeout_retry = True
                             break
                         if code=="invalid_input":
@@ -273,6 +274,7 @@ class AgentWrapper:
                             except Exception as stop_err:
                                 Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
                             self.parent_message_id = self.previous_message_id
+                            await asyncio.sleep(2)
                             timeout_retry = True
                             break
                         if code == 'quota_limit':
