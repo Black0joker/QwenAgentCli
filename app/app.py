@@ -25,6 +25,7 @@ class MainApp(App):
         Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
         Binding("ctrl+t", "toggle_mode", "Toggle Mode", show=True),
         Binding("ctrl+e", "quit", "Exit App", show=False),
+        Binding("escape", "cancel_agent", "Cancel", show=False),
     ]
     
     CSS = """
@@ -120,6 +121,7 @@ class MainApp(App):
         self.thinking_title = ""
         self.last_chats = []  # Store the last fetched chat list for number-based selection
         self.waiting_for_tool_permission = False  # Track when waiting for tool permission
+        self.is_canceling = False  # Track when ESC cancellation is in progress
 
     def compose(self) -> ComposeResult:
         with Container(id="main_container"):
@@ -549,6 +551,16 @@ class MainApp(App):
         if not status:
             return
         
+        # If we're in the middle of cancellation, ignore status updates until we're done
+        if self.is_canceling:
+            return
+        
+        # If the agent is not running, ignore status updates (agent has finished or been cancelled).
+        # This prevents stale callbacks queued before cancellation from overriding the UI state.
+        # The action_cancel_agent() or _on_agent_finish() methods handle resetting to Ready.
+        if self.agent is not None and not self.agent.running:
+            return
+        
         if status == 'running':
             if not self.timer_active:
                 status_bar.start_elapsed_timer("Thinking...")
@@ -627,6 +639,9 @@ class MainApp(App):
 
     def _on_thinking_title(self, title: str) -> None:
         """Called when thinking title is updated in thinking mode."""
+        # Ignore thinking title updates if we are currently canceling
+        if self.is_canceling:
+            return
         self.thinking_title = title
         # Update the status bar to show the thinking title without resetting the timer
         if self.timer_active:
@@ -873,6 +888,81 @@ class MainApp(App):
         # Refresh the footer to show the new permission mode
         footer = self.query_one("#footer")
         footer.update(footer.render())
+        self.call_after_refresh(self._scroll_to_bottom)
+
+    def action_cancel_agent(self) -> None:
+        """Cancel the running agent via ESC key.
+        
+        - If agent is running: stop the current API completion on the server,
+          cancel the asyncio task, write a cancellation notice to the conversation,
+          reset status to Ready, and enable the input box.
+        - If agent is not running: no-op.
+        - If suggestions are visible, do nothing (let InputBox handle ESC for those).
+        """
+        # If suggestions are visible, don't cancel agent - let InputBox handle ESC
+        if self.suggestions.is_visible:
+            return
+
+        if self.agent is None or not self.agent.running:
+            return
+
+        # Stop the elapsed timer so the status bar doesn't show "(Xs)" during cancellation
+        status_bar = self.query_one("#status")
+        status_bar.stop_elapsed_timer()
+        self.timer_active = False
+
+        # Directly set the status bar text and force a refresh
+        # This bypasses set_status() to avoid any guard logic issues
+        status_bar.status_text = "Canceling....."
+        status_bar.elapsed_active = False
+        if not status_bar.spinner_active:
+            status_bar.spinner_active = True
+            status_bar.timer = status_bar.set_interval(0.1, status_bar.advance_spinner)
+        status_bar.refresh(repaint=True)
+        
+        # Update window title
+        self._update_window_title("Canceling.....")
+
+        # Set canceling flag to block any subsequent agent callbacks
+        self.is_canceling = True
+
+        conversation = self.query_one("#conversation")
+
+        # 1. Stop the current API completion on the server (run in background thread to avoid UI freeze)
+        if self.agent.client and self.agent.session_id and self.agent.parent_message_id:
+            session_id = self.agent.session_id
+            prev_msg_id = self.agent.previous_message_id
+            parent_msg_id = self.agent.parent_message_id
+            client = self.agent.client
+            asyncio.create_task(self._stop_completion_async(client, session_id, prev_msg_id, parent_msg_id))
+
+        # 2. Cancel the asyncio task (triggers finally block which sets running=False)
+        self.agent.cancel()
+
+        # 3. Hide the tool permission widget if visible
+        try:
+            permission_widget = self.query_one("#tool_permission")
+            permission_widget.remove_class("visible")
+        except Exception:
+            pass
+
+        # 4. Write cancellation notice to the conversation
+        conversation.write("[bold #ff9966]\u2718 Request canceled by user[/bold #ff9966]")
+
+        # 5. Reset all agent-related state
+        self.waiting_for_agent_response = False
+        self.waiting_for_tool_permission = False
+        self.timer_active = False
+        self.thinking_title = ""
+
+        # 6. Clear canceling flag and reset status to Ready
+        self.is_canceling = False
+        self.set_status_with_input("Ready")
+
+        # 7. Focus input box
+        input_box = self.query_one("#input_box")
+        input_box.focus()
+
         self.call_after_refresh(self._scroll_to_bottom)
 
     def handle_permission_command(self, conversation) -> None:
@@ -1444,6 +1534,18 @@ class MainApp(App):
         count = len(self.agent.pending_files)
         self.agent.clear_pending_files()
         conversation.write(f"[green]Cleared {count} pending attachment(s).[/green]")
+
+    async def _stop_completion_async(self, client, session_id, prev_msg_id, parent_msg_id) -> None:
+        """Run StopSendingPrompt in a background thread to avoid blocking the UI."""
+        try:
+            await asyncio.to_thread(client.StopSendingPrompt, session_id, prev_msg_id)
+            await asyncio.to_thread(client.StopSendingPrompt, session_id, parent_msg_id)
+        except Exception as e:
+            Logger.error(f"Failed to stop completion on server: {e}")
+
+    def _apply_canceling_status(self) -> None:
+        """Apply the canceling status after any pending callbacks have been processed."""
+        self.set_status_with_input("Canceling.....")
 
     def _scroll_to_bottom(self) -> None:
         """Scroll the scrollable area to the bottom."""

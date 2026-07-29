@@ -163,7 +163,8 @@ class AgentWrapper:
             await self._run_agent_loop(user_prompt)
             
         except asyncio.CancelledError:
-            self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
+            self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
+            self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
             Logger.info("Agent task cancelled")
         except Exception as e:
             Logger.error(f"Agent task error: {e}")
@@ -257,6 +258,7 @@ class AgentWrapper:
                             self._call_callback('on_error_display', f"{event.get('value')}")
                             self._call_callback('on_error_display', "Retrying.......")
                             try:
+                                self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                                 self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                             except Exception as stop_err:
                                 Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
@@ -270,6 +272,7 @@ class AgentWrapper:
                             self._call_callback('on_error_display', f"{event.get('value')}")
                             self._call_callback('on_error_display', "Retrying.......")
                             try:
+                                self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                                 self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                             except Exception as stop_err:
                                 Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
@@ -283,6 +286,7 @@ class AgentWrapper:
                             self._call_callback('on_error_display', f"{event.get('value')}")
                             self._call_callback('on_error_display', "Retrying.......")
                             try:
+                                self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                                 self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                             except Exception as stop_err:
                                 Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
@@ -295,6 +299,7 @@ class AgentWrapper:
                             Logger.warn(f"Quota limit reached: {event.get('value')}. Retrying in 5 seconds...")
                             self._call_callback('on_error_display', f"{event.get('value')} (retrying in 5s...)")
                             try:
+                                self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                                 self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                             except Exception as stop_err:
                                 Logger.error(f"Failed to stop prompt on quota_limit: {stop_err}")
@@ -318,6 +323,7 @@ class AgentWrapper:
                             continue
                     elif evt_type == 'function':
                         # self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
+                        self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                         break
                     
@@ -420,6 +426,7 @@ class AgentWrapper:
                         continue
 
                     elif evt_type=="final":
+                        self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                         break
                     

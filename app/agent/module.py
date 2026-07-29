@@ -335,7 +335,7 @@ class QuenClient:
         
         # Logger.error(json.dumps(response.json())+f"\n {chat_id} ; {parent_message_id}")
         
-        return response.json()['success']
+        # return response.json()['success']
 
 
     def send_prompt(self, prompt, chat_id, parent_message_id=None, files=None):

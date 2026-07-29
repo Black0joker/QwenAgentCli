@@ -31,7 +31,7 @@ class StatusBar(Static):
         else:
             status_style = "bold #d29922"  # Amber for other states
 
-        tokens_part = Text(f" | Tokens: {self.tokens}", style="#8b949e") if self.tokens is not None else Text("")
+        tokens_part = Text(f" · {self.tokens:,} tokens", style="#8b949e") if self.tokens is not None else Text("")
         if self.elapsed_active:
             spinner = self.spinner_chars[self.spinner_index] if self.spinner_active else ""
             # Build status with elapsed seconds
@@ -47,6 +47,12 @@ class StatusBar(Static):
 
     def set_status(self, text: str) -> None:
         """Update the status text and stop any running timer if status becomes Ready."""
+        # During cancellation, only allow "Canceling....." and "Ready" through
+        app = self.app if hasattr(self, 'app') else None
+        if app and hasattr(app, 'is_canceling') and app.is_canceling:
+            if text not in ("Canceling.....", "Ready"):
+                return
+        
         self.status_text = text
         if text == "Ready":
             self.stop_elapsed_timer()
@@ -71,6 +77,11 @@ class StatusBar(Static):
         Args:
             text: Status text to display (e.g., "Thinking...")
         """
+        # Block timer starts during cancellation
+        app = self.app if hasattr(self, 'app') else None
+        if app and hasattr(app, 'is_canceling') and app.is_canceling:
+            return
+        
         # Stop any existing timer and spinner
         self.stop_elapsed_timer()
         self.stop_spinner()
@@ -90,6 +101,11 @@ class StatusBar(Static):
         Args:
             text: New status text to display
         """
+        # Block text updates during cancellation
+        app = self.app if hasattr(self, 'app') else None
+        if app and hasattr(app, 'is_canceling') and app.is_canceling:
+            return
+        
         self.status_text = text
         self.refresh()
 
