@@ -202,12 +202,23 @@ class MainApp(App):
     def on_input_box_text_changed(self, event: InputBox.TextChanged) -> None:
         text = event.text
         if text.startswith("/"):
-            matches = [cmd for cmd in COMMANDS if cmd.name.startswith(text)]
-            if matches:
-                self.suggestions.update_items(matches)
-            else:
+            # Don't show suggestions if command is fully typed (exact match) or has args being typed
+            parts = text.split()
+            if len(parts) > 1:
+                # User is typing args after the command, hide suggestions
                 self.suggestions.hide()
                 self.suggestions.refresh()
+            elif any(cmd.name == text for cmd in COMMANDS):
+                # Exact command match (e.g., user selected from list or fully typed) - hide
+                self.suggestions.hide()
+                self.suggestions.refresh()
+            else:
+                matches = [cmd for cmd in COMMANDS if cmd.name.startswith(text)]
+                if matches:
+                    self.suggestions.update_items(matches)
+                else:
+                    self.suggestions.hide()
+                    self.suggestions.refresh()
         elif "@" in text:
             # Handle @ mention for file/folder suggestions
             input_box = self.query_one("#input_box")
@@ -603,14 +614,16 @@ class MainApp(App):
         conversation.write(f"[red]Error: {error}[/red]")
         self.call_after_refresh(self._scroll_to_bottom)
     def _on_agent_warnning_display(self, error: str) -> None:
-        """Called when agent needs to display an error without resetting state or enabling input.
+        """Called when agent needs to display a warning via the status bar.
         
-        Used for transient errors like stream timeouts (where the agent will retry)
-        and quota_limit errors (where the agent has stopped but input should remain disabled).
+        Used for transient warnings like stream timeouts (where the agent will retry)
+        and other non-fatal notices. The warning is shown in the status bar instead
+        of being written to the conversation.
         """
-        conversation = self.query_one("#conversation")
-        conversation.write(f"[#ff9966]Error: {error}[/#ff9966]")
-        self.call_after_refresh(self._scroll_to_bottom)
+        status_bar = self.query_one("#status")
+        # Display the warning in the status bar while preserving the spinner/timer
+        status_bar.set_status(error)
+        self._update_window_title(error)
 
     def _on_thinking_title(self, title: str) -> None:
         """Called when thinking title is updated in thinking mode."""
