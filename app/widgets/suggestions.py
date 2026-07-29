@@ -106,6 +106,11 @@ class SuggestionsList(ListView):
                 self.append(FileListItem(item['name'], item.get('is_dir', False)))
         
         self._highlighted_index = 0
+        # Use call_after_refresh to ensure children are mounted before highlighting
+        self.call_after_refresh(self._apply_initial_highlight)
+
+    def _apply_initial_highlight(self) -> None:
+        """Apply highlight to first item after widgets are mounted."""
         self._highlight_item(0)
         self.show()
 
