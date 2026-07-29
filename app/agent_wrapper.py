@@ -445,6 +445,8 @@ class AgentWrapper:
             
             if not action_received:
                 Logger.warn(f"{self.parent_message_id} - {self.previous_message_id} ==> this message isn't good")
+                self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
+                self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                 self.parent_message_id=self.previous_message_id
                 if json.dumps(EXPECTED_TOOLS) not in prompt:
                     prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
