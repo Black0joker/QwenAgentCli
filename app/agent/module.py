@@ -986,15 +986,14 @@ def execute_tool(name: str, arguments: dict):
                 }
     
     try:
-        if name == "run_shell_command" or name=="code_interpreter":
-            if name=="code_interpreter":
-                arguments['command']=f"python -c {arguments['code']}"
+        if name == "run_shell_command":
+            
             try:
                 command=arguments['command']
                 if 'timeout' in arguments:
                     timeout=int(arguments['timeout'])
                 else:
-                    timeout=10
+                    timeout=None
                 
                 if 'cwd' in arguments:
                     cwd=arguments['cwd']
