@@ -263,6 +263,18 @@ class AgentWrapper:
                             self.parent_message_id = self.previous_message_id
                             timeout_retry = True
                             break
+                        if code=="invalid_input":
+                            # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
+                            Logger.warn(f"Invalid Input Error")
+                            self._call_callback('on_error_display', f"{event.get('value')}")
+                            self._call_callback('on_error_display', "Retrying.......")
+                            try:
+                                self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
+                            except Exception as stop_err:
+                                Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
+                            self.parent_message_id = self.previous_message_id
+                            timeout_retry = True
+                            break
                         if code == 'quota_limit':
                             # Quota limit: display error in red (without enabling input), wait 5s, then retry
                             Logger.warn(f"Quota limit reached: {event.get('value')}. Retrying in 5 seconds...")
