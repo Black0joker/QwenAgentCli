@@ -255,6 +255,7 @@ class AgentWrapper:
                             # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
                             Logger.warn(f"Stream timeout detected, stopping completion and retrying with previous parent_message_id")
                             self._call_callback('on_error_display', f"{event.get('value')}")
+                            self._call_callback('on_error_display', "Retrying.......")
                             try:
                                 self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                             except Exception as stop_err:
@@ -281,7 +282,13 @@ class AgentWrapper:
                             return
                         else:
                             return
-                    
+                    elif evt_type=="warnning":
+                        code = event.get('code')
+                        if code == 'Timeout':
+                            # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
+                            Logger.warn(f"Stream timeout detected, stopping completion and retrying with previous parent_message_id")
+                            self._call_callback('on_error_warnning', f"{event.get('value')}")
+                            continue
                     elif evt_type == 'function':
                         # self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
@@ -394,6 +401,7 @@ class AgentWrapper:
 
             if timeout_retry or quota_retry:
                 # Resend the same prompt with the restored previous parent_message_id
+                Logger.warn(f"timeout : {timeout_retry} ---- quota : {quota_retry}")
                 continue
 
             if not action_received:

@@ -610,12 +610,19 @@ def parse_stream(response) -> Generator[dict, None, None]:
         # Check for keep_alive response.info events and track count
         resp_info = event.get("response.info")
         if resp_info and isinstance(resp_info, dict) and resp_info.get("action") == "keep_alive":
+
+            yield {
+                "type": "warnning",
+                "code": "Timeout",
+                "value": f"Stream timeout: received {keep_alive_count+1} keep_alive signals without progress"
+            }
+
             keep_alive_count += 1
             if keep_alive_count >= 5:
                 yield {
                     "type": "error",
                     "code": "Timeout",
-                    "value": "Stream timeout: received 5 keep_alive signals without progress"
+                    "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
                 }
                 return
             continue

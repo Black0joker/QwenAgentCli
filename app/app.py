@@ -154,6 +154,7 @@ class MainApp(App):
             'on_finish': self._on_agent_finish,
             'on_error': self._on_agent_error,
             'on_error_display': self._on_agent_error_display,
+            'on_error_warnning': self._on_agent_warnning_display,
             'on_thinking_title': self._on_thinking_title,
             'on_tool_permission': self._on_tool_permission,
         }
@@ -600,6 +601,15 @@ class MainApp(App):
         """
         conversation = self.query_one("#conversation")
         conversation.write(f"[red]Error: {error}[/red]")
+        self.call_after_refresh(self._scroll_to_bottom)
+    def _on_agent_warnning_display(self, error: str) -> None:
+        """Called when agent needs to display an error without resetting state or enabling input.
+        
+        Used for transient errors like stream timeouts (where the agent will retry)
+        and quota_limit errors (where the agent has stopped but input should remain disabled).
+        """
+        conversation = self.query_one("#conversation")
+        conversation.write(f"[#ff9966]Error: {error}[/#ff9966]")
         self.call_after_refresh(self._scroll_to_bottom)
 
     def _on_thinking_title(self, title: str) -> None:
