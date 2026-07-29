@@ -15,9 +15,11 @@ QuenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **System Prompt Customization**: Update the agent's system prompt from `system_quen.md` via `/update_system_prompt`.
 - **Background Process Support**: Run long-running shell commands in the background and retrieve their output; also lists active system processes.
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
+- **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
 - **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory using `os.path.commonpath`.
 - **Syntax Highlighting**: VSCode Dark+ themed code display using Pygments and Rich.
-- **Async Architecture**: Agent runs as asyncio tasks with threaded stream workers to keep the UI responsive.
+- **Async Architecture**: Agent runs as asyncio tasks with threaded stream workers to keep the UI responsive. Network-bound operations (chat creation, chat switching, completion cancellation, history download, etc.) are offloaded to background threads to keep the UI responsive.
+- **Status Bar**: Live status indicator with animated spinner, elapsed-seconds timer, and a comma-formatted token counter (e.g., `· 179,882 tokens`).
 - **PyInstaller Bundling**: Build standalone executables with bundled system prompt.
 
 ## Project Structure
@@ -131,6 +133,7 @@ python main.py
 
 | Shortcut | Action |
 |----------|--------|
+| `ESC` | Cancel the currently running agent completion (if one is in progress) |
 | `Ctrl+Q` | Toggle permission mode (auto / read-only) |
 | `Ctrl+T` | Toggle mode (normal / thinking) |
 | `Ctrl+E` | Exit application |
