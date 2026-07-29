@@ -20,5 +20,13 @@ class CustomFooter(Static):
             mode = getattr(agent, 'mode', 'normal')
         
         if state:
-            return f"[dim]Workspace:[/dim] {state.workspace} | [dim]Branch:[/dim] {state.branch} | [dim]Model:[/dim] {state.model} | [dim]Mode:[/dim] {mode} | [dim]Permission:[/dim] {permission_mode}"
-        return f"[dim]Workspace:[/dim] . | [dim]Branch:[/dim] main | [dim]Model:[/dim] Qwen3.7-Max | [dim]Mode:[/dim] {mode} | [dim]Permission:[/dim] {permission_mode}"
+            parts = [f"[dim]Workspace:[/dim] {state.workspace}"]
+            # Only show Branch field if a git repo was detected
+            if state.branch is not None:
+                parts.append(f"[dim]Branch:[/dim] {state.branch}")
+            parts.append(f"[dim]Model:[/dim] {state.model}")
+            parts.append(f"[dim]Mode:[/dim] {mode}")
+            parts.append(f"[dim]Permission:[/dim] {permission_mode}")
+            return "  ".join(parts)
+        parts = ["[dim]Workspace:[/dim] .", "[dim]Model:[/dim] Qwen3.7-Max", f"[dim]Mode:[/dim] {mode}", f"[dim]Permission:[/dim] {permission_mode}"]
+        return "  ".join(parts)
