@@ -736,6 +736,17 @@ def parse_stream(response) -> Generator[dict, None, None]:
             delta = choice.get("delta", {})
             phase = delta.get("phase")
 
+            status=delta.get("status")
+            role=delta.get('role')
+
+            if phase=="answer" and status=="finished" and role=="assistant":
+                response.close()
+                yield {
+                    "type": "finished",
+                    
+                }
+                return
+
             if delta.get('role')=='function':
                 yield {
                     "type": "function",

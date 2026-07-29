@@ -180,6 +180,7 @@ class AgentWrapper:
         files_to_send = None
         while True:
             try:
+                # await asyncio.sleep(1)
                 # Send prompt to API using asyncio.to_thread to avoid blocking
                 if prompt!=initial_prompt:
                     # self._call_callback('on_status', 'Sending Results .....')
@@ -221,19 +222,21 @@ class AgentWrapper:
             
             # Stream events one-by-one from a background thread via asyncio.Queue
             queue: asyncio.Queue = asyncio.Queue()
-            
+            lastEvent=None
             def _stream_worker():
+                nonlocal lastEvent
                 try:
                     for evt in stream_events(response):
                         queue.put_nowait(evt)
+                        lastEvent=evt
                 except Exception as stream_err:
                     Logger.error(f"Stream worker error: {stream_err}")
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
-                    self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
-                    self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
+                    response.close()
                     Logger.warn("It's ended")
+                    Logger.warn(str(lastEvent))
                     queue.put_nowait({'type': 'end_s'})
             
             import threading as _threading
@@ -254,11 +257,17 @@ class AgentWrapper:
 
                 try:
                     evt_type = event.get('type')
+
+                    if evt_type=="finished":
+                        response.close()
+                        self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
+                        self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
+                        break
                     
                     if evt_type == 'error':
-                        if event.get('value') == 'The chat is in progress!':
-                            continue
                         code = event.get('code')
+
+
                         if code == 'Timeout':
                             # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
                             Logger.warn(f"Stream timeout detected, stopping completion and retrying with previous parent_message_id")
@@ -431,9 +440,6 @@ class AgentWrapper:
                     
                     elif evt_type == 'reasoning':
                         continue
-
-                    elif evt_type=="final":
-                        break
                     
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
@@ -445,8 +451,8 @@ class AgentWrapper:
             
             if not action_received:
                 Logger.warn(f"{self.parent_message_id} - {self.previous_message_id} ==> this message isn't good")
-                self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
-                self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
+                # self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
+                # self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                 self.parent_message_id=self.previous_message_id
                 if json.dumps(EXPECTED_TOOLS) not in prompt:
                     prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
