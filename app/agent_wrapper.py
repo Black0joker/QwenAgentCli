@@ -266,7 +266,20 @@ class AgentWrapper:
                             break
                         if code=="invalid_input":
                             # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
-                            Logger.warn(f"Invalid Input Error")
+                            Logger.warn(f"{event.get('value')}")
+                            self._call_callback('on_error_display', f"{event.get('value')}")
+                            self._call_callback('on_error_display', "Retrying.......")
+                            try:
+                                self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
+                            except Exception as stop_err:
+                                Logger.error(f"Failed to stop prompt on timeout: {stop_err}")
+                            self.parent_message_id = self.previous_message_id
+                            await asyncio.sleep(2)
+                            timeout_retry = True
+                            break
+                        if code=="internal_error":
+                            # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
+                            Logger.warn(f"{event.get('value')}")
                             self._call_callback('on_error_display', f"{event.get('value')}")
                             self._call_callback('on_error_display', "Retrying.......")
                             try:
