@@ -231,7 +231,8 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
-                    queue.put_nowait(None)
+                    Logger.warn("It's ended")
+                    queue.put_nowait({'type': 'end_s'})
             
             import threading as _threading
             _stream_thread = _threading.Thread(target=_stream_worker, daemon=True)
@@ -242,8 +243,12 @@ class AgentWrapper:
             quota_retry = False
             while True:
                 event = await queue.get()
-                if event is None:
+                if event.get("type") and event.get("type")=="end_s":
                     break
+
+                if event is None:
+                    Logger.warn("The event is None")
+                    continue
 
                 try:
                     evt_type = event.get('type')
@@ -437,9 +442,12 @@ class AgentWrapper:
                 # Resend the same prompt with the restored previous parent_message_id
                 Logger.warn(f"timeout : {timeout_retry} ---- quota : {quota_retry}")
                 continue
-
+            
             if not action_received:
+                Logger.warn(f"{self.parent_message_id} - {self.previous_message_id} ==> this message isn't good")
                 self.parent_message_id=self.previous_message_id
+                self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
+                self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                 prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
 
