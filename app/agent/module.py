@@ -9,6 +9,7 @@ import re
 import threading
 import uuid
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Generator, Dict, Any, Optional
 import requests
@@ -27,12 +28,75 @@ else:
 BACKGROUND_PROCESSES = {}
 PLAN_MODE_ENABLED = False
 
+# Cached workspace path to avoid repeated os.path.abspath calls
+_CACHED_WORKSPACE_PATH = None
+
+
+class _DDGParser(HTMLParser):
+    """Reusable DuckDuckGo HTML parser. Defined at module level to avoid
+    redefining the class on every google_web_search call."""
+    def __init__(self):
+        super().__init__()
+        self.results = []
+        self.in_result = False
+        self.current = {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs_dict = dict(attrs)
+        if tag == 'a' and 'result__a' in attrs_dict.get('class', ''):
+            self.in_result = True
+            self.current = {'url': attrs_dict.get('href', ''), 'title': '', 'snippet': ''}
+
+    def handle_data(self, data):
+        if self.in_result and self.current:
+            self.current['title'] += data.strip()
+
+    def handle_endtag(self, tag):
+        if tag == 'a' and self.in_result:
+            self.in_result = False
+            if self.current.get('url'):
+                self.results.append(self.current)
+
+def _get_workspace_path():
+    """Get cached absolute workspace path. Recomputes only when CURRENT_PATH changes."""
+    global _CACHED_WORKSPACE_PATH
+    if _CACHED_WORKSPACE_PATH is None or _CACHED_WORKSPACE_PATH[0] != CURRENT_PATH:
+        _CACHED_WORKSPACE_PATH = (CURRENT_PATH, os.path.abspath(CURRENT_PATH))
+    return _CACHED_WORKSPACE_PATH[1]
+
+# Pre-compiled regex for grep_search to avoid recompilation
+_GREP_PATTERN_CACHE = {}
+_MAX_GREP_CACHE_SIZE = 32
+
+def _get_compiled_pattern(pattern_str):
+    """Get a compiled regex pattern from cache, compiling if necessary."""
+    if pattern_str in _GREP_PATTERN_CACHE:
+        return _GREP_PATTERN_CACHE[pattern_str]
+    compiled = re.compile(pattern_str)
+    # Evict oldest entries if cache is full
+    if len(_GREP_PATTERN_CACHE) >= _MAX_GREP_CACHE_SIZE:
+        oldest_key = next(iter(_GREP_PATTERN_CACHE))
+        del _GREP_PATTERN_CACHE[oldest_key]
+    _GREP_PATTERN_CACHE[pattern_str] = compiled
+    return compiled
+
+# Cache for shutil.which results to avoid repeated filesystem lookups
+_WHICH_CACHE = {}
+
+def _which_cached(cmd):
+    """Cached version of shutil.which to avoid repeated PATH lookups."""
+    if cmd not in _WHICH_CACHE:
+        _WHICH_CACHE[cmd] = shutil.which(cmd)
+    return _WHICH_CACHE[cmd]
+
 def set_working_directory(path):
     """Update the global working directory for tool operations."""
-    global CURRENT_PATH
+    global CURRENT_PATH, _CACHED_WORKSPACE_PATH
     abs_path = os.path.abspath(path)
     if os.path.isdir(abs_path):
         CURRENT_PATH = abs_path
+        # Invalidate workspace path cache
+        _CACHED_WORKSPACE_PATH = None
         return True
     return False
 
@@ -947,8 +1011,11 @@ def stream_events(response):
 def execute_tool(name: str, arguments: dict):
     """Executes a tool by name with the provided arguments."""
     # Security: Validate file paths to prevent path traversal
-    if name in ['read_file', 'write_file', 'replace', 'list_directory', 'run_shell_command']:
+    if name in ('read_file', 'write_file', 'replace', 'list_directory', 'run_shell_command'):
         if 'path' in arguments or 'cwd' in arguments:
+            # Use cached workspace path to avoid repeated os.path.abspath
+            workspace_path = _get_workspace_path()
+            
             # Determine the target path to validate
             if name == 'run_shell_command':
                 target_cwd = arguments.get('cwd', '.')
@@ -956,12 +1023,27 @@ def execute_tool(name: str, arguments: dict):
             else:
                 target_path = os.path.abspath(os.path.join(CURRENT_PATH, arguments['path']))
             
-            workspace_path = os.path.abspath(CURRENT_PATH)
+            # Fast prefix check before expensive commonpath call
+            # Normalize both paths with trailing separator for accurate prefix matching
+            norm_target = target_path.rstrip(os.sep) + os.sep
+            norm_workspace = workspace_path.rstrip(os.sep) + os.sep
             
-            # Check if path is within workspace using commonpath for security
-            try:
-                common = os.path.commonpath([target_path, workspace_path])
-                if common != workspace_path:
+            if not norm_target.startswith(norm_workspace) and target_path != workspace_path:
+                # Double-check with commonpath for edge cases (symlinks, case sensitivity)
+                try:
+                    common = os.path.commonpath([target_path, workspace_path])
+                    if common != workspace_path:
+                        error_msg = "Path traversal detected: path must be within workspace directory"
+                        Logger.error(f"Tool '{name}' blocked: {error_msg} (path={arguments.get('path', arguments.get('cwd', ''))})")
+                        return {
+                            "status": "error",
+                            "tool": name,
+                            "result": {
+                                "path": arguments.get('path', arguments.get('cwd', '')),
+                                "error_msg": error_msg
+                            }
+                        }
+                except ValueError:
                     error_msg = "Path traversal detected: path must be within workspace directory"
                     Logger.error(f"Tool '{name}' blocked: {error_msg} (path={arguments.get('path', arguments.get('cwd', ''))})")
                     return {
@@ -972,18 +1054,6 @@ def execute_tool(name: str, arguments: dict):
                             "error_msg": error_msg
                         }
                     }
-            except ValueError:
-                # commonpath raises ValueError if paths are on different drives (Windows)
-                error_msg = "Path traversal detected: path must be within workspace directory"
-                Logger.error(f"Tool '{name}' blocked: {error_msg} (path={arguments.get('path', arguments.get('cwd', ''))})")
-                return {
-                    "status": "error",
-                    "tool": name,
-                    "result": {
-                        "path": arguments.get('path', arguments.get('cwd', '')),
-                        "error_msg": error_msg
-                    }
-                }
     
     try:
         if name == "run_shell_command":
@@ -1013,10 +1083,11 @@ def execute_tool(name: str, arguments: dict):
                     }
                     def run_bg(pid, cmd, work_dir, tout):
                         try:
-                            first_cmd = shlex.split(cmd, posix=True)[0]
-                            if shutil.which(first_cmd):
+                            parsed = shlex.split(cmd, posix=True)
+                            first_cmd = parsed[0]
+                            if _which_cached(first_cmd):
                                 bg_result = subprocess.run(
-                                    shlex.split(cmd, posix=True),
+                                    parsed,
                                     capture_output=True, text=True, timeout=tout,
                                     cwd=work_dir
                                 )
@@ -1048,24 +1119,28 @@ def execute_tool(name: str, arguments: dict):
                         }
                     }
                 
-                first = shlex.split(command, posix=True)[0]
+                # Parse command once and cache the which() lookup
+                parsed_cmd = shlex.split(command, posix=True)
+                first = parsed_cmd[0]
+                resolved_cwd = os.path.join(CURRENT_PATH, cwd)
 
-                if shutil.which(first) :
-                    # External executable
-                    result= subprocess.run(
-                        shlex.split(command, posix=True),
+                if _which_cached(first):
+                    # External executable - reuse parsed command
+                    result = subprocess.run(
+                        parsed_cmd,
                         capture_output=True,
                         text=True,
-                        timeout=timeout,cwd=os.path.join(CURRENT_PATH,cwd)
+                        timeout=timeout,
+                        cwd=resolved_cwd
                     )
-
                 else:
                     # Otherwise, execute through PowerShell
-                    result= subprocess.run(
+                    result = subprocess.run(
                         ["powershell", "-Command", command],
                         capture_output=True,
                         text=True,
-                        timeout=timeout,cwd=os.path.join(CURRENT_PATH,cwd)
+                        timeout=timeout,
+                        cwd=resolved_cwd
                     )
 
                 return {
@@ -1175,22 +1250,31 @@ def execute_tool(name: str, arguments: dict):
             try:
                 results = []
                 search_path = os.path.join(CURRENT_PATH, arguments.get('path', '.'))
-                pattern = re.compile(arguments['pattern'])
+                # Use cached compiled pattern to avoid recompilation on repeated searches
+                pattern = _get_compiled_pattern(arguments['pattern'])
                 include = arguments.get('include', '*')
                 full_pattern = os.path.join(search_path, '**', include)
+                # Pre-compute relpath base to avoid repeated string operations
+                current_path_norm = CURRENT_PATH
+                max_results = 500  # Cap results to prevent memory issues on large codebases
                 for filepath in glob_module.glob(full_pattern, recursive=True):
                     if os.path.isfile(filepath):
                         try:
                             with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+                                rel_file = os.path.relpath(filepath, current_path_norm)
                                 for line_num, line in enumerate(f, 1):
                                     if pattern.search(line):
                                         results.append({
-                                            "file": os.path.relpath(filepath, CURRENT_PATH),
+                                            "file": rel_file,
                                             "line": line_num,
                                             "content": line.rstrip()
                                         })
+                                        if len(results) >= max_results:
+                                            break
                         except (PermissionError, UnicodeDecodeError):
                             continue
+                    if len(results) >= max_results:
+                        break
                 return {
                     "status": "success",
                     "tool": "grep_search",
@@ -1308,28 +1392,8 @@ def execute_tool(name: str, arguments: dict):
                 search_url = f"https://html.duckduckgo.com/html/?q={requests.utils.quote(query)}"
                 resp = requests.get(search_url, timeout=30, headers={'User-Agent': 'Mozilla/5.0'})
                 results = []
-                # Simple parsing of DDG HTML results
-                from html.parser import HTMLParser
-                class DDGParser(HTMLParser):
-                    def __init__(self):
-                        super().__init__()
-                        self.results = []
-                        self.in_result = False
-                        self.current = {}
-                    def handle_starttag(self, tag, attrs):
-                        attrs_dict = dict(attrs)
-                        if tag == 'a' and 'result__a' in attrs_dict.get('class', ''):
-                            self.in_result = True
-                            self.current = {'url': attrs_dict.get('href', ''), 'title': '', 'snippet': ''}
-                    def handle_data(self, data):
-                        if self.in_result and self.current:
-                            self.current['title'] += data.strip()
-                    def handle_endtag(self, tag):
-                        if tag == 'a' and self.in_result:
-                            self.in_result = False
-                            if self.current.get('url'):
-                                self.results.append(self.current)
-                parser = DDGParser()
+                # Simple parsing of DDG HTML results - parser class defined at module level for reuse
+                parser = _DDGParser()
                 parser.feed(resp.text)
                 results = [{'title': r['title'], 'url': r['url'], 'snippet': ''} for r in parser.results[:10]]
                 return {
