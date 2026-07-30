@@ -590,7 +590,7 @@ class MainApp(App):
         """Called when agent finishes."""
         if message:
             conversation = self.query_one("#conversation")
-            conversation.write(f"[#88d8b0]Agent finished: {message}[/#88d8b0]")
+            conversation.write(f"[#88d8b0]✦ {message}[/#88d8b0]")
         # Reset states
         self.waiting_for_agent_response = False
         self.timer_active = False

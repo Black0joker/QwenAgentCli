@@ -7,9 +7,9 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QuenClient, stream_events, PLAN_MODE_ENABLED
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QuenClient, PLAN_MODE_ENABLED
 from app.agent.logger import Logger
-
+from app.agent.parser import stream_events
 
 class AgentWrapper:
     """

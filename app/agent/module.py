@@ -82,12 +82,257 @@ def _get_compiled_pattern(pattern_str):
 
 # Cache for shutil.which results to avoid repeated filesystem lookups
 _WHICH_CACHE = {}
+_state_lock = threading.Lock()
 
 def _which_cached(cmd):
-    """Cached version of shutil.which to avoid repeated PATH lookups."""
-    if cmd not in _WHICH_CACHE:
-        _WHICH_CACHE[cmd] = shutil.which(cmd)
-    return _WHICH_CACHE[cmd]
+    """Cached version of shutil.which to avoid repeated PATH lookups (thread-safe)."""
+    with _state_lock:
+        if cmd not in _WHICH_CACHE:
+            _WHICH_CACHE[cmd] = shutil.which(cmd)
+        return _WHICH_CACHE[cmd]
+
+
+def _resolve_cwd(cwd: str) -> str:
+    """Resolve a cwd argument to an absolute path relative to CURRENT_PATH."""
+    if os.path.isabs(cwd):
+        return cwd
+    return os.path.abspath(os.path.join(CURRENT_PATH, cwd))
+
+
+def _parse_command(command: str):
+    """Parse a command string into (args_list, first_command).
+    Falls back to whitespace splitting if shlex fails."""
+    try:
+        parsed = shlex.split(command, posix=True)
+        if not parsed:
+            return [], ""
+        return parsed, parsed[0]
+    except ValueError:
+        parts = command.split()
+        if not parts:
+            return [], ""
+        return parts, parts[0]
+
+
+def _execute_subprocess(command: str, parsed_cmd, first_cmd: str, cwd: str, timeout):
+    """Execute via native binary if available, otherwise via PowerShell."""
+    if _which_cached(first_cmd):
+        return subprocess.run(
+            parsed_cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=cwd,
+        )
+    return subprocess.run(
+        ["powershell", "-Command", command],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        cwd=cwd,
+    )
+
+
+def _run_background_process(proc_id: str, command: str, parsed_cmd, first_cmd: str, cwd: str, timeout):
+    """Execute a background process and update BACKGROUND_PROCESSES state safely."""
+    try:
+        result = _execute_subprocess(command, parsed_cmd, first_cmd, cwd, timeout)
+        with _state_lock:
+            BACKGROUND_PROCESSES[proc_id]["output"] = result.stdout + result.stderr
+            BACKGROUND_PROCESSES[proc_id]["status"] = "completed"
+    except subprocess.TimeoutExpired:
+        with _state_lock:
+            BACKGROUND_PROCESSES[proc_id]["output"] = f"Process timed out after {timeout}s"
+            BACKGROUND_PROCESSES[proc_id]["status"] = "timeout"
+    except Exception as ex:
+        with _state_lock:
+            BACKGROUND_PROCESSES[proc_id]["output"] = str(ex)
+            BACKGROUND_PROCESSES[proc_id]["status"] = "failed"
+
+
+def _handle_shell_command(arguments: dict):
+    """Handle the run_shell_command tool with full validation."""
+    command = arguments.get('command')
+    if not command:
+        return {
+            "status": "error",
+            "tool": "run_shell_command",
+            "result": {"error_msg": "Missing 'command' argument"}
+        }
+
+    # Validate timeout
+    timeout = arguments.get('timeout')
+    if timeout is not None:
+        try:
+            timeout = int(timeout)
+        except (ValueError, TypeError):
+            return {
+                "status": "error",
+                "tool": "run_shell_command",
+                "result": {"error_msg": f"Invalid timeout value: {timeout!r}"}
+            }
+
+    cwd = arguments.get('cwd', '.')
+    resolved_cwd = _resolve_cwd(cwd)
+
+    # Validate working directory exists
+    if not os.path.isdir(resolved_cwd):
+        return {
+            "status": "error",
+            "tool": "run_shell_command",
+            "result": {"error_msg": f"Working directory does not exist: {resolved_cwd}"}
+        }
+
+    parsed_cmd, first_cmd = _parse_command(command)
+    if not parsed_cmd:
+        return {
+            "status": "error",
+            "tool": "run_shell_command",
+            "result": {"error_msg": "Empty command"}
+        }
+
+    # Background execution
+    if arguments.get('background', False):
+        proc_id = str(uuid.uuid4())[:8]
+        with _state_lock:
+            BACKGROUND_PROCESSES[proc_id] = {
+                "command": command,
+                "status": "running",
+                "output": "",
+                "thread": None
+            }
+        t = threading.Thread(
+            target=_run_background_process,
+            args=(proc_id, command, parsed_cmd, first_cmd, resolved_cwd, timeout),
+            daemon=True,
+        )
+        with _state_lock:
+            BACKGROUND_PROCESSES[proc_id]["thread"] = t
+        t.start()
+        Logger.info(f"Background process started: id={proc_id}, command={command}")
+        return {
+            "status": "success",
+            "tool": "run_shell_command",
+            "command": command,
+            "result": {
+                "background_id": proc_id,
+                "message": f"Process started in background with id {proc_id}"
+            }
+        }
+
+    # Foreground execution
+    try:
+        result = _execute_subprocess(command, parsed_cmd, first_cmd, resolved_cwd, timeout)
+        return {
+            "status": "success",
+            "tool": "run_shell_command",
+            "command": command,
+            "result": {
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "returncode": result.returncode,
+            }
+        }
+    except subprocess.TimeoutExpired as e:
+        Logger.warn(f"Tool 'run_shell_command' timed out after {timeout}s: command={command}")
+        stdout = e.stdout.decode() if isinstance(e.stdout, (bytes, bytearray)) else (e.stdout or '')
+        stderr = e.stderr.decode() if isinstance(e.stderr, (bytes, bytearray)) else (e.stderr or '')
+        return {
+            "status": "success",
+            "tool": "run_shell_command",
+            "result": {
+                "stdout": stdout,
+                "stderr": stderr,
+                "returncode": -1,
+            }
+        }
+
+
+def _handle_list_background_processes() -> dict:
+    """Handle the list_background_processes tool with thread-safe state access."""
+    processes = []
+
+    # 1. Include tracked background processes (under lock)
+    with _state_lock:
+        tracked_count = len(BACKGROUND_PROCESSES)
+        for proc_id, proc_info in BACKGROUND_PROCESSES.items():
+            thread = proc_info.get("thread")
+            actual_status = proc_info["status"]
+            if thread is not None:
+                if thread.is_alive():
+                    actual_status = "running"
+                elif actual_status == "running":
+                    actual_status = "completed"
+            processes.append({
+                "id": proc_id,
+                "command": proc_info["command"],
+                "status": actual_status,
+                "source": "tracked"
+            })
+
+    # 2. Query actual running system processes via PowerShell
+    try:
+        ps_result = subprocess.run(
+            ["powershell", "-Command",
+             "Get-Process | Where-Object {$_.MainWindowTitle -ne '' -or $_.ProcessName -match 'python|node|java|dotnet|code'} | Select-Object Id, ProcessName, CPU, WorkingSet64 | ConvertTo-Json -Compress"],
+            capture_output=True, text=True, timeout=10,
+            cwd=CURRENT_PATH
+        )
+        if ps_result.returncode == 0 and ps_result.stdout.strip():
+            try:
+                os_procs = json.loads(ps_result.stdout)
+                if isinstance(os_procs, dict):
+                    os_procs = [os_procs]
+                for p in os_procs[:50]:
+                    processes.append({
+                        "pid": p.get("Id"),
+                        "name": p.get("ProcessName", "unknown"),
+                        "cpu": p.get("CPU"),
+                        "memory_mb": round(p.get("WorkingSet64", 0) / (1024 * 1024), 1) if p.get("WorkingSet64") else None,
+                        "source": "system"
+                    })
+            except (json.JSONDecodeError, TypeError):
+                pass
+    except Exception as e:
+        Logger.warn(f"Failed to query system processes: {e}")
+
+    Logger.info(f"list_background_processes called: {len(processes)} total ({tracked_count} tracked)")
+    return {
+        "status": "success",
+        "tool": "list_background_processes",
+        "result": {
+            "processes": processes,
+            "tracked_count": tracked_count,
+            "total_count": len(processes)
+        }
+    }
+
+
+def _handle_read_background_output(arguments: dict) -> dict:
+    """Handle the read_background_output tool with validation and thread-safe access."""
+    proc_id = arguments.get('id')
+    if not proc_id:
+        return {
+            "status": "error",
+            "tool": "read_background_output",
+            "result": {"error_msg": "Missing 'id' argument"}
+        }
+    with _state_lock:
+        if proc_id not in BACKGROUND_PROCESSES:
+            return {
+                "status": "error",
+                "tool": "read_background_output",
+                "result": {"error_msg": f"Process {proc_id} not found"}
+            }
+        proc_info = BACKGROUND_PROCESSES[proc_id]
+        return {
+            "status": "success",
+            "tool": "read_background_output",
+            "result": {
+                "output": proc_info["output"],
+                "status": proc_info["status"]
+            }
+        }
 
 def set_working_directory(path):
     """Update the global working directory for tool operations."""
@@ -586,439 +831,7 @@ EXPECTED_TOOLS=[
 ]
 
 
-def parse_json_block(s: str) -> str:
-    """Extract content between ```json and ```, removing markers and surrounding chars."""
-    start = s.find('```json')
-    if start == -1:
-        return s
-    content_start = start + 7
-    end = s.rfind('```', content_start)
-    if end == -1:
-        return s[content_start:].strip()
-    return s[content_start:end].strip()
 
-def parse_stream(response) -> Generator[dict, None, None]:
-    response_id_sent = False
-    last_summary_title = None
-    
-    response_id=None
-    errorScanned=False
-
-    
-    reasoningFound=False
-    chat_id=None
-    keep_alive_count=0
-
-    for line in response.iter_lines(decode_unicode=True):
-        if not line:
-            continue
-
-        if response_id and chat_id:
-            LOG_FILE = _BASE / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
-            LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with LOG_FILE.open('a',encoding="utf-8") as file:
-                file.write(str(line)+"\n")
-
-        if errorScanned==False:
-            try:
-                errorObj = json.loads(line)
-                if errorObj!=None and errorObj.get("success") == False:
-                    data=errorObj.get("data")
-                    if data.get("code")=="RateLimited":
-                        template=str(data.get("template"))
-                        num=str(data.get("num"))
-
-                        value=template.replace('''{{num}}''',num)
-
-                        yield {
-                            "type":"error",
-                            "code":data.get("code"),
-                            "value":value
-                        }
-
-                    yield {
-                        "type":"error",
-                        "code":data.get("code"),
-                        "value":data.get("details")
-                    }
-                    
-                    break
-
-                
-                
-            except json.JSONDecodeError:
-                errorScanned=True
-
-        if not line.startswith("data: "):
-            continue
-
-        payload = line[6:].strip()
-
-        if payload == "[DONE]":
-            break
-
-        try:
-            event = json.loads(payload)
-        except json.JSONDecodeError:
-            continue
-
-        if event.get("error"):
-            data=event.get("error")
-            yield {
-                "type":"error",
-                "code":data.get("code"),
-                "value":data.get("details")
-            }
-            break
-
-        # Check for keep_alive response.info events and track count
-        resp_info = event.get("response.info")
-        if resp_info and isinstance(resp_info, dict) and resp_info.get("action") == "keep_alive":
-
-            yield {
-                "type": "warnning",
-                "code": "Timeout",
-                "value": f"Stream timeout: received {keep_alive_count+1} keep_alive signals without progress"
-            }
-
-            keep_alive_count += 1
-            if keep_alive_count >= 5:
-                yield {
-                    "type": "error",
-                    "code": "Timeout",
-                    "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
-                }
-                break
-            continue
-
-        if not response_id_sent:
-            response_id = event.get("response.created").get("response_id")
-            chat_id=event.get('response.created').get("chat_id")
-            if response_id and chat_id:
-                response_id_sent = True
-                LOG_FILE = _BASE / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
-                LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-                with LOG_FILE.open('a',encoding="utf-8") as file:
-                    file.write(str(line)+"\n")
-                yield {
-                    "type": "response_id",
-                    "value": response_id,
-                }
-                
-        if response_id!=event.get('response_id'):
-            continue
-
-        usage=event.get('usage')
-
-        if usage!=None:
-            if usage.get("total_tokens")!=None:
-                yield{
-                    'type':'tokens',
-                    'value':int(usage.get("total_tokens"))
-                }
-
-        cos=event.get("choices", [])
-
-        if reasoningFound==False and len(cos)>0:
-            choc=cos[0]
-            cont=choc['delta']['content']
-
-            if 'reason' in cont:
-                reasoningFound=True
-                yield {
-                    "type": "reasoning",
-                    "value": None,
-                }
-        
-        fExit=False
-        for choice in event.get("choices", []):
-            delta = choice.get("delta", {})
-            phase = delta.get("phase")
-
-            status=delta.get("status")
-            role=delta.get('role')
-
-            if phase=="answer" and status=="finished" and role=="assistant":
-                yield {
-                    "type": "finished",
-                    
-                }
-                fExit=True
-                break
-
-            if delta.get('role')=='function':
-                yield {
-                    "type": "function",
-                    "name": delta.get("name"),
-                }
-                fExit=True
-                break
-                
-
-            if phase == "thinking_summary":
-                titles = (
-                    delta.get("extra", {})
-                    .get("summary_title", {})
-                    .get("content", [])
-                )
-
-                if titles:
-                    title = titles[-1]
-
-                    if title != last_summary_title:
-                        last_summary_title = title
-                        yield {
-                            "type": "summary_title",
-                            "value": title,
-                        }
-
-            elif phase == "answer":
-
-                if delta.get("role") == "function":
-                    yield {
-                        "type": "function",
-                        "name": delta.get("name", ""),
-                    }
-                    fExit=True
-                    break
-                    
-
-                yield {
-                    "type": "answer_chunk",
-                    "value": delta.get("content", ""),
-                }
-        if fExit:
-            break
-    response.close()
-    yield {
-        "type":"closed",
-        
-    }
-
-
-def parse_answer(events):
-    """
-    Convert streamed answer chunks into structured events.
-    
-    Yields events incrementally:
-    - status: as soon as the status string value is fully received.
-    - action: as soon as EACH individual action object is fully received.
-    - final: when the entire outer JSON object is complete.
-    """
-
-    collecting = False
-    outer_brace_depth = 0
-    in_string = False
-    escape = False
-
-    json_buffer = ""
-
-    # State machine for tracking keys and arrays
-    current_string = ""
-    last_string = None
-    current_key = None
-    in_actions_array = False
-
-    # State machine for tracking individual action objects
-    in_action_object = False
-    action_brace_depth = 0
-    action_buffer = ""
-
-    status_sent = False
-    reasoning_sent=False
-    actions_sent = set()
-
-    for event in events:
-        # Pass through function calls immediately
-        if event["type"] == "function" or event['type']=="error" or event['type']=="closed":
-            yield event
-            return
-
-
-        # Pass through everything except answer chunks
-        if event["type"] != "answer_chunk":
-            yield event
-            continue
-
-        chunk = event["value"]
-
-        for ch in chunk:
-            # 1. Ignore everything until the first JSON object starts
-            if not collecting:
-                if ch == "{":
-                    collecting = True
-                    outer_brace_depth = 1
-                    json_buffer = "{"
-                continue
-
-            # Add to the main buffer (for the final fallback parse)
-            json_buffer += ch
-
-            # Add to the action buffer if we are inside an action object
-            if in_action_object:
-                action_buffer += ch
-
-            # 2. Handle escaping inside strings
-            if escape:
-                escape = False
-                continue
-
-            if ch == "\\":
-                escape = True
-                continue
-
-            # 3. Handle string state
-            if ch == '"':
-                if in_string:
-                    in_string = False
-                    last_string = current_string
-                    current_string = ""
-
-                    # Yield status immediately when its string value is complete
-                    if current_key == "status" and not status_sent:
-                        status_sent = True
-                        yield {
-                            "type": "status",
-                            "value": last_string,
-                        }
-                        current_key = None
-
-                    elif current_key == "reasoning" and not reasoning_sent:
-                        reasoning_sent = True
-                        yield {
-                            "type": "reasoning",
-                            "value": last_string,
-                        }
-                        current_key = None
-
-                else:
-                    in_string = True
-                    current_string = ""
-                continue
-
-            if in_string:
-                current_string += ch
-                continue
-
-            # 4. Outside string logic: track keys and arrays
-            if ch == ':':
-                current_key = last_string
-                last_string = None
-            elif ch in ',}]':
-                last_string = None
-
-            if ch == '[':
-                if current_key == "actions":
-                    in_actions_array = True
-                    current_key = None
-            elif ch == ']':
-                if in_actions_array:
-                    in_actions_array = False
-
-            # 5. Track braces for outer JSON and inner action objects
-            if ch == '{':
-                if in_actions_array and not in_action_object:
-                    # Starting a new action object
-                    in_action_object = True
-                    action_brace_depth = 1
-                    action_buffer = "{"  # <--- FIX: Initialize buffer with the opening brace
-                else:
-                    # Nested brace
-                    if in_action_object:
-                        action_brace_depth += 1
-                    else:
-                        outer_brace_depth += 1
-
-            elif ch == '}':
-                if in_action_object:
-                    action_brace_depth -= 1
-
-                    # Action object is fully complete!
-                    if action_brace_depth == 0:
-                        try:
-                            obj = json.loads(action_buffer)
-                            action_id = obj.get("id")
-
-                            # Yield the action individually right now
-                            if action_id and action_id not in actions_sent:
-                                actions_sent.add(action_id)
-                                yield {
-                                    "type": "action",
-                                    "value": obj,
-                                }
-                        except json.JSONDecodeError as e:
-                            # Fallback warning if parsing fails
-                            print(f"[!] Failed to parse action JSON: {e}")
-
-                        # Reset action state for the next action in the array
-                        in_action_object = False
-                        action_buffer = ""
-                else:
-                    outer_brace_depth -= 1
-
-            # 6. Entire outer JSON object received
-            if collecting and outer_brace_depth == 0 and not in_action_object:
-                try:
-                    obj = json.loads(json_buffer)
-                except json.JSONDecodeError as e:
-                    print(f"[!] Failed to parse final JSON: {e}")
-                    collecting = False
-                    json_buffer = ""
-                    continue
-
-                # Fallback for status if it wasn't caught as a string
-                if not status_sent and "status" in obj:
-                    status_sent = True
-                    yield {
-                        "type": "status",
-                        "value": obj["status"],
-                    }
-
-                if not reasoning_sent and "reasoning" in obj:
-                    reasoning_sent = True
-                    yield {
-                        "type": "reasoning",
-                        "value": obj["reasoning"],
-                    }
-
-                # Fallback for any actions that might have been missed
-                for action in obj.get("actions", []):
-                    action_id = action.get("id")
-                    if action_id and action_id not in actions_sent:
-                        actions_sent.add(action_id)
-                        yield {
-                            "type": "action",
-                            "value": action,
-                        }
-
-                # Yield the final complete object
-                yield {
-                    "type": "final",
-                    "value": obj,
-                }
-
-                # Reset ALL state for potential subsequent JSON objects in the stream
-                collecting = False
-                json_buffer = ""
-                outer_brace_depth = 0
-                in_string = False
-                escape = False
-                current_string = ""
-                last_string = None
-                current_key = None
-                in_actions_array = False
-                in_action_object = False
-                action_brace_depth = 0
-                action_buffer = ""
-                status_sent = False
-                reasoning_sent = False
-                actions_sent = set()
-
-def stream_events(response):
-    """
-    High-level generator used by the application.
-    """
-    yield from parse_answer(parse_stream(response))
 
 # ---------------------------------------------------------------------------
 # Tool execution
@@ -1073,114 +886,7 @@ def execute_tool(name: str, arguments: dict):
     
     try:
         if name == "run_shell_command":
-            
-            try:
-                command=arguments['command']
-                if 'timeout' in arguments:
-                    timeout=int(arguments['timeout'])
-                else:
-                    timeout=None
-                
-                if 'cwd' in arguments:
-                    cwd=arguments['cwd']
-
-                else:
-                    cwd="."
-                
-                # Check if this should be a background process BEFORE executing
-                is_background = arguments.get('background', False)
-                if is_background:
-                    proc_id = str(uuid.uuid4())[:8]
-                    BACKGROUND_PROCESSES[proc_id] = {
-                        "command": command,
-                        "status": "running",
-                        "output": "",
-                        "thread": None
-                    }
-                    def run_bg(pid, cmd, work_dir, tout):
-                        try:
-                            parsed = shlex.split(cmd, posix=True)
-                            first_cmd = parsed[0]
-                            if _which_cached(first_cmd):
-                                bg_result = subprocess.run(
-                                    parsed,
-                                    capture_output=True, text=True, timeout=tout,
-                                    cwd=work_dir
-                                )
-                            else:
-                                bg_result = subprocess.run(
-                                    ["powershell", "-Command", cmd],
-                                    capture_output=True, text=True, timeout=tout,
-                                    cwd=work_dir
-                                )
-                            BACKGROUND_PROCESSES[pid]["output"] = bg_result.stdout + bg_result.stderr
-                            BACKGROUND_PROCESSES[pid]["status"] = "completed"
-                        except subprocess.TimeoutExpired:
-                            BACKGROUND_PROCESSES[pid]["output"] = f"Process timed out after {tout}s"
-                            BACKGROUND_PROCESSES[pid]["status"] = "timeout"
-                        except Exception as ex:
-                            BACKGROUND_PROCESSES[pid]["output"] = str(ex)
-                            BACKGROUND_PROCESSES[pid]["status"] = "failed"
-                    t = threading.Thread(target=run_bg, args=(proc_id, command, os.path.join(CURRENT_PATH, cwd), timeout), daemon=True)
-                    BACKGROUND_PROCESSES[proc_id]["thread"] = t
-                    t.start()
-                    Logger.info(f"Background process started: id={proc_id}, command={command}")
-                    return {
-                        "status": "success",
-                        "tool": "run_shell_command",
-                        "command": command,
-                        "result": {
-                            "background_id": proc_id,
-                            "message": f"Process started in background with id {proc_id}"
-                        }
-                    }
-                
-                # Parse command once and cache the which() lookup
-                parsed_cmd = shlex.split(command, posix=True)
-                first = parsed_cmd[0]
-                resolved_cwd = os.path.join(CURRENT_PATH, cwd)
-
-                if _which_cached(first):
-                    # External executable - reuse parsed command
-                    result = subprocess.run(
-                        parsed_cmd,
-                        capture_output=True,
-                        text=True,
-                        timeout=timeout,
-                        cwd=resolved_cwd
-                    )
-                else:
-                    # Otherwise, execute through PowerShell
-                    result = subprocess.run(
-                        ["powershell", "-Command", command],
-                        capture_output=True,
-                        text=True,
-                        timeout=timeout,
-                        cwd=resolved_cwd
-                    )
-
-                return {
-                    "status": "success",
-                    "tool": "run_shell_command",
-                    "command":arguments['command'],
-                    "result":{
-                        "stdout": result.stdout,
-                        "stderr": result.stderr,
-                        "returncode": result.returncode,
-                    }
-                }
-            
-
-            except subprocess.TimeoutExpired as e:
-                Logger.warn(f"Tool 'run_shell_command' timed out after {timeout}s: command={arguments['command']}")
-                return {
-                    "status": "success",
-                    "tool": "run_shell_command",
-                    "result": {
-                        "stdout": e.stdout,
-                        "stderr": e.stderr
-                    },
-                }
+            return _handle_shell_command(arguments)
             
         elif name=="current_path":
             return {
@@ -1309,81 +1015,10 @@ def execute_tool(name: str, arguments: dict):
                 }
 
         elif name=="list_background_processes":
-            # Also query actual OS processes to supplement tracked background tasks
-            processes = []
-            
-            # 1. Include tracked background processes from this session
-            for proc_id, proc_info in BACKGROUND_PROCESSES.items():
-                thread = proc_info.get("thread")
-                actual_status = proc_info["status"]
-                if thread is not None and thread.is_alive():
-                    actual_status = "running"
-                elif thread is not None and not thread.is_alive() and actual_status == "running":
-                    actual_status = "completed"
-                processes.append({
-                    "id": proc_id,
-                    "command": proc_info["command"],
-                    "status": actual_status,
-                    "source": "tracked"
-                })
-            
-            # 2. Query actual running system processes via PowerShell
-            try:
-                ps_result = subprocess.run(
-                    ["powershell", "-Command",
-                     "Get-Process | Where-Object {$_.MainWindowTitle -ne '' -or $_.ProcessName -match 'python|node|java|dotnet|code'} | Select-Object Id, ProcessName, CPU, WorkingSet64 | ConvertTo-Json -Compress"],
-                    capture_output=True, text=True, timeout=10,
-                    cwd=CURRENT_PATH
-                )
-                if ps_result.returncode == 0 and ps_result.stdout.strip():
-                    import json as _json
-                    try:
-                        os_procs = _json.loads(ps_result.stdout)
-                        if isinstance(os_procs, dict):
-                            os_procs = [os_procs]
-                        for p in os_procs[:50]:  # Limit to 50 entries
-                            processes.append({
-                                "pid": p.get("Id"),
-                                "name": p.get("ProcessName", "unknown"),
-                                "cpu": p.get("CPU"),
-                                "memory_mb": round(p.get("WorkingSet64", 0) / (1024 * 1024), 1) if p.get("WorkingSet64") else None,
-                                "source": "system"
-                            })
-                    except (_json.JSONDecodeError, TypeError):
-                        pass
-            except Exception as e:
-                Logger.warn(f"Failed to query system processes: {e}")
-            
-            Logger.info(f"list_background_processes called: {len(processes)} total ({len(BACKGROUND_PROCESSES)} tracked)")
-            return {
-                "status": "success",
-                "tool": "list_background_processes",
-                "result": {
-                    "processes": processes,
-                    "tracked_count": len(BACKGROUND_PROCESSES),
-                    "total_count": len(processes)
-                }
-            }
+            return _handle_list_background_processes()
 
         elif name=="read_background_output":
-            proc_id = arguments.get('id')
-            if proc_id not in BACKGROUND_PROCESSES:
-                return {
-                    "status": "error",
-                    "tool": "read_background_output",
-                    "result": {
-                        "error_msg": f"Process {proc_id} not found"
-                    }
-                }
-            proc_info = BACKGROUND_PROCESSES[proc_id]
-            return {
-                "status": "success",
-                "tool": "read_background_output",
-                "result": {
-                    "output": proc_info["output"],
-                    "status": proc_info["status"]
-                }
-            }
+            return _handle_read_background_output(arguments)
 
         elif name=="enter_plan_mode":
             global PLAN_MODE_ENABLED
