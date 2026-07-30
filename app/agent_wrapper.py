@@ -339,7 +339,6 @@ class AgentWrapper:
                             continue
                     elif evt_type == 'function':
                         # self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
-                        self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                         break
                     
@@ -454,8 +453,8 @@ class AgentWrapper:
                 # self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
                 # self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                 self.parent_message_id=self.previous_message_id
-                if json.dumps(EXPECTED_TOOLS) not in prompt:
-                    prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
+                # if json.dumps(EXPECTED_TOOLS) not in prompt:
+                prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
 
     
