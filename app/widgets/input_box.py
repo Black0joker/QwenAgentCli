@@ -5,7 +5,6 @@ from textual.message import Message
 from typing import Any, cast
 
 from app.widgets.suggestions import SuggestionsList
-from app.agent.logger import Logger
 
 def _list_directory(dir_path: str, workspace: str) -> list[dict]:
     """List direct children (files and subdirectories) of dir_path.
@@ -15,9 +14,6 @@ def _list_directory(dir_path: str, workspace: str) -> list[dict]:
     Skips hidden entries (starting with '.') and __pycache__.
     """
     try:
-        if not os.path.isdir(dir_path):
-            Logger.error(f"_list_directory: dir_path does not exist or is not a directory: {dir_path}")
-            return []
         subdirs = []
         files = []
         with os.scandir(dir_path) as it:
@@ -32,8 +28,7 @@ def _list_directory(dir_path: str, workspace: str) -> list[dict]:
         subdirs.sort(key=lambda x: x['name'].lower())
         files.sort(key=lambda x: x['name'].lower())
         return subdirs + files
-    except (OSError, PermissionError) as e:
-        Logger.error(f"_list_directory error: {e}")
+    except (OSError, PermissionError):
         return []
 
 class InputBox(Input):
@@ -66,17 +61,14 @@ class InputBox(Input):
 
     def watch_value(self, old_value: str, new_value: str) -> None:
         """Textual reactive watcher - called whenever self.value changes."""
-        Logger.info(f"InputBox.watch_value: old='{old_value}' new='{new_value}'")
         if "@" in new_value:
-            Logger.info("InputBox.watch_value: @ detected, calling _check_at_mention")
             self._check_at_mention(new_value)
         else:
             try:
                 suggestions = self.app.query_one("#suggestions", SuggestionsList)
-                Logger.info(f"InputBox.watch_value: found suggestions, hiding")
                 suggestions.hide()
-            except Exception as e:
-                Logger.info(f"InputBox.watch_value: query_one failed: {e}")
+            except Exception:
+                pass
         self._emit_text_changed()
 
     def on_key(self, event: events.Key) -> None:
@@ -164,17 +156,13 @@ class InputBox(Input):
         partial's parent directory filtered by the partial's basename prefix.
         This enables directory-style browsing via successive selections.
         """
-        Logger.info(f"InputBox._check_at_mention called with text='{text}'")
         suggestions = None
         try:
             suggestions = self.app.query_one("#suggestions", SuggestionsList)
-            Logger.info(f"InputBox._check_at_mention: query_one succeeded, suggestions={suggestions}, type={type(suggestions)}, bool={bool(suggestions)}")
-        except Exception as e:
-            Logger.info(f"InputBox._check_at_mention: query_one failed: {e}")
+        except Exception:
+            pass
         if suggestions is None:
-            Logger.info("InputBox._check_at_mention: suggestions is None after lookup")
             return
-        Logger.info(f"InputBox._check_at_mention: suggestions widget found, is_visible={suggestions.is_visible}")
         
         # Find the last @ symbol position
         at_pos = text.rfind("@")
@@ -198,7 +186,6 @@ class InputBox(Input):
             if partial == "":
                 # Just @ typed: list direct children of the workspace (current path)
                 entries = _list_directory(workspace, workspace)
-                Logger.info(f"_check_at_mention: workspace={workspace}, found {len(entries)} entries")
             elif partial.endswith("/"):
                 # e.g., @folder/ - list direct children of that subdirectory
                 target = os.path.normpath(os.path.join(workspace, partial))
