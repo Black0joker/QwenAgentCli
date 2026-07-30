@@ -42,7 +42,7 @@ class AgentWrapper:
         # Token tracking: accumulated total across all loop iterations
         self.total_tokens = 0
         # Mode tracking: "normal" or "thinking"
-        self.mode = "normal"
+        self.mode = "thinking"
         self.model="qwen3.7-max"
         # Pending file attachments (list of file.json-style dicts)
         self.pending_files = []
@@ -234,7 +234,7 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
-                    response.close()
+                    
                     Logger.warn("It's ended")
                     Logger.warn(str(lastEvent))
                     queue.put_nowait({'type': 'end_s'})
@@ -259,7 +259,6 @@ class AgentWrapper:
                     evt_type = event.get('type')
 
                     if evt_type=="finished":
-                        response.close()
                         self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                         break

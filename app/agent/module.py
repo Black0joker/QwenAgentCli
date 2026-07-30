@@ -642,7 +642,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
                         "value":data.get("details")
                     }
                     
-                    return
+                    break
 
                 
                 
@@ -669,7 +669,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 "code":data.get("code"),
                 "value":data.get("details")
             }
-            return
+            break
 
         # Check for keep_alive response.info events and track count
         resp_info = event.get("response.info")
@@ -688,7 +688,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
                     "code": "Timeout",
                     "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
                 }
-                return
+                break
             continue
 
         if not response_id_sent:
@@ -730,9 +730,8 @@ def parse_stream(response) -> Generator[dict, None, None]:
                     "value": None,
                 }
         
-
+        fExit=False
         for choice in event.get("choices", []):
-            
             delta = choice.get("delta", {})
             phase = delta.get("phase")
 
@@ -740,19 +739,20 @@ def parse_stream(response) -> Generator[dict, None, None]:
             role=delta.get('role')
 
             if phase=="answer" and status=="finished" and role=="assistant":
-                response.close()
                 yield {
                     "type": "finished",
                     
                 }
-                return
+                fExit=True
+                break
 
             if delta.get('role')=='function':
                 yield {
                     "type": "function",
                     "name": delta.get("name"),
                 }
-                return
+                fExit=True
+                break
                 
 
             if phase == "thinking_summary":
@@ -779,14 +779,22 @@ def parse_stream(response) -> Generator[dict, None, None]:
                         "type": "function",
                         "name": delta.get("name", ""),
                     }
-                    return
+                    fExit=True
+                    break
                     
 
                 yield {
                     "type": "answer_chunk",
                     "value": delta.get("content", ""),
                 }
-    
+        if fExit:
+            break
+    response.close()
+    yield {
+        "type":"closed",
+        
+    }
+
 
 def parse_answer(events):
     """
@@ -822,13 +830,10 @@ def parse_answer(events):
 
     for event in events:
         # Pass through function calls immediately
-        if event["type"] == "function":
+        if event["type"] == "function" or event['type']=="error" or event['type']=="closed":
             yield event
             return
 
-        if event['type']=="error":
-            yield event
-            return
 
         # Pass through everything except answer chunks
         if event["type"] != "answer_chunk":
