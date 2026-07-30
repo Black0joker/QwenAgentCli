@@ -15,6 +15,7 @@ QuenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **System Prompt Customization**: Update the agent's system prompt from `system_quen.md` via `/update_system_prompt`.
 - **Background Process Support**: Run long-running shell commands in the background and retrieve their output; also lists active system processes.
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
+- **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace. The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
 - **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
 - **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory using `os.path.commonpath`.
 - **Syntax Highlighting**: VSCode Dark+ themed code display using Pygments and Rich.
@@ -128,6 +129,16 @@ Run the application:
 ```bash
 python main.py
 ```
+
+### File Selection with @ Mentions
+
+You can quickly reference files in your workspace using the `@` symbol followed by the filename:
+
+```
+read @module.py @config.json
+```
+
+The input box provides autocomplete suggestions as you type `@` followed by characters, making it easy to select files without typing full paths. The agent will automatically read the referenced files and can work with their contents.
 
 ### Keyboard Shortcuts
 
