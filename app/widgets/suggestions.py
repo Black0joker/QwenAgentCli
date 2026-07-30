@@ -4,6 +4,7 @@ from textual.message import Message
 from typing import Union
 
 from app.command_defs import Command
+from app.agent.logger import Logger
 
 class CommandListItem(ListItem):
     """Custom ListItem for displaying a command with name and description."""
@@ -76,11 +77,16 @@ class SuggestionsList(ListView):
         self._highlighted_index = 0
 
     def show(self) -> None:
+        Logger.info("SuggestionsList.show() called")
         self.add_class("visible")
+        self.styles.display = "block"
         self.refresh()
+        Logger.info(f"SuggestionsList.show(): display={self.styles.display}, has visible class={self.has_class('visible')}")
 
     def hide(self) -> None:
+        Logger.info("SuggestionsList.hide() called")
         self.remove_class("visible")
+        self.styles.display = "none"
         self.refresh()
 
     def update_items(self, items: list[Union[Command, dict]]) -> None:
@@ -89,30 +95,37 @@ class SuggestionsList(ListView):
         Args:
             items: List of Command objects or dicts with 'name' and 'is_dir' keys.
         """
+        Logger.info(f"SuggestionsList.update_items called with {len(items)} items")
         self.clear()
         self._items = items
         if not items:
+            Logger.info("SuggestionsList.update_items: no items, hiding")
             self.hide()
             return
         
         # Check if items are Commands or file entries
         if items and isinstance(items[0], Command):
+            Logger.info("SuggestionsList.update_items: rendering Command items")
             max_name_len = max(len(cmd.name) for cmd in items) if items else 15
             for cmd in items:
                 self.append(CommandListItem(cmd, max_name_len))
         else:
             # File/folder items
+            Logger.info(f"SuggestionsList.update_items: rendering {len(items)} File items")
             for item in items:
                 self.append(FileListItem(item['name'], item.get('is_dir', False)))
         
         self._highlighted_index = 0
+        Logger.info(f"SuggestionsList.update_items: appended {len(self.children)} children, scheduling highlight")
         # Use call_after_refresh to ensure children are mounted before highlighting
         self.call_after_refresh(self._apply_initial_highlight)
 
     def _apply_initial_highlight(self) -> None:
         """Apply highlight to first item after widgets are mounted."""
+        Logger.info(f"SuggestionsList._apply_initial_highlight: children count = {len(self.children)}")
         self._highlight_item(0)
         self.show()
+        Logger.info(f"SuggestionsList._apply_initial_highlight: show() called, visible={self.is_visible}")
 
     def _highlight_item(self, index: int) -> None:
         """Highlight the item at the given index (0-based)."""

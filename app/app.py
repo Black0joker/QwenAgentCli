@@ -203,6 +203,7 @@ class MainApp(App):
 
     def on_input_box_text_changed(self, event: InputBox.TextChanged) -> None:
         text = event.text
+        Logger.info(f"MainApp.on_input_box_text_changed: text='{text}'")
         if text.startswith("/"):
             # Don't show suggestions if command is fully typed (exact match) or has args being typed
             parts = text.split()
