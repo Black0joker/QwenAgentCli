@@ -1,6 +1,6 @@
-# QuenAgent
+# QwenAgent
 
-QuenAgent is a terminal-based UI application for interacting with the Qwen AI chat API. Built with [Textual](https://github.com/Textualize/textual), it provides an autonomous software engineering agent interface directly in your terminal, supporting streaming responses, tool execution, chat management, permission controls, and dual operating modes.
+QwenAgent is a terminal-based UI application for interacting with the Qwen AI chat API. Built with [Textual](https://github.com/Textualize/textual), it provides an autonomous software engineering agent interface directly in your terminal, supporting streaming responses, tool execution, chat management, permission controls, and dual operating modes.
 
 ## Features
 
@@ -12,7 +12,7 @@ QuenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
 - **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats except the current one.
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
-- **System Prompt Customization**: Update the agent's system prompt from `system_quen.md` via `/update_system_prompt`.
+- **System Prompt Customization**: Update the agent's system prompt from `system_qwen.md` via `/update_system_prompt`.
 - **Background Process Support**: Run long-running shell commands in the background and retrieve their output; also lists active system processes.
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
 - **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace. The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
@@ -26,13 +26,13 @@ QuenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 ## Project Structure
 
 ```
-QuenAgentCli/
+QwenAgentCli/
 ├── main.py                 # Application entry point
 ├── test.py                 # Test/example script for stream parsing
 ├── README.md               # Project documentation
 ├── request.md              # Reference HTTP request/response samples
-├── system_quen.md          # System prompt for the agent
-├── QuenAgent.spec          # PyInstaller spec for building executable
+├── system_qwen.md          # System prompt for the agent
+├── QwenAgent.spec          # PyInstaller spec for building executable
 ├── cert.pem                # SSL certificate (optional, e.g. Charles Proxy)
 ├── build/                  # PyInstaller build output (gitignored)
 ├── dist/                   # PyInstaller distribution output (gitignored)
@@ -48,7 +48,7 @@ QuenAgentCli/
     ├── agent_wrapper.py    # Agent wrapper bridging UI and client (async)
     ├── command_defs.py     # Slash command definitions
     ├── agent/
-    │   ├── module.py       # QuenClient, tool execution, stream parsing
+    │   ├── module.py       # QwenClient, tool execution, stream parsing
     │   ├── configData.py   # Headers, cookie load/save utilities
     │   ├── image_upload.py # Remote image upload client
     │   └── logger.py       # Logging utilities (console + file + structured)
@@ -123,7 +123,7 @@ You can update the token at runtime using the `/change_token <token>` command.
 
 ### System Prompt
 
-Edit `system_quen.md` to customize the agent's behavior, then apply it with `/update_system_prompt`. This updates both the personalization instruction and disables built-in server-side tools to avoid conflicts.
+Edit `system_qwen.md` to customize the agent's behavior, then apply it with `/update_system_prompt`. This updates both the personalization instruction and disables built-in server-side tools to avoid conflicts.
 
 ### Model Selection
 
@@ -179,7 +179,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/permission` | Toggle permission mode between auto and read-only |
 | `/change_token <token>` | Update authentication token and recreate client |
 | `/me` | Display current user info (id, name, email) |
-| `/update_system_prompt` | Update system prompt from `system_quen.md` |
+| `/update_system_prompt` | Update system prompt from `system_qwen.md` |
 | `/remove_chat <id\|number>` | Remove a specific chat by ID or index |
 | `/remove_chats` | Remove all chats except the current one |
 | `/mode` | Toggle mode between normal and thinking |
@@ -219,13 +219,13 @@ Toggle with `Ctrl+Q` or `/permission`.
 
 ## Building
 
-A PyInstaller spec file (`QuenAgent.spec`) is included for building a standalone executable:
+A PyInstaller spec file (`QwenAgent.spec`) is included for building a standalone executable:
 
 ```bash
-pyinstaller QuenAgent.spec
+pyinstaller QwenAgent.spec
 ```
 
-The resulting executable will be named `QuenAgent` and includes `system_quen.md` as bundled data. Config and logs are stored relative to the executable location when running as a bundle.
+The resulting executable will be named `QwenAgent` and includes `system_qwen.md` as bundled data. Config and logs are stored relative to the executable location when running as a bundle.
 
 ## Security
 
@@ -240,7 +240,7 @@ The resulting executable will be named `QuenAgent` and includes `system_quen.md`
 - **Incremental JSON Parsing**: Streamed agent responses are parsed incrementally to emit status, actions, and final results as soon as they are complete, without waiting for the full response.
 - **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis.
 - **State Management**: `AppState` tracks model, workspace, branch, and settings independently from the agent lifecycle.
-- **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QuenClient` selects the first token on instantiation.
+- **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QwenClient` selects the first token on instantiation.
 - **Automatic Rate-Limit Recovery**: On `RateLimited` errors, the agent wrapper automatically migrates chat history to the next token and resumes the session — no user intervention required.
 
 ## License

@@ -1,4 +1,5 @@
 {
-  "qwen-theme": "dark",
-  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImQ5NDdlZGQ5LWY3M2MtNDhiMC1hYjE5LWQ4NDQwNmFkZmVhYSIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzg1MjU5NjcwLCJleHAiOjE3ODc4NTE2NzB9.R2JbHyiTKwHLrxfjHGdbrAoba8SaN74Xohksq7TdWSY"
+  "tokens":[
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjEyOTMwZDM3LTAyMDQtNDMwMi1hNWZiLWMxOTA2MTg5Y2EzNSIsImxhc3RfcGFzc3dvcmRfY2hhbmdlIjoxNzg1NDMyMjIzLCJleHAiOjE3ODgwMjQyMjN9.6pdg51OGSiPjIZ0XsZ7oj1i2zSPxmF8PzG9CtZwG77M"
+  ]
 }

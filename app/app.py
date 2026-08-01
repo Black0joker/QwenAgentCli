@@ -137,7 +137,7 @@ class MainApp(App):
             yield CustomFooter(id="footer")
 
     def on_mount(self) -> None:
-        self._update_window_title("QuenAgent")
+        self._update_window_title("QwenAgent")
         self.state.set_workspace(os.getcwd())
         self.state.model="qwen3.7-max"
         conversation = self.query_one("#conversation")
@@ -308,7 +308,7 @@ class MainApp(App):
 
     def _update_window_title(self, status_text: str) -> None:
         """Update the Windows terminal tab/window title with current status."""
-        base_title = "QuenAgent"
+        base_title = "QwenAgent"
         if status_text == "Ready":
             title = base_title
         else:
@@ -1072,7 +1072,7 @@ class MainApp(App):
             self.set_status_with_input("Ready")
 
     def handle_update_system_prompt_command(self, conversation) -> None:
-        """Handle the /update_system_prompt command to update system prompt from system_quen.md."""
+        """Handle the /update_system_prompt command to update system prompt from system_qwen.md."""
         if self.agent is None or self.agent.client is None:
             conversation.write("Agent not initialized.")
             self.set_status_with_input("Ready")
@@ -1089,11 +1089,11 @@ class MainApp(App):
         asyncio.create_task(self._update_system_prompt_async(conversation))
 
     async def _update_system_prompt_async(self, conversation) -> None:
-        """Async worker to read system_quen.md and update system prompt."""
+        """Async worker to read system_qwen.md and update system prompt."""
         try:
-            # Read system_quen.md content
+            # Read system_qwen.md content
             import os
-            system_prompt_path = os.path.join(Path(__file__).parent.parent, "system_quen.md")
+            system_prompt_path = os.path.join(Path(__file__).parent.parent, "system_qwen.md")
             with open(system_prompt_path, 'r', encoding='utf-8') as f:
                 instruction = f.read()
 
@@ -1107,7 +1107,7 @@ class MainApp(App):
             )
             self._display_update_system_prompt_result(conversation, result)
         except FileNotFoundError:
-            self._display_update_system_prompt_error(conversation, f"{system_prompt_path} system_quen.md not found")
+            self._display_update_system_prompt_error(conversation, f"{system_prompt_path} system_qwen.md not found")
         except Exception as e:
             self._display_update_system_prompt_error(conversation, str(e))
 

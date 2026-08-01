@@ -349,7 +349,7 @@ def get_working_directory():
     """Get the current working directory for tool operations."""
     return CURRENT_PATH
 
-class QuenClient:
+class QwenClient:
     """Client for interacting with the DeepSeek chat API."""
     
     # Headers as class constant
@@ -794,15 +794,15 @@ def replace_code(file_path, old_code, new_code):
     return True
 
 
-def load_system_prompt(path: str = "system_quen.md") -> str:
+def load_system_prompt(path: str = "system_qwen.md") -> str:
     """Loads the system prompt from the specified file."""
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
 
 
-def create_client(mode="normal", model="qwen3.7-max") -> QuenClient:
-    """Creates and configures a QuenClient using cookies from JSON and constant headers."""
-    return QuenClient(model=model, mode=mode)
+def create_client(mode="normal", model="qwen3.7-max") -> QwenClient:
+    """Creates and configures a QwenClient using cookies from JSON and constant headers."""
+    return QwenClient(model=model, mode=mode)
 
 
 EXPECTED_TOOLS=[
