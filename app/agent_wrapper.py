@@ -234,9 +234,9 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
-                    
-                    Logger.warn("It's ended")
-                    Logger.warn(str(lastEvent))
+                    if lastEvent.get("type")!="closed":
+                        Logger.warn("It's ended")
+                        Logger.warn(str(lastEvent))
                     queue.put_nowait({'type': 'end_s'})
             
             import threading as _threading
