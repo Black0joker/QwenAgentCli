@@ -31,6 +31,7 @@ COMMANDS = [
     Command("/remove_chats", "Remove all chats except the current one"),
     Command("/mode", "Toggle mode between normal and thinking"),
     Command("/download_history", "Download current chat messages to [chat_id]_messages.json"),
+    Command("/download_all_chats", "Download all chats with full history to all_chats.json"),
     Command("/current_chat", "Display current chat ID, parent message ID, and title"),
     Command("/upload_chat", "Upload a chat from a JSON file (e.g., /upload_chat path/to/file.json)", requires_arguments=True),
     Command("/attach", "Attach an image to the next message (e.g., /attach path/to/image.png)", requires_arguments=True),

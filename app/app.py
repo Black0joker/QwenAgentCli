@@ -426,6 +426,8 @@ class MainApp(App):
             self.handle_mode_command(conversation)
         elif cmd == "download_history":
             self.handle_download_history_command(conversation)
+        elif cmd == "download_all_chats":
+            self.handle_download_all_chats_command(conversation)
         elif cmd == "current_chat":
             self.handle_current_chat_command(conversation)
         elif cmd == "upload_chat":
@@ -1395,6 +1397,47 @@ class MainApp(App):
     def _display_download_history_error(self, conversation, error_msg: str) -> None:
         """Display download history error."""
         conversation.write(f"[red]Error downloading history: {error_msg}[/red]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def handle_download_all_chats_command(self, conversation) -> None:
+        """Handle the /download_all_chats command to download all chats with full history."""
+        if self.agent is None or self.agent.client is None:
+            conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        # Set status to Loading while downloading
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Downloading all chats...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._download_all_chats_async(conversation))
+
+    async def _download_all_chats_async(self, conversation) -> None:
+        """Async worker to fetch and save all chats with full history."""
+        try:
+            all_chats_data = await asyncio.to_thread(self.agent.client.fetch_all_chats)
+            file_path = "all_chats.json"
+            with open(file_path, 'w', encoding='utf-8') as f:
+                json.dump(all_chats_data, f, indent=2, ensure_ascii=False)
+            chats = all_chats_data.get("data", [])
+            self._display_download_all_chats_result(conversation, file_path, len(chats))
+        except Exception as e:
+            self._display_download_all_chats_error(conversation, str(e))
+
+    def _display_download_all_chats_result(self, conversation, file_path: str, count: int) -> None:
+        """Display download all chats result in the UI thread."""
+        conversation.write(f"[green]Downloaded {count} chat(s) with full history to {file_path}[/green]")
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
+
+    def _display_download_all_chats_error(self, conversation, error_msg: str) -> None:
+        """Display download all chats error."""
+        conversation.write(f"[red]Error downloading all chats: {error_msg}[/red]")
         self._reset_loading_status()
         self.query_one("#input_box").focus()
 

@@ -421,6 +421,49 @@ class QuenClient:
         Logger.success(f"Fetched {len(chats)} chat sessions.")
         return chats
 
+    def fetch_all_chats(self):
+        """Fetches all chat sessions with full history and messages in a single request.
+
+        Calls the /api/v2/chats/all endpoint which returns every chat belonging to the
+        authenticated user, including the complete message history (both user and assistant
+        messages, content_list, feature_config, usage stats, etc.) embedded in each chat
+        object.  Unlike `fetch_chats`, this endpoint is not paginated and returns the full
+        dataset in one response.
+
+        Returns:
+            dict: The full JSON response payload from the server, containing:
+                - success (bool): Whether the request succeeded
+                - request_id (str): Server-side request identifier
+                - data (list[dict]): List of chat objects, each containing:
+                    - id (str): Chat UUID
+                    - user_id (str): Owner UUID
+                    - title (str): Chat title
+                    - chat (dict): Full chat payload with 'history', 'models', 'messages'
+                    - updated_at / created_at (int): Unix timestamps
+                    - archived, pinned (bool)
+                    - currentId, currentResponseIds, chat_type, etc.
+
+        Raises:
+            requests.exceptions.RequestException: On network or HTTP errors.
+        """
+        Logger.info("Fetching all chats with full history...")
+        response = self._request(
+            "GET",
+            "https://chat.qwen.ai/api/v2/chats/all",
+        )
+        data = response.json()
+        if not data.get("success", False):
+            Logger.error(f"fetch_all_chats returned unsuccessful response: {data}")
+            raise RuntimeError(
+                f"Server returned success=false for /api/v2/chats/all: {data}"
+            )
+        chats = data.get("data", [])
+        Logger.success(
+            f"Fetched {len(chats)} chat(s) with full history "
+            f"(request_id={data.get('request_id', 'n/a')})."
+        )
+        return data
+
     def get_chat_parent_Id(self, chat_session_id):
         """Gets the history messages for a given chat session."""
         Logger.info(f"Fetching chat history for session: {chat_session_id}")
