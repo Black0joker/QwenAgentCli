@@ -13,7 +13,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Generator, Dict, Any, Optional
 import requests
-from app.agent.configData import HEADERS, load_cookies, save_cookies
+from app.agent.configData import HEADERS, load_cookies, save_cookies, build_cookies_with_active_token
 from app.agent.logger import Logger
 
 # Global working directory that can be updated dynamically
@@ -363,8 +363,10 @@ class QuenClient:
         # if os.path.exists(cert_path):
         #     self.session.verify = cert_path
         
-        # Load cookies from JSON file
-        self._cookies = load_cookies()
+        # Load cookies from JSON file and build session cookies with the active (first) token.
+        # The on-disk format uses a 'tokens' list (multi-token rotation); the session itself
+        # uses a single 'token' field set to the active (first) token in the list.
+        self._cookies = build_cookies_with_active_token()
         self.session.cookies.update(self._cookies)
         self.session.headers.update(self.HEADERS)
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
@@ -516,14 +518,37 @@ class QuenClient:
         Logger.success(f"Deleted chat session: {chat_session_id}")
         return data
 
-    def upload_chat(self, file_path: str) -> dict:
-        """Upload a chat from a JSON file to the server."""
-        Logger.info(f"Uploading chat from: {file_path}")
-        file_name = os.path.basename(file_path)
-        with open(file_path, 'rb') as f:
-            files = {
-                'file': (file_name, f, 'application/json')
-            }
+    def upload_chat(self, file_or_data) -> dict:
+        """Upload a chat to the server.
+
+        Accepts either:
+            - file_or_data (str): Path to a JSON file on disk (legacy behavior).
+            - file_or_data (dict): In-memory JSON payload (e.g. the full response from
+              fetch_all_chats).  The dict is serialized to bytes in memory and uploaded
+              without touching the filesystem.
+
+        Raises:
+            FileNotFoundError: If a path is provided and the file does not exist.
+            requests.exceptions.RequestException: On network or HTTP errors.
+        """
+        import io
+
+        if isinstance(file_or_data, dict):
+            Logger.info("Uploading chat from in-memory JSON data...")
+            json_bytes = json.dumps(file_or_data, ensure_ascii=False).encode('utf-8')
+            file_obj = io.BytesIO(json_bytes)
+            file_name = 'upload.json'
+            files = {'file': (file_name, file_obj, 'application/json')}
+            owns_file = True
+        else:
+            file_path = file_or_data
+            Logger.info(f"Uploading chat from: {file_path}")
+            file_name = os.path.basename(file_path)
+            file_obj = open(file_path, 'rb')
+            files = {'file': (file_name, file_obj, 'application/json')}
+            owns_file = True
+
+        try:
             # Set Content-Type to None to override the session-level default
             # and let requests auto-set the multipart/form-data boundary
             headers = {'Content-Type': None}
@@ -533,6 +558,10 @@ class QuenClient:
                 headers=headers,
             )
             response.raise_for_status()
+        finally:
+            if owns_file:
+                file_obj.close()
+
         data = response.json()
         Logger.success(f"Chat uploaded: {data}")
         return data

@@ -2,6 +2,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Optional
 
 # Cookie JSON file path
 # When running as a PyInstaller bundle, use the exe's directory for writable config.
@@ -58,6 +59,70 @@ def save_cookies(cookies_dict: dict) -> bool:
         return True
     except IOError:
         return False
+
+
+def get_active_token() -> Optional[str]:
+    """Get the first active token from cookies.
+
+    Supports both the new 'tokens' list structure and the legacy 'token' field.
+    Returns None if no token is available.
+    """
+    cookies = load_cookies()
+    tokens = cookies.get('tokens')
+    if isinstance(tokens, list) and tokens:
+        return tokens[0]
+    # Fallback to legacy 'token' field
+    legacy = cookies.get('token')
+    if legacy:
+        return legacy
+    return None
+
+
+def remove_first_token() -> bool:
+    """Remove the first (active) token from the tokens list and save cookies.
+
+    Returns True if a token was removed and saved, False otherwise.
+    Also strips any legacy 'token' field to enforce the new structure.
+    """
+    cookies = load_cookies()
+    tokens = cookies.get('tokens', [])
+    if isinstance(tokens, list) and tokens:
+        tokens.pop(0)
+        cookies['tokens'] = tokens
+        # Drop legacy 'token' field if present
+        cookies.pop('token', None)
+        return save_cookies(cookies)
+    # Fallback: if legacy 'token' exists, remove it
+    if 'token' in cookies:
+        cookies.pop('token', None)
+        return save_cookies(cookies)
+    return False
+
+
+def get_token_count() -> int:
+    """Get the number of available tokens."""
+    cookies = load_cookies()
+    tokens = cookies.get('tokens', [])
+    if isinstance(tokens, list):
+        return len(tokens)
+    if cookies.get('token'):
+        return 1
+    return 0
+
+
+def build_cookies_with_active_token() -> dict:
+    """Build a cookies dict with the active (first) token set as the 'token' field.
+
+    The session uses the single 'token' key for the active JWT, while the 'tokens'
+    list is preserved on disk but excluded from the outgoing session cookies.
+    """
+    cookies = load_cookies()
+    active = get_active_token()
+    result = {k: v for k, v in cookies.items() if k not in ('tokens', 'token')}
+    if active:
+        result['qwen-theme'] = "dark"
+        result['token'] = active
+    return result
 
 
 # Load cookies from JSON file (fallback to empty dict)

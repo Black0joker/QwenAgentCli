@@ -246,6 +246,7 @@ class AgentWrapper:
             action_received = False
             timeout_retry = False
             quota_retry = False
+            rate_limited_retry = False
             while True:
                 event = await queue.get()
                 if event.get("type") and event.get("type")=="end_s":
@@ -326,7 +327,15 @@ class AgentWrapper:
                         if code == 'Bad_Request':
                             continue
                         elif code == 'RateLimited':
-                            return
+                            Logger.warn(f"Rate limited on current token. Rotating to next token and migrating chats...")
+                            self._call_callback('on_error_display', "Rate limited. Migrating chats to next token...")
+                            try:
+                                self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
+                                self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
+                            except Exception as stop_err:
+                                Logger.error(f"Failed to stop prompt on RateLimited: {stop_err}")
+                            rate_limited_retry = True
+                            break
                         else:
                             return
                     elif evt_type=="warnning":
@@ -441,6 +450,73 @@ class AgentWrapper:
                     
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
+
+            if rate_limited_retry:
+                from app.agent.configData import remove_first_token, get_token_count
+                current_count = get_token_count()
+                if current_count <= 1:
+                    Logger.error("RateLimited but no additional tokens available.")
+                    self._call_callback('on_error', "Rate limited and no additional tokens available.")
+                    return
+
+                # Step 1: Download all chats from the current (rate-limited) account
+                all_chats_data = None
+                try:
+                    all_chats_data = await asyncio.to_thread(self.client.fetch_all_chats)
+                    Logger.info(f"Downloaded {len(all_chats_data.get('data', []))} chat(s) from rate-limited account.")
+                except Exception as fetch_err:
+                    Logger.error(f"Failed to download all chats before token rotation: {fetch_err}")
+                    Logger.error(traceback.format_exc())
+                    self._call_callback('on_error', f"Failed to download chats before token rotation: {fetch_err}")
+                    return
+
+                # Step 2: Remove the rate-limited (first) token from cookies.json
+                if not remove_first_token():
+                    Logger.error("Failed to remove first token from cookies.json.")
+                    self._call_callback('on_error', "Failed to remove rate-limited token.")
+                    return
+
+                # Step 3 & 4: Recreate client - this auto-selects the new first token
+                self.client = create_client(mode=self.mode, model=self.model)
+                Logger.info("Client recreated with next available token.")
+
+                # Step 5: Upload all chats to the new account (in-memory upload)
+                try:
+                    upload_result = await asyncio.to_thread(self.client.upload_chat, all_chats_data)
+                    Logger.info(f"Uploaded chats to new account: {upload_result}")
+                    self._call_callback('on_error_display', f"Migrated {len(all_chats_data.get('data', []))} chat(s) to new account.")
+                except Exception as upload_err:
+                    Logger.error(f"Failed to upload chats to new account: {upload_err}")
+                    Logger.error(traceback.format_exc())
+                    self._call_callback('on_error_display', f"Warning: failed to migrate chats: {upload_err}")
+
+                # Step 6: Fetch chats from the new account and select the first one
+                try:
+                    new_chats = await asyncio.to_thread(self.client.fetch_chats)
+                    if new_chats and len(new_chats) > 0:
+                        first_chat = new_chats[0]
+                        self.session_id = first_chat.get('id')
+                        self.parent_message_id = await asyncio.to_thread(self.client.get_chat_parent_Id, self.session_id)
+                        self.previous_message_id = self.parent_message_id
+                        Logger.info(f"Selected first chat from new account: session_id={self.session_id}, parent_id={self.parent_message_id}")
+                        self._call_callback('on_error_display', f"Resuming with chat: {self.session_id}")
+                    else:
+                        Logger.warn("No chats found in new account after upload. Starting fresh session.")
+                        self.session_id = None
+                        self.parent_message_id = None
+                        self.previous_message_id = None
+                except Exception as fetch_err:
+                    Logger.error(f"Failed to fetch chats from new account: {fetch_err}")
+                    Logger.error(traceback.format_exc())
+                    self._call_callback('on_error_display', f"Warning: failed to fetch chats: {fetch_err}")
+                    self.session_id = None
+                    self.parent_message_id = None
+                    self.previous_message_id = None
+
+                self._call_callback('on_error_display', "Token rotated. Retrying with new account...")
+                await asyncio.sleep(2)
+                # Step 7: Retry the prompt on the new account
+                continue
 
             if timeout_retry or quota_retry:
                 # Resend the same prompt with the restored previous parent_message_id

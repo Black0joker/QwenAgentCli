@@ -95,14 +95,29 @@ pip install textual requests pygments
 
 ### Authentication
 
-The application requires valid Qwen chat cookies stored in `config/cookies.json`. At minimum, a `token` field is required:
+The application requires valid Qwen chat cookies stored in `config/cookies.json`. The recommended format uses a `tokens` list to support **multi-token rotation** (automatic failover on rate limits):
 
 ```json
 {
   "qwen-theme": "dark",
-  "token": "your-jwt-token-here"
+  "tokens": [
+    "your-first-jwt-token",
+    "your-second-jwt-token",
+    "your-third-jwt-token"
+  ]
 }
 ```
+
+- The **first token** in the list is always the active one used by the client.
+- When a `RateLimited` response is received, the application automatically:
+  1. Downloads all chats from the rate-limited account via `/api/v2/chats/all`.
+  2. Removes the rate-limited token from `cookies.json`.
+  3. Recreates the client with the next token in the list.
+  4. Uploads the downloaded chats to the new account (in-memory, no filesystem I/O).
+  5. Fetches chats on the new account, selects the first one, and resumes the session with its parent message ID.
+  6. Retries the last prompt on the new account.
+
+The legacy single-token format (`"token": "..."`) is still supported as a fallback and will be transparently migrated to the `tokens` list when you run `/change_token <token>`.
 
 You can update the token at runtime using the `/change_token <token>` command.
 
@@ -169,6 +184,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/remove_chats` | Remove all chats except the current one |
 | `/mode` | Toggle mode between normal and thinking |
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
+| `/download_all_chats` | Download all chats with full history to `all_chats.json` |
 | `/current_chat` | Display current chat ID, parent message ID, and title |
 | `/upload_chat <path>` | Upload a chat from a JSON file (e.g., `/upload_chat path/to/file.json`) |
 | `/attach <path>` | Attach an image to the next message (e.g., `/attach path/to/image.png`) |
@@ -224,6 +240,8 @@ The resulting executable will be named `QuenAgent` and includes `system_quen.md`
 - **Incremental JSON Parsing**: Streamed agent responses are parsed incrementally to emit status, actions, and final results as soon as they are complete, without waiting for the full response.
 - **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis.
 - **State Management**: `AppState` tracks model, workspace, branch, and settings independently from the agent lifecycle.
+- **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QuenClient` selects the first token on instantiation.
+- **Automatic Rate-Limit Recovery**: On `RateLimited` errors, the agent wrapper automatically migrates chat history to the next token and resumes the session — no user intervention required.
 
 ## License
 

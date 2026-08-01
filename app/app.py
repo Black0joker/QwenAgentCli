@@ -1036,17 +1036,22 @@ class MainApp(App):
         self.query_one("#input_box").focus()
 
     def handle_change_token_command(self, conversation, token: str) -> None:
-        """Handle the /change_token command to update token in cookies and recreate client."""
+        """Handle the /change_token command to update token in cookies and recreate client.
+
+        The new cookie format uses a 'tokens' list (for multi-token rotation) instead of a
+        single 'token' field.  This handler sets the provided token as the sole active
+        token while preserving all other cookie fields (e.g. qwen-theme).
+        """
         try:
-            # Construct cookies dict with required structure
-            cookies = {
-                "qwen-theme": "dark",
-                "token": token
-            }
+            # Preserve existing cookie fields (qwen-theme, etc.) but switch to tokens list
+            from app.agent.configData import load_cookies
+            existing = load_cookies()
+            cookies = {k: v for k, v in existing.items() if k not in ('token', 'tokens')}
+            cookies['tokens'] = [token]
 
             # Save cookies to JSON file
             if save_cookies(cookies):
-                conversation.write("Token saved to cookies.json")
+                conversation.write("Token saved to cookies.json (tokens list updated)")
             else:
                 conversation.write("Failed to save cookies to file.")
                 self.set_status_with_input("Ready")
