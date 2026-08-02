@@ -171,6 +171,9 @@ def _handle_shell_command(arguments: dict):
                 "tool": "run_shell_command",
                 "result": {"error_msg": f"Invalid timeout value: {timeout!r}"}
             }
+    else:
+        timeout = 1800
+    
 
     cwd = arguments.get('cwd', '.')
     resolved_cwd = _resolve_cwd(cwd)
@@ -251,10 +254,11 @@ def _handle_shell_command(arguments: dict):
 def _handle_list_background_processes() -> dict:
     """Handle the list_background_processes tool with thread-safe state access."""
     processes = []
+    threads_to_join = []
 
     # 1. Include tracked background processes (under lock)
     with _state_lock:
-        tracked_count = len(BACKGROUND_PROCESSES)
+        completed_ids = []
         for proc_id, proc_info in BACKGROUND_PROCESSES.items():
             thread = proc_info.get("thread")
             actual_status = proc_info["status"]
@@ -263,14 +267,29 @@ def _handle_list_background_processes() -> dict:
                     actual_status = "running"
                 elif actual_status == "running":
                     actual_status = "completed"
-            processes.append({
-                "id": proc_id,
-                "command": proc_info["command"],
-                "status": actual_status,
-                "source": "tracked"
-            })
+                    BACKGROUND_PROCESSES[proc_id]["status"] = "completed"
 
-    
+            if actual_status == "completed":
+                completed_ids.append(proc_id)
+                if thread is not None:
+                    threads_to_join.append(thread)
+            else:
+                processes.append({
+                    "id": proc_id,
+                    "command": proc_info["command"],
+                    "status": actual_status,
+                    "source": "tracked"
+                })
+
+        # Remove completed processes from tracking
+        for proc_id in completed_ids:
+            del BACKGROUND_PROCESSES[proc_id]
+
+        tracked_count = len(BACKGROUND_PROCESSES)
+
+    # Join completed threads outside the lock
+    for t in threads_to_join:
+        t.join(timeout=1)
 
     Logger.info(f"list_background_processes called: {len(processes)} total ({tracked_count} tracked)")
     return {
