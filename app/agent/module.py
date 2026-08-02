@@ -270,31 +270,7 @@ def _handle_list_background_processes() -> dict:
                 "source": "tracked"
             })
 
-    # 2. Query actual running system processes via PowerShell
-    try:
-        ps_result = subprocess.run(
-            ["powershell", "-Command",
-             "Get-Process | Where-Object {$_.MainWindowTitle -ne '' -or $_.ProcessName -match 'python|node|java|dotnet|code'} | Select-Object Id, ProcessName, CPU, WorkingSet64 | ConvertTo-Json -Compress"],
-            capture_output=True, text=True, timeout=10,
-            cwd=CURRENT_PATH
-        )
-        if ps_result.returncode == 0 and ps_result.stdout.strip():
-            try:
-                os_procs = json.loads(ps_result.stdout)
-                if isinstance(os_procs, dict):
-                    os_procs = [os_procs]
-                for p in os_procs[:50]:
-                    processes.append({
-                        "pid": p.get("Id"),
-                        "name": p.get("ProcessName", "unknown"),
-                        "cpu": p.get("CPU"),
-                        "memory_mb": round(p.get("WorkingSet64", 0) / (1024 * 1024), 1) if p.get("WorkingSet64") else None,
-                        "source": "system"
-                    })
-            except (json.JSONDecodeError, TypeError):
-                pass
-    except Exception as e:
-        Logger.warn(f"Failed to query system processes: {e}")
+    
 
     Logger.info(f"list_background_processes called: {len(processes)} total ({tracked_count} tracked)")
     return {
@@ -303,7 +279,6 @@ def _handle_list_background_processes() -> dict:
         "result": {
             "processes": processes,
             "tracked_count": tracked_count,
-            "total_count": len(processes)
         }
     }
 

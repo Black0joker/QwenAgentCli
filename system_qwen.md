@@ -129,9 +129,9 @@ Execute PowerShell commands (e.g., run tests, run linters, build code, check git
 - Note: Set background=true to run asynchronously. Use list_background_processes to check status and read_background_output to get output.
 
 ### list_background_processes
-List currently running processes. Returns both tracked background tasks AND active system processes.
+Returns tracked background tasks 
 - Args: `{}`
-- Result: `{"processes": [{"id": "string", "command": "string", "status": "string", "source": "tracked"}, {"pid": "integer", "name": "string", "cpu": "number", "memory_mb": "number", "source": "system"}], "tracked_count": "integer", "total_count": "integer"}`
+- Result: `{"processes": [{"id": "string", "command": "string", "status": "string", "source": "tracked"}], "tracked_count": "integer"}`
 
 ### read_background_output
 Read output from a long-running background task.
