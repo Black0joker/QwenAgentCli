@@ -252,16 +252,21 @@ def _handle_shell_command(arguments: dict):
 
 
 def _handle_list_background_processes() -> dict:
-    """Handle the list_background_processes tool with thread-safe state access."""
+    """Handle the list_background_processes tool with thread-safe state access.
+    
+    Returns completed processes on first request, then removes them from
+    tracking and joins (closes) their threads after returning.
+    """
     processes = []
     threads_to_join = []
 
-    # 1. Include tracked background processes (under lock)
     with _state_lock:
         completed_ids = []
-        for proc_id, proc_info in BACKGROUND_PROCESSES.items():
+        for proc_id, proc_info in list(BACKGROUND_PROCESSES.items()):
             thread = proc_info.get("thread")
             actual_status = proc_info["status"]
+            
+            # Refresh status from thread state
             if thread is not None:
                 if thread.is_alive():
                     actual_status = "running"
@@ -269,25 +274,27 @@ def _handle_list_background_processes() -> dict:
                     actual_status = "completed"
                     BACKGROUND_PROCESSES[proc_id]["status"] = "completed"
 
+            # Include in the response (so the user sees it on first request)
+            processes.append({
+                "id": proc_id,
+                "command": proc_info["command"],
+                "status": actual_status,
+                "source": "tracked"
+            })
+
+            # If completed, mark for cleanup AFTER the response is built
             if actual_status == "completed":
                 completed_ids.append(proc_id)
                 if thread is not None:
                     threads_to_join.append(thread)
-            else:
-                processes.append({
-                    "id": proc_id,
-                    "command": proc_info["command"],
-                    "status": actual_status,
-                    "source": "tracked"
-                })
 
-        # Remove completed processes from tracking
+        # Remove completed processes from tracking (after including them in response)
         for proc_id in completed_ids:
             del BACKGROUND_PROCESSES[proc_id]
 
         tracked_count = len(BACKGROUND_PROCESSES)
 
-    # Join completed threads outside the lock
+    # Join (close) completed threads outside the lock
     for t in threads_to_join:
         t.join(timeout=1)
 
@@ -303,7 +310,11 @@ def _handle_list_background_processes() -> dict:
 
 
 def _handle_read_background_output(arguments: dict) -> dict:
-    """Handle the read_background_output tool with validation and thread-safe access."""
+    """Handle the read_background_output tool with validation and thread-safe access.
+    
+    Returns the completed process output on first read, then removes it from
+    tracking and joins (closes) its thread after returning.
+    """
     proc_id = arguments.get('id')
     if not proc_id:
         return {
@@ -311,6 +322,9 @@ def _handle_read_background_output(arguments: dict) -> dict:
             "tool": "read_background_output",
             "result": {"error_msg": "Missing 'id' argument"}
         }
+    
+    thread_to_join = None
+    
     with _state_lock:
         if proc_id not in BACKGROUND_PROCESSES:
             return {
@@ -318,15 +332,39 @@ def _handle_read_background_output(arguments: dict) -> dict:
                 "tool": "read_background_output",
                 "result": {"error_msg": f"Process {proc_id} not found"}
             }
+        
         proc_info = BACKGROUND_PROCESSES[proc_id]
-        return {
+        
+        # Refresh status from thread state if needed
+        thread = proc_info.get("thread")
+        actual_status = proc_info["status"]
+        if thread is not None:
+            if thread.is_alive():
+                actual_status = "running"
+            elif actual_status == "running":
+                actual_status = "completed"
+        
+        # Build the result FIRST (so the user receives the data)
+        result = {
             "status": "success",
             "tool": "read_background_output",
             "result": {
                 "output": proc_info["output"],
-                "status": proc_info["status"]
+                "status": actual_status
             }
         }
+        
+        # If completed, remove from tracking and schedule thread join AFTER returning
+        if actual_status == "completed":
+            if thread is not None:
+                thread_to_join = thread
+            del BACKGROUND_PROCESSES[proc_id]
+    
+    # Join (close) the thread outside the lock
+    if thread_to_join is not None:
+        thread_to_join.join(timeout=1)
+    
+    return result
 
 def set_working_directory(path):
     """Update the global working directory for tool operations."""
