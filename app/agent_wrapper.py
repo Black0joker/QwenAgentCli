@@ -463,7 +463,7 @@ class AgentWrapper:
                 all_chats_data = None
                 try:
                     all_chats_data = await asyncio.to_thread(self.client.fetch_all_chats)
-                    Logger.info(f"Downloaded {len(all_chats_data.get('data', []))} chat(s) from rate-limited account.")
+                    Logger.info(f"Downloaded {len(all_chats_data)} chat(s) from rate-limited account.")
                 except Exception as fetch_err:
                     Logger.error(f"Failed to download all chats before token rotation: {fetch_err}")
                     Logger.error(traceback.format_exc())
@@ -482,11 +482,12 @@ class AgentWrapper:
 
                 # Step 5: Upload all chats to the new account (in-memory upload)
                 chat_index=0
+                chat_ids=[chat.get('id') for chat in all_chats_data] if all_chats_data else []
                 try:
                     upload_result = await asyncio.to_thread(self.client.upload_chat, all_chats_data)
                     Logger.info(f"Uploaded chats to new account: {upload_result}")
-                    self._call_callback('on_error_display', f"Migrated {len(all_chats_data.get("data").get('success', []))} chat(s) to new account.")
-                    chat_index=list(all_chats_data.get("data").get('success', [])).index(self.session_id) if self.session_id in all_chats_data.get("data").get('success', []) else 0
+                    self._call_callback('on_error_display', f"Migrated {len(all_chats_data)} chat(s) to new account.")
+                    chat_index=chat_ids.index(self.session_id) if self.session_id in all_chats_data else 0
                     Logger.info(f"Selected chat index after migration: {chat_index}")
                 except Exception as upload_err:
                     Logger.error(f"Failed to upload chats to new account: {upload_err}")
