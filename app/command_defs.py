@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 # Available models that can be cycled through via /model toggle
-AVAILABLE_MODELS = ["qwen3.7-max", "qwen3.7-plus", "qwen3.8-max"]
+AVAILABLE_MODELS = ["qwen3.8-max","qwen3.7-max","qwen3.7-plus" ]
 
 @dataclass
 class Command:

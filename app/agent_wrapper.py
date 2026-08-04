@@ -482,12 +482,17 @@ class AgentWrapper:
 
                 # Step 5: Upload all chats to the new account (in-memory upload)
                 chat_index=0
-                chat_ids=[chat.get('id') for chat in all_chats_data] if all_chats_data else []
+
+                for chat in all_chats_data:
+                    if chat == self.session_id:
+                        chat_index = all_chats_data.index(chat)
+                        Logger.info(f"Found current session_id in downloaded chats at index {chat_index}.")
+                        break
+
                 try:
                     upload_result = await asyncio.to_thread(self.client.upload_chat, all_chats_data)
                     Logger.info(f"Uploaded chats to new account: {upload_result}")
                     self._call_callback('on_error_display', f"Migrated {len(all_chats_data)} chat(s) to new account.")
-                    chat_index=chat_ids.index(self.session_id) if self.session_id in all_chats_data else 0
                     Logger.info(f"Selected chat index after migration: {chat_index}")
                 except Exception as upload_err:
                     Logger.error(f"Failed to upload chats to new account: {upload_err}")
