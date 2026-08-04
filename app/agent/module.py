@@ -387,7 +387,7 @@ class QwenClient:
     # Headers as class constant
     HEADERS = HEADERS
     
-    def __init__(self, model="qwen3.7-max", mode="normal"):
+    def __init__(self, model="qwen3.8-max", mode="normal"):
         self.session = requests.Session()
         
         # Configure SSL certificate verification using cert.pem
@@ -832,7 +832,7 @@ def load_system_prompt(path: str = "system_qwen.md") -> str:
         return f.read()
 
 
-def create_client(mode="normal", model="qwen3.7-max") -> QwenClient:
+def create_client(mode="normal", model="qwen3.8-max") -> QwenClient:
     """Creates and configures a QwenClient using cookies from JSON and constant headers."""
     return QwenClient(model=model, mode=mode)
 
