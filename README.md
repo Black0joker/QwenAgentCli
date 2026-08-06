@@ -6,7 +6,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 
 - **Terminal UI**: Rich terminal interface powered by Textual with custom widgets (header, footer, conversation view, input box, status bar, suggestions, tool permission dialog).
 - **Qwen Chat API Integration**: Communicates with `chat.qwen.ai` API v2 for chat completions, session management, user settings, and personalization.
-- **Dual Operating Modes**: Toggle between `normal` (fast) and `thinking` (deep reasoning with summaries) modes via `/mode` or `Ctrl+T`.
+- **Dual Operating Modes**: Toggle between `normal` (fast) and `thinking` (deep reasoning with summaries, default) modes via `/mode` or `Ctrl+T`.
 - **Streaming Responses**: Real-time streaming of AI responses with thinking summaries, reasoning indicators, token usage tracking, and incremental JSON parsing.
 - **Tool Execution**: Built-in tool system supporting file operations, shell commands, web search (DuckDuckGo fallback), glob/grep search, background processes, plan mode, and more.
 - **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
@@ -15,9 +15,11 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **System Prompt Customization**: Update the agent's system prompt from `system_qwen.md` via `/update_system_prompt`.
 - **Background Process Support**: Run long-running shell commands in the background and retrieve their output; also lists active system processes.
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
-- **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace. The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
+- **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace, with directory-style browsing (selecting a folder appends `/` to navigate into it; hidden entries and `__pycache__` are skipped). The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
 - **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
-- **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory using `os.path.commonpath`.
+- **Resilient Streaming**: Automatic detection and recovery from stream timeouts (`keep_alive` watchdog), quota limits, and transient server errors — the wrapper stops the server-side completion, rolls back to the previous parent message, and retries.
+- **Dynamic Terminal Title**: The terminal window/tab title updates live with the current status (e.g., `QwenAgent - Thinking...`) on Windows.
+- **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory using a fast prefix check backed by `os.path.commonpath`.
 - **Syntax Highlighting**: VSCode Dark+ themed code display using Pygments and Rich.
 - **Async Architecture**: Agent runs as asyncio tasks with threaded stream workers to keep the UI responsive. Network-bound operations (chat creation, chat switching, completion cancellation, history download, etc.) are offloaded to background threads to keep the UI responsive.
 - **Status Bar**: Live status indicator with animated spinner, elapsed-seconds timer, and a comma-formatted token counter (e.g., `· 179,882 tokens`).
@@ -28,7 +30,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 ```
 QwenAgentCli/
 ├── main.py                 # Application entry point
-├── test.py                 # Test/example script for stream parsing
+├── file.py                 # Utility script for parsing chat JSON data
 ├── README.md               # Project documentation
 ├── request.md              # Reference HTTP request/response samples
 ├── system_qwen.md          # System prompt for the agent
@@ -51,7 +53,8 @@ QwenAgentCli/
     │   ├── module.py       # QwenClient, tool execution, stream parsing
     │   ├── configData.py   # Headers, cookie load/save utilities
     │   ├── image_upload.py # Remote image upload client
-    │   └── logger.py       # Logging utilities (console + file + structured)
+    │   ├── logger.py       # Logging utilities (console + file + structured)
+    │   └── parser.py       # Incremental JSON stream parser
     ├── widgets/            # Custom Textual widgets
     │   ├── conversation.py # Conversation display view
     │   ├── footer.py       # Footer bar (model, mode, permission)
@@ -83,6 +86,7 @@ QwenAgentCli/
 - Python 3.10+
 - [Textual](https://github.com/Textualize/textual)
 - [Requests](https://github.com/psf/requests)
+- [Rich](https://github.com/Textualize/rich) (installed with Textual; used for rendering and markup)
 - [Pygments](https://pygments.org/) (for syntax highlighting)
 
 Install dependencies:
@@ -114,7 +118,7 @@ The application requires valid Qwen chat cookies stored in `config/cookies.json`
   2. Removes the rate-limited token from `cookies.json`.
   3. Recreates the client with the next token in the list.
   4. Uploads the downloaded chats to the new account (in-memory, no filesystem I/O).
-  5. Fetches chats on the new account, selects the first one, and resumes the session with its parent message ID.
+  5. Fetches chats on the new account, selects the migrated chat corresponding to the previous session, and resumes with its parent message ID.
   6. Retries the last prompt on the new account.
 
 The legacy single-token format (`"token": "..."`) is still supported as a fallback and will be transparently migrated to the `tokens` list when you run `/change_token <token>`.
@@ -127,15 +131,15 @@ Edit `system_qwen.md` to customize the agent's behavior, then apply it with `/up
 
 ### Model Selection
 
-The default model is `qwen3.7-max`. Change it at runtime with:
+The default model is `qwen3.8-max`. Change it at runtime with:
 
 ```
+/model qwen3.8-max
 /model qwen3.7-max
 /model qwen3.7-plus
-/model qwen3.8-max-preview
 ```
 
-Calling `/model` without arguments cycles through the available models in order.
+Calling `/model` without arguments cycles through the available models in order (`qwen3.8-max` -> `qwen3.7-max` -> `qwen3.7-plus`).
 
 ## Usage
 
@@ -172,7 +176,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/help` | Show available commands |
 | `/new` | Start a new chat session on the server |
 | `/settings` | Display current settings |
-| `/model` | Cycle active model (qwen3.7-max -> qwen3.7-plus -> qwen3.8-max-preview) or set with `/model <name>` |
+| `/model` | Cycle active model (qwen3.8-max -> qwen3.7-max -> qwen3.7-plus) or set with `/model <name>` |
 | `/quit` | Exit the application |
 | `/chats` | List all chats |
 | `/change_chat <id\|number>` | Change to a different chat (use number or ID) |
@@ -207,10 +211,12 @@ The agent can invoke the following tools during conversations:
 - `ask_user` / `user_response` – Interactive user prompts
 - Image upload via remote hosting API for vision attachments
 
+Tool limits: `run_shell_command` defaults to a 1800-second timeout when none is specified, `web_fetch` truncates responses to 10,000 characters, and `grep_search` returns at most 500 matches.
+
 ### Permission Modes
 
 - **Auto** (default): All tools execute without confirmation.
-- **Read-only**: Only read-only tools (`current_path`, `list_directory`, `read_file`) run automatically. Write/execute tools prompt for permission with three options:
+- **Read-only**: Only read-only tools (`current_path`, `list_directory`, `read_file`, `enter_plan_mode`) run automatically. Write/execute tools prompt for permission with three options:
   - **Allow once**: Execute this single invocation.
   - **Allow for session**: Add the tool to the session allow-list.
   - **Deny**: Block execution and report denial to the agent.

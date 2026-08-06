@@ -533,7 +533,7 @@ class AgentWrapper:
                 continue
             
             if not action_received:
-                Logger.warn(f"{self.parent_message_id} - {self.previous_message_id} ==> this message isn't good")
+                Logger.warn(f"{self.parent_message_id} - {self.previous_message_id} ==> this message isn't good\nStatus: {status} - Action Rec: {action_received} - \nPrompt: {prompt}")
                 # self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
                 # self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                 self.parent_message_id=self.previous_message_id
