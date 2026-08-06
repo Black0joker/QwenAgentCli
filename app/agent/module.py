@@ -761,6 +761,11 @@ class QwenClient:
             json=json_data,
             stream=True,
         )
+        content_type = stream.headers.get("Content-Type", "")
+
+        if "application/json" in content_type:
+            data = stream.json()
+            Logger.error(f"send_prompt error: {data}")
         return stream
     
     def Me(self):

@@ -234,10 +234,10 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
-                    if lastEvent.get("type")!="closed":
-                        Logger.warn("It's ended")
-                        Logger.warn(str(lastEvent))
-                    queue.put_nowait({'type': 'end_s'})
+                    # if lastEvent.get("type")!="closed":
+                    Logger.warn("It's ended")
+                    Logger.warn(str(lastEvent))
+                    queue.put_nowait(None)
             
             import threading as _threading
             _stream_thread = _threading.Thread(target=_stream_worker, daemon=True)
@@ -249,13 +249,9 @@ class AgentWrapper:
             rate_limited_retry = False
             while True:
                 event = await queue.get()
-                if event.get("type") and event.get("type")=="end_s":
+                if event is None:
                     _stream_thread.join(timeout=1)
                     break
-
-                if event is None:
-                    Logger.warn("The event is None")
-                    continue
 
                 try:
                     evt_type = event.get('type')
@@ -372,6 +368,7 @@ class AgentWrapper:
                     elif evt_type == 'action':
                         self._call_callback('on_thinking_title', '')
                         action_received = True
+                        Logger.info(f"Action received: {action_received}")
                         action_data = event['value']
                         tool = action_data.get('tool')
                         args = action_data.get('arguments', {})
