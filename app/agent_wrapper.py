@@ -250,6 +250,7 @@ class AgentWrapper:
             while True:
                 event = await queue.get()
                 if event.get("type") and event.get("type")=="end_s":
+                    _stream_thread.join(timeout=1)
                     break
 
                 if event is None:

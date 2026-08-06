@@ -4,7 +4,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 
 ## Features
 
-- **Terminal UI**: Rich terminal interface powered by Textual with custom widgets (header, footer, conversation view, input box, status bar, suggestions, tool permission dialog).
+- **Terminal UI**: Rich terminal interface powered by Textual with custom widgets (header, footer, conversation view, input box, status bar, suggestions, tool permission dialog, gradient logo).
 - **Qwen Chat API Integration**: Communicates with `chat.qwen.ai` API v2 for chat completions, session management, user settings, and personalization.
 - **Dual Operating Modes**: Toggle between `normal` (fast) and `thinking` (deep reasoning with summaries, default) modes via `/mode` or `Ctrl+T`.
 - **Streaming Responses**: Real-time streaming of AI responses with thinking summaries, reasoning indicators, token usage tracking, and incremental JSON parsing.
@@ -13,7 +13,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats except the current one.
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt from `system_qwen.md` via `/update_system_prompt`.
-- **Background Process Support**: Run long-running shell commands in the background and retrieve their output; also lists active system processes.
+- **Background Process Support**: Run long-running shell commands in the background and retrieve their output; completed processes are automatically cleaned up after their output is read.
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
 - **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace, with directory-style browsing (selecting a folder appends `/` to navigate into it; hidden entries and `__pycache__` are skipped). The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
 - **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
@@ -33,9 +33,12 @@ QwenAgentCli/
 ├── file.py                 # Utility script for parsing chat JSON data
 ├── README.md               # Project documentation
 ├── request.md              # Reference HTTP request/response samples
+├── task.md                 # Development task notes
 ├── system_qwen.md          # System prompt for the agent
 ├── QwenAgent.spec          # PyInstaller spec for building executable
 ├── cert.pem                # SSL certificate (optional, e.g. Charles Proxy)
+├── .gitignore              # Git ignore rules
+├── .github/                # GitHub configuration (workflows placeholder)
 ├── build/                  # PyInstaller build output (gitignored)
 ├── dist/                   # PyInstaller distribution output (gitignored)
 ├── config/
@@ -48,35 +51,36 @@ QwenAgentCli/
     ├── __init__.py
     ├── app.py              # MainApp Textual application class
     ├── agent_wrapper.py    # Agent wrapper bridging UI and client (async)
-    ├── command_defs.py     # Slash command definitions
+    ├── command_defs.py     # Slash command definitions and available models
     ├── agent/
     │   ├── module.py       # QwenClient, tool execution, stream parsing
-    │   ├── configData.py   # Headers, cookie load/save utilities
+    │   ├── configData.py   # Headers, cookie load/save, multi-token rotation
     │   ├── image_upload.py # Remote image upload client
     │   ├── logger.py       # Logging utilities (console + file + structured)
     │   └── parser.py       # Incremental JSON stream parser
-    ├── widgets/            # Custom Textual widgets
+    ├── widgets/
+    │   ├── __init__.py
     │   ├── conversation.py # Conversation display view
-    │   ├── footer.py       # Footer bar (model, mode, permission)
+    │   ├── footer.py       # Footer bar (workspace, branch, model, mode, permission)
     │   ├── header.py       # Header widget
     │   ├── input_box.py    # Input box with @ mentions and suggestions
-    │   ├── logo.py         # ASCII logo display
+    │   ├── logo.py         # Gradient ASCII logo display
     │   ├── status.py       # Status bar with timer and token count
     │   ├── suggestions.py  # Command/file suggestion list
     │   └── tool_permission.py # Tool permission dialog widget
-    ├── screens/            # Textual screens
-    │   └── __init__.py
-    ├── layouts/            # Layout components
-    │   └── __init__.py
+    ├── screens/
+    │   └── __init__.py     # Placeholder for future screens
+    ├── layouts/
+    │   └── __init__.py     # Placeholder for future layouts
     ├── state/
     │   ├── __init__.py
-    │   └── app_state.py    # Application state management
-    ├── theme/              # Theme configuration
-    │   └── __init__.py
-    ├── animations/         # UI animations
-    │   └── __init__.py
-    ├── commands/           # Command modules
-    │   └── __init__.py
+    │   └── app_state.py    # Application state management (model, workspace, branch)
+    ├── theme/
+    │   └── __init__.py     # Placeholder for future theme config
+    ├── animations/
+    │   └── __init__.py     # Placeholder for future animations
+    ├── commands/
+    │   └── __init__.py     # Placeholder (commands defined in command_defs.py)
     └── utils/
         └── syntax_highlighter.py  # VSCode-themed syntax highlighting
 ```
@@ -157,7 +161,7 @@ You can quickly reference files in your workspace using the `@` symbol followed 
 read @module.py @config.json
 ```
 
-The input box provides autocomplete suggestions as you type `@` followed by characters, making it easy to select files without typing full paths. The agent will automatically read the referenced files and can work with their contents.
+The input box provides autocomplete suggestions as you type `@` followed by characters, making it easy to select files without typing full paths. Directory-style browsing is supported: selecting a folder appends `/` and shows its contents. The agent will automatically read the referenced files and can work with their contents.
 
 ### Keyboard Shortcuts
 
@@ -243,11 +247,15 @@ The resulting executable will be named `QwenAgent` and includes `system_qwen.md`
 ## Architecture Notes
 
 - **Async Agent Loop**: The agent runs as an `asyncio.Task` with a threaded stream worker to keep the Textual event loop unblocked.
-- **Incremental JSON Parsing**: Streamed agent responses are parsed incrementally to emit status, actions, and final results as soon as they are complete, without waiting for the full response.
-- **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis.
-- **State Management**: `AppState` tracks model, workspace, branch, and settings independently from the agent lifecycle.
+- **Incremental JSON Parsing**: Streamed agent responses are parsed incrementally to emit status, actions, and final results as soon as they are complete, without waiting for the full response. The parser tracks brace depth, string state, and escape sequences character-by-character.
+- **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis. Per-chat stream logs are stored in `logs/logs/{chat_id}/` directories.
+- **State Management**: `AppState` tracks model, workspace, branch, and settings independently from the agent lifecycle. Git branch detection supports both `git` CLI and direct `.git/HEAD` parsing with detached HEAD resolution.
 - **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QwenClient` selects the first token on instantiation.
 - **Automatic Rate-Limit Recovery**: On `RateLimited` errors, the agent wrapper automatically migrates chat history to the next token and resumes the session — no user intervention required.
+- **Stream Resilience**: The parser implements a `keep_alive` watchdog (5 consecutive signals triggers timeout recovery), handles `quota_limit` with automatic retry after 5 seconds, and recovers from `internal_error` and `invalid_input` by rolling back to the previous parent message.
+- **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Completed processes are automatically cleaned up after their output is read, and their threads are joined.
+- **Performance Optimizations**: Cached workspace path resolution, compiled regex patterns for grep (LRU-style cache with 32-entry cap), cached `shutil.which` lookups, and module-level HTML parser class to avoid repeated allocations.
+- **Plan Mode**: When plan mode is enabled via `enter_plan_mode`, a reminder prefix is prepended to all prompts instructing the agent to focus on research and analysis without write operations until plan mode is exited.
 
 ## License
 
