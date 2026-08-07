@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content
 from app.agent.logger import Logger
 from app.agent.parser import stream_events
 
@@ -184,7 +184,8 @@ class AgentWrapper:
                 # Send prompt to API using asyncio.to_thread to avoid blocking
                 if prompt!=initial_prompt:
                     # self._call_callback('on_status', 'Sending Results .....')
-                    pass
+                    Logger.info(f"{prompt}")
+                    
                 else:
                     self._call_callback('on_status', 'running')
                 
@@ -210,6 +211,7 @@ class AgentWrapper:
                     self.parent_message_id,
                     files_to_send,
                 )
+                files_to_send = None  # Reset after sending
                 # self._call_callback('on_status', 'Sent ......')
             except Exception as e:
                 Logger.error(f"Failed to send prompt: {e}")
@@ -234,9 +236,9 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
-                    # if lastEvent.get("type")!="closed":
-                    Logger.warn("It's ended")
-                    Logger.warn(str(lastEvent))
+                    if lastEvent.get("type")!="closed":
+                        Logger.warn("It's ended")
+                        Logger.warn(str(lastEvent))
                     queue.put_nowait(None)
             
             import threading as _threading
@@ -398,7 +400,6 @@ class AgentWrapper:
                             result = await asyncio.to_thread(execute_tool, tool, args)
                             Logger.tool_result(tool, result)
                             results.append(result)
-                            prompt = f"Tool output:\n{json.dumps(results)}"
                         elif tool not in self._get_allowed_tools():
                             self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
                             permission = await self._wait_for_tool_permission()
@@ -414,7 +415,6 @@ class AgentWrapper:
                                 result = await asyncio.to_thread(execute_tool, tool, args)
                                 Logger.tool_result(tool, result)
                                 results.append(result)
-                                prompt = f"Tool output:\n{json.dumps(results)}"
                             elif permission == 'allow_session':
                                 self._add_allowed_tool(tool)
                                 Logger.tool(tool, args)
@@ -422,19 +422,16 @@ class AgentWrapper:
                                 result = await asyncio.to_thread(execute_tool, tool, args)
                                 Logger.tool_result(tool, result)
                                 results.append(result)
-                                prompt = f"Tool output:\n{json.dumps(results)}"
                             elif permission == 'deny':
                                 self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'denied': True})
                                 result = {'error': 'Tool execution denied by user'}
                                 results.append(result)
-                                prompt = f"Tool output:\n{json.dumps(results)}"
                         else:
                             Logger.tool(tool, args)
                             self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                             result = await asyncio.to_thread(execute_tool, tool, args)
                             Logger.tool_result(tool, result)
                             results.append(result)
-                            prompt = f"Tool output:\n{json.dumps(results)}"
                         continue
                     
                     
@@ -448,6 +445,17 @@ class AgentWrapper:
                     
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
+
+            # Upload all collected tool results as a single file
+            if action_received and results:
+                try:
+                    file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.json')
+                    files_to_send = [file_obj]
+                    prompt = "Tools output:"
+                    Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment")
+                except Exception as upload_err:
+                    Logger.warn(f"File upload failed, falling back to text: {upload_err}")
+                    prompt = f"Tools output:\n{json.dumps(results)}"
 
             if rate_limited_retry:
                 from app.agent.configData import remove_first_token, get_token_count
