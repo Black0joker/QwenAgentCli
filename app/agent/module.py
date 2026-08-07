@@ -845,53 +845,77 @@ class QwenClient:
 
     def upload_image(self, file_path: str) -> dict:
         """
-        Upload an image to the external image hosting service and return a
-        file object compatible with the `files` array in send_prompt messages.
-
-        The returned dict follows the structure defined in file.json so it can
-        be embedded directly into the message payload.
+        Upload an image via the OSS file-upload pipeline (STS token) and
+        return a file object compatible with the `files` array in
+        send_prompt messages.  The image is uploaded with filetype='image'
+        so the server treats it as a vision attachment.
 
         Raises:
             FileNotFoundError: If the image file does not exist.
             requests.exceptions.RequestException: On network or HTTP errors.
         """
-        from app.agent.image_upload import ImageUploader
+        if not os.path.isfile(file_path):
+            raise FileNotFoundError(f"Image file not found: {file_path}")
 
-        Logger.info(f"Uploading image for chat: {file_path}")
-        uploader = ImageUploader()
-        result = uploader.upload_image(file_path)
+        filename = os.path.basename(file_path)
+        filesize = os.path.getsize(file_path)
 
-        # Extract fields from the upload service response
-        url = result.get('url', '')
-        filename = result.get('fileName', os.path.basename(file_path))
-        size = int(result.get('sizeBytes', 0))
-        content_type = result.get('contentType', 'image/jpeg')
+        with open(file_path, 'rb') as f:
+            file_data = f.read()
 
-        # Generate unique IDs for this upload
-        file_id = str(uuid.uuid4())
+        # Determine MIME type from file extension
+        _IMAGE_CONTENT_TYPES = {
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.png': 'image/png',
+            '.gif': 'image/gif',
+            '.bmp': 'image/bmp',
+            '.webp': 'image/webp',
+            '.svg': 'image/svg+xml',
+            '.ico': 'image/x-icon',
+            '.tiff': 'image/tiff',
+            '.tif': 'image/tiff',
+        }
+        ext = os.path.splitext(filename)[1].lower()
+        content_type = _IMAGE_CONTENT_TYPES.get(ext, 'image/jpeg')
+
+        Logger.info(f"Uploading image for chat: {file_path} ({filesize} bytes, {content_type})")
+
+        # Get STS token with filetype='image'
+        sts_data = _get_sts_token(filename, filesize, filetype='image')
+
+        # Upload binary data to OSS
+        _upload_to_oss(sts_data, file_data, content_type=content_type)
+
+        # Extract file_id from object_path: {user_id}/{file_id}_{filename}
+        object_path = sts_data['file_path']
+        path_filename = object_path.split('/')[-1]
+        file_id = path_filename.replace(f"_{filename}", "")
+
         item_id = str(uuid.uuid4())
         upload_task_id = str(uuid.uuid4())[:16]
         now_ms = int(time.time() * 1000)
+        url = sts_data.get('file_url', '')
 
         file_obj = {
             "type": "image",
             "file": {
                 "created_at": now_ms,
                 "data": {},
-                "filename": os.path.basename(file_path),
+                "filename": filename,
                 "hash": None,
-                "id": file_id.replace("-", ""),
-                "user_id": "",
+                "id": file_id,
+                "user_id": sts_data.get('user_id', ''),
                 "meta": {
                     "name": filename,
-                    "size": size,
+                    "size": filesize,
                     "content_type": content_type,
                 },
                 "update_at": now_ms,
                 "lastModified": now_ms,
                 "name": filename,
                 "webkitRelativePath": "",
-                "size": size,
+                "size": filesize,
                 "type": content_type,
             },
             "id": file_id,
@@ -901,7 +925,7 @@ class QwenClient:
             "progress": 0,
             "status": "uploaded",
             "greenNet": "success",
-            "size": size,
+            "size": filesize,
             "error": "",
             "itemId": item_id,
             "file_type": content_type,

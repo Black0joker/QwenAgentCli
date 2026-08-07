@@ -489,13 +489,10 @@ class AgentWrapper:
                 Logger.info("Client recreated with next available token.")
 
                 # Step 5: Upload all chats to the new account (in-memory upload)
-                chat_index=0
+                chat_index = all_chats_data.index(self.session_id)
 
-                for chat in all_chats_data:
-                    if chat == self.session_id:
-                        chat_index = all_chats_data.index(chat)
-                        Logger.info(f"Found current session_id in downloaded chats at index {chat_index}.")
-                        break
+                Logger.info(f"Found current session_id in downloaded chats at index {chat_index}.")
+
 
                 try:
                     upload_result = await asyncio.to_thread(self.client.upload_chat, all_chats_data)
