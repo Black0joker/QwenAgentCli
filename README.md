@@ -165,12 +165,12 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 
 ### Keyboard Shortcuts
 
-| Shortcut | Action |
-|----------|--------|
-| `ESC` | Cancel the currently running agent completion (if one is in progress) |
-| `Ctrl+Q` | Toggle permission mode (auto / read-only) |
-| `Ctrl+T` | Toggle mode (normal / thinking) |
-| `Ctrl+E` | Exit application |
+| Shortcut   | Action                                                      |
+|------------|-------------------------------------------------------------|
+| `ESC`      | Cancel the currently running agent completion (if one is in progress) |
+| `Ctrl+Q`   | Toggle permission mode (auto / read-only)                   |
+| `Ctrl+T`   | Toggle mode (normal / thinking)                             |
+| `Ctrl+E`   | Exit application                                            |
 
 ### Slash Commands
 

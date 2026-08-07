@@ -178,6 +178,7 @@ class AgentWrapper:
         """Main agent loop - async version using asyncio for concurrency."""
         prompt = initial_prompt
         files_to_send = None
+        last_tool_file = None  # Track the last uploaded tool output file for retries
         while True:
             try:
                 # await asyncio.sleep(1)
@@ -451,6 +452,7 @@ class AgentWrapper:
                 try:
                     file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.json')
                     files_to_send = [file_obj]
+                    last_tool_file = file_obj  # Save for retry scenarios
                     prompt = "Tools output:"
                     Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment")
                 except Exception as upload_err:
@@ -536,6 +538,10 @@ class AgentWrapper:
             if timeout_retry or quota_retry:
                 # Resend the same prompt with the restored previous parent_message_id
                 Logger.warn(f"timeout : {timeout_retry} ---- quota : {quota_retry}")
+                # If tools were executed previously, resend the tool output file
+                if last_tool_file is not None:
+                    files_to_send = [last_tool_file]
+                    Logger.info("Resending previous tool output file with retry")
                 continue
             
             if not action_received:
