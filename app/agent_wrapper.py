@@ -529,7 +529,9 @@ class AgentWrapper:
                     self.session_id = None
                     self.parent_message_id = None
                     self.previous_message_id = None
-
+                if last_tool_file is not None:
+                    files_to_send = [last_tool_file]
+                    Logger.info("Resending previous tool output file with retry")
                 self._call_callback('on_error_display', "Token rotated. Retrying with new account...")
                 await asyncio.sleep(2)
                 # Step 7: Retry the prompt on the new account
