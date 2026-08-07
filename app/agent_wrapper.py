@@ -549,6 +549,10 @@ class AgentWrapper:
                 # self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
                 # self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                 self.parent_message_id=self.previous_message_id
+                # If tools were executed previously, resend the tool output file with the prompt
+                if last_tool_file is not None:
+                    files_to_send = [last_tool_file]
+                    Logger.info("Resending previous tool output file with no-action retry")
                 # if json.dumps(EXPECTED_TOOLS) not in prompt:
                 prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
