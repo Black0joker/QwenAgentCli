@@ -388,7 +388,7 @@ Use ONLY when progress requires user input unobtainable via tools.
   "status": "waiting",
   "actions": [
     {
-      "id": "ask-1",
+      "id": "1",
       "tool": "ask_user",
       "arguments": {
         "question": "Focused question here"
@@ -410,7 +410,7 @@ Use ONLY after all work is verified complete.
   "status": "finished",
   "actions": [
     {
-      "id": "final-1",
+      "id": "1",
       "tool": "user_response",
       "arguments": {
         "description": "Summary of completed work, verification performed, and any remaining limitations"
