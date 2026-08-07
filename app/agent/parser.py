@@ -105,7 +105,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
             }
 
             keep_alive_count += 1
-            if keep_alive_count >= 5:
+            if keep_alive_count >= 10:
                 yield {
                     "type": "error",
                     "code": "Timeout",
