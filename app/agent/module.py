@@ -380,20 +380,84 @@ def _execute_subprocess(command: str, parsed_cmd, first_cmd: str, cwd: str, time
 
 
 def _run_background_process(proc_id: str, command: str, parsed_cmd, first_cmd: str, cwd: str, timeout):
-    """Execute a background process and update BACKGROUND_PROCESSES state safely."""
+    """Execute a background process with streaming output.
+
+    Uses subprocess.Popen to read output incrementally as it is produced,
+    updating the shared output buffer so that read_background_output can
+    return partial results while the process is still running.
+    The thread releases all resources (process handles, pipes) upon completion.
+    """
+    proc = None
     try:
-        result = _execute_subprocess(command, parsed_cmd, first_cmd, cwd, timeout)
+        # Use Popen for streaming output (merge stderr into stdout)
+        if _which_cached(first_cmd):
+            proc = subprocess.Popen(
+                parsed_cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                cwd=cwd,
+            )
+        else:
+            proc = subprocess.Popen(
+                ["powershell", "-Command", command],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                cwd=cwd,
+            )
+
+        # Store the process object for external status checking / kill
         with _state_lock:
-            BACKGROUND_PROCESSES[proc_id]["output"] = result.stdout + result.stderr
-            BACKGROUND_PROCESSES[proc_id]["status"] = "completed"
-    except subprocess.TimeoutExpired:
+            if proc_id in BACKGROUND_PROCESSES:
+                BACKGROUND_PROCESSES[proc_id]["process"] = proc
+
+        # Stream output line by line into the shared buffer
+        output_lines = []
+        start_time = time.time()
+
+        for line in proc.stdout:
+            output_lines.append(line)
+            # Update the shared output buffer so readers can see partial output
+            with _state_lock:
+                if proc_id in BACKGROUND_PROCESSES:
+                    BACKGROUND_PROCESSES[proc_id]["output"] = "".join(output_lines)
+            # Check timeout
+            if timeout and (time.time() - start_time) > timeout:
+                proc.kill()
+                proc.wait()
+                with _state_lock:
+                    if proc_id in BACKGROUND_PROCESSES:
+                        BACKGROUND_PROCESSES[proc_id]["output"] = "".join(output_lines) + f"\nProcess timed out after {timeout}s"
+                        BACKGROUND_PROCESSES[proc_id]["status"] = "timeout"
+                return
+
+        # Wait for process to fully exit and get return code
+        proc.wait()
+        returncode = proc.returncode
+
         with _state_lock:
-            BACKGROUND_PROCESSES[proc_id]["output"] = f"Process timed out after {timeout}s"
-            BACKGROUND_PROCESSES[proc_id]["status"] = "timeout"
+            if proc_id in BACKGROUND_PROCESSES:
+                BACKGROUND_PROCESSES[proc_id]["output"] = "".join(output_lines)
+                BACKGROUND_PROCESSES[proc_id]["status"] = "completed"
+                BACKGROUND_PROCESSES[proc_id]["returncode"] = returncode
+
     except Exception as ex:
         with _state_lock:
-            BACKGROUND_PROCESSES[proc_id]["output"] = str(ex)
-            BACKGROUND_PROCESSES[proc_id]["status"] = "failed"
+            if proc_id in BACKGROUND_PROCESSES:
+                BACKGROUND_PROCESSES[proc_id]["output"] = str(ex)
+                BACKGROUND_PROCESSES[proc_id]["status"] = "failed"
+    finally:
+        # Release process resources (close pipes, ensure process is dead)
+        if proc is not None:
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            except Exception:
+                pass
 
 
 def _handle_shell_command(arguments: dict):
@@ -448,7 +512,9 @@ def _handle_shell_command(arguments: dict):
                 "command": command,
                 "status": "running",
                 "output": "",
-                "thread": None
+                "thread": None,
+                "process": None,
+                "returncode": None
             }
         t = threading.Thread(
             target=_run_background_process,
