@@ -329,7 +329,7 @@ def _handle_file_upload(arguments: dict) -> dict:
         }
 
 
-def upload_file_content(content: str, filename: str = 'tool_output.json') -> dict:
+def upload_file_content(content: str, filename: str = 'tool_output.txt') -> dict:
     """Upload content as a file and return the file object for use in send_prompt files array."""
     result = _handle_file_upload({'content': content, 'filename': filename})
     if result['status'] == 'success':

@@ -450,10 +450,10 @@ class AgentWrapper:
             # Upload all collected tool results as a single file
             if action_received and results:
                 try:
-                    file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.json')
+                    file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.txt')
                     files_to_send = [file_obj]
                     last_tool_file = file_obj  # Save for retry scenarios
-                    prompt = "Tools output:"
+                    prompt = ""
                     Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment")
                 except Exception as upload_err:
                     Logger.warn(f"File upload failed, falling back to text: {upload_err}")
