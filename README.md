@@ -8,12 +8,12 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Qwen Chat API Integration**: Communicates with `chat.qwen.ai` API v2 for chat completions, session management, user settings, and personalization.
 - **Dual Operating Modes**: Toggle between `normal` (fast) and `thinking` (deep reasoning with summaries, default) modes via `/mode` or `Ctrl+T`.
 - **Streaming Responses**: Real-time streaming of AI responses with thinking summaries, reasoning indicators, token usage tracking, and incremental JSON parsing.
-- **Tool Execution**: Built-in tool system supporting file operations, shell commands, web search (DuckDuckGo fallback), glob/grep search, background processes, plan mode, and more.
+- **Tool Execution**: Built-in tool system supporting file operations, file upload (OSS/STS), shell commands, web search (DuckDuckGo fallback), glob/grep search, background processes, plan mode, and more.
 - **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
 - **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats except the current one.
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt from `system_qwen.md` via `/update_system_prompt`.
-- **Background Process Support**: Run long-running shell commands in the background and retrieve their output; completed processes are automatically cleaned up after their output is read.
+- **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
 - **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace, with directory-style browsing (selecting a folder appends `/` to navigate into it; hidden entries and `__pycache__` are skipped). The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
 - **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
@@ -30,9 +30,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 ```
 QwenAgentCli/
 ├── main.py                 # Application entry point
-├── file.py                 # Utility script for parsing chat JSON data
 ├── README.md               # Project documentation
-├── request.md              # Reference HTTP request/response samples
 ├── task.md                 # Development task notes
 ├── system_qwen.md          # System prompt for the agent
 ├── QwenAgent.spec          # PyInstaller spec for building executable
@@ -45,8 +43,9 @@ QwenAgentCli/
 │   └── cookies.json        # Authentication cookies (gitignored)
 ├── logs/                   # Stream and tool call logs
 │   ├── agent.log           # General agent log
+│   ├── error.log           # Error log for chat loading failures
 │   ├── tool_calls.log      # Structured tool invocation log (JSON lines)
-│   └── logs/               # Per-chat stream logs (grouped by chat_id)
+│   └── {chat_id}/          # Per-chat stream logs (grouped by chat_id)
 └── app/
     ├── __init__.py
     ├── app.py              # MainApp Textual application class
@@ -208,14 +207,16 @@ The agent can invoke the following tools during conversations:
 - `glob` – Find files matching patterns
 - `grep_search` – Search file contents with regex
 - `read_file` / `write_file` / `replace` – File operations
-- `run_shell_command` – Execute shell commands (foreground or background)
-- `list_background_processes` / `read_background_output` – Background process management
+- `run_shell_command` – Execute shell commands (foreground or background with streaming output)
+- `list_background_processes` / `read_background_output` – Background process management (streaming partial output while running)
+- `file_upload` – Upload generated content as a file via OSS/STS and return a file object
 - `google_web_search` / `web_fetch` – Web search and content fetching
 - `enter_plan_mode` – Switch to read-only planning mode
 - `ask_user` / `user_response` – Interactive user prompts
-- Image upload via remote hosting API for vision attachments
+- `file_upload` – Upload content as a file to OSS via STS tokens
+- Image upload via OSS/STS pipeline for vision attachments
 
-Tool limits: `run_shell_command` defaults to a 1800-second timeout when none is specified, `web_fetch` truncates responses to 10,000 characters, and `grep_search` returns at most 500 matches.
+Tool limits: `run_shell_command` defaults to a 1800-second timeout when none is specified (supports `background: true` for async execution), `web_fetch` truncates responses to 10,000 characters, and `grep_search` returns at most 500 matches.
 
 ### Permission Modes
 
@@ -248,12 +249,12 @@ The resulting executable will be named `QwenAgent` and includes `system_qwen.md`
 
 - **Async Agent Loop**: The agent runs as an `asyncio.Task` with a threaded stream worker to keep the Textual event loop unblocked.
 - **Incremental JSON Parsing**: Streamed agent responses are parsed incrementally to emit status, actions, and final results as soon as they are complete, without waiting for the full response. The parser tracks brace depth, string state, and escape sequences character-by-character.
-- **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis. Per-chat stream logs are stored in `logs/logs/{chat_id}/` directories.
+- **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis. Per-chat stream logs are stored in `logs/{chat_id}/` directories.
 - **State Management**: `AppState` tracks model, workspace, branch, and settings independently from the agent lifecycle. Git branch detection supports both `git` CLI and direct `.git/HEAD` parsing with detached HEAD resolution.
 - **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QwenClient` selects the first token on instantiation.
 - **Automatic Rate-Limit Recovery**: On `RateLimited` errors, the agent wrapper automatically migrates chat history to the next token and resumes the session — no user intervention required.
 - **Stream Resilience**: The parser implements a `keep_alive` watchdog (5 consecutive signals triggers timeout recovery), handles `quota_limit` with automatic retry after 5 seconds, and recovers from `internal_error` and `invalid_input` by rolling back to the previous parent message.
-- **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Completed processes are automatically cleaned up after their output is read, and their threads are joined.
+- **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Output is streamed line-by-line into a shared buffer as it is produced, allowing `read_background_output` to return partial results while the process is still running. Completed processes are automatically cleaned up after their output is read, and their threads are joined with all resources (pipes, process handles) properly released.
 - **Performance Optimizations**: Cached workspace path resolution, compiled regex patterns for grep (LRU-style cache with 32-entry cap), cached `shutil.which` lookups, and module-level HTML parser class to avoid repeated allocations.
 - **Plan Mode**: When plan mode is enabled via `enter_plan_mode`, a reminder prefix is prepended to all prompts instructing the agent to focus on research and analysis without write operations until plan mode is exited.
 
