@@ -594,7 +594,7 @@ User: "hey, what's up?"
 ✓ Correct:
 ````
 ```json
-{"status":"finished","actions":[{"id":"final","tool":"user_response","arguments":{"description":"Created hello.py and verified it runs successfully via shell command (exit code 0, output 'Hello World')."}}]}
+{"status":"finished","actions":[{"id":"1","tool":"user_response","arguments":{"description":"Created hello.py and verified it runs successfully via shell command (exit code 0, output 'Hello World')."}}]}
 ```
 ````
 ✗ Incorrect: "All done! Let me know if you need anything else." in plain text
