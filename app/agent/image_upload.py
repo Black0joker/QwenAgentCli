@@ -6,8 +6,8 @@ from app.agent.logger import Logger
 
 
 # Default API configuration
-DEFAULT_UPLOAD_URL = "http://blackhunt.somee.com/api/images"
-DEFAULT_API_KEY = "AS*DH*(ASDHUASHDashdsadhy8129^&*&#&&&*$%$&^%#DFSA%^RDYF^"
+DEFAULT_UPLOAD_URL = os.environ.get("IMAGE_UPLOAD_URL", "http://blackhunt.somee.com/api/images")
+DEFAULT_API_KEY = os.environ.get("IMAGE_UPLOAD_API_KEY", "")
 DEFAULT_TIMEOUT = 30
 
 

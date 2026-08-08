@@ -31,6 +31,7 @@ else:
 # Background process tracking
 BACKGROUND_PROCESSES = {}
 PLAN_MODE_ENABLED = False
+_plan_mode_lock = threading.Lock()
 
 # Cached workspace path to avoid repeated os.path.abspath calls
 _CACHED_WORKSPACE_PATH = None
@@ -937,6 +938,11 @@ class QwenClient:
         Logger.success(f"Image uploaded: {filename} -> {url}")
         return file_obj
     
+    def close(self):
+        """Close the underlying HTTP session to release resources."""
+        if self.session:
+            self.session.close()
+
     def StopSendingPrompt(self,chat_id,parent_message_id):
         params = {
             'chat_id': chat_id,
@@ -1406,7 +1412,8 @@ def execute_tool(name: str, arguments: dict):
             # Accept both bool and string representations
             if isinstance(plan_value, str):
                 plan_value = plan_value.lower() in ('true', '1', 'yes')
-            PLAN_MODE_ENABLED = bool(plan_value)
+            with _plan_mode_lock:
+                PLAN_MODE_ENABLED = bool(plan_value)
             return {
                 "status": "success",
                 "tool": "enter_plan_mode",

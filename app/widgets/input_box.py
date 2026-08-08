@@ -113,6 +113,9 @@ class InputBox(Input):
                     cmd_name = parts[0] if parts else ""
                     requires_args = self.app.command_requires_arguments(cmd_name) if hasattr(self.app, "command_requires_arguments") else False
                     if requires_args:
+                        # Show hint in placeholder that arguments are needed
+                        original_placeholder = self.placeholder
+                        self.placeholder = f"{cmd_name} requires arguments (e.g., {cmd_name} <value>)"
                         self.cursor_position = len(self.text)
                         self.refresh()
                         self.focus()

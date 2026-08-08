@@ -8,7 +8,7 @@ import os
 
 class SyntaxHighlighter:
     """Syntax highlighter for code display in terminal with VSCode-like colors."""
-    
+
     # VSCode Dark+ color scheme
     COLORS = {
         Token.Keyword: '#569CD6',           # Blue - keywords (if, for, while, etc.)
@@ -37,7 +37,7 @@ class SyntaxHighlighter:
         Token.Name.Entity: '#B5CEA8',       # Light green - entities
         'default': '#D4D4D4',               # Light gray - default text
     }
-    
+
     @staticmethod
     def get_lexer(filepath):
         """Get appropriate lexer for file based on extension."""
@@ -45,22 +45,18 @@ class SyntaxHighlighter:
             return get_lexer_for_filename(filepath)
         except Exception:
             return TextLexer()
-    
+
     @staticmethod
     def colorize_line(line, lexer):
         """Colorize a single line of code using Rich Text."""
         text = Text()
-        
         # Tokenize the line
         tokens = list(lexer.get_tokens(line))
-        
         for token_type, value in tokens:
             if not value:
                 continue
-            
             # Get color for this token type
             color = None
-            
             # Try exact match first
             if token_type in SyntaxHighlighter.COLORS:
                 color = SyntaxHighlighter.COLORS[token_type]
@@ -76,28 +72,65 @@ class SyntaxHighlighter:
                         current_type = current_type.parent
                     else:
                         break
-            
             # Use default color if no match
             if not color:
                 color = SyntaxHighlighter.COLORS['default']
-            
             # Append colored text
             text.append(value, style=color)
-        
         return text
-    
+
     @staticmethod
     def highlight_code(code, filepath):
-        """Highlight code and return list of Rich Text objects."""
+        """Highlight code and return list of Rich Text objects.
+
+        Tokenizes the entire code block at once to preserve multi-line
+        construct state (e.g., multi-line comments, strings, docstrings),
+        then groups tokens into per-line Rich Text objects.
+        """
         lexer = SyntaxHighlighter.get_lexer(filepath)
-        lines = code.split('\n')
+        # Tokenize the full code block to maintain lexer state across lines
+        tokens = list(lexer.get_tokens(code))
+
+        # Group tokens into lines
         highlighted_lines = []
-        
-        for line in lines:
-            if line.strip():
-                colored_line = SyntaxHighlighter.colorize_line(line, lexer)
-                highlighted_lines.append(colored_line)
+        current_line = Text()
+
+        for token_type, value in tokens:
+            if not value:
+                continue
+
+            # Get color for this token type
+            color = None
+            if token_type in SyntaxHighlighter.COLORS:
+                color = SyntaxHighlighter.COLORS[token_type]
             else:
-                highlighted_lines.append(Text(''))
-        
+                current_type = token_type
+                while current_type and not color:
+                    if current_type in SyntaxHighlighter.COLORS:
+                        color = SyntaxHighlighter.COLORS[current_type]
+                        break
+                    if hasattr(current_type, 'parent'):
+                        current_type = current_type.parent
+                    else:
+                        break
+
+            if not color:
+                color = SyntaxHighlighter.COLORS['default']
+
+            # Split token value by newlines and distribute across lines
+            parts = value.split('\n')
+            for i, part in enumerate(parts):
+                if part:
+                    current_line.append(part, style=color)
+                if i < len(parts) - 1:
+                    highlighted_lines.append(current_line)
+                    current_line = Text()
+
+        # Don't forget the last line
+        highlighted_lines.append(current_line)
+
+        # Remove trailing empty line from trailing newline in get_tokens
+        if highlighted_lines and not highlighted_lines[-1].plain.strip():
+            highlighted_lines.pop()
+
         return highlighted_lines

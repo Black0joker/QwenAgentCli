@@ -831,10 +831,12 @@ class MainApp(App):
             self._display_change_chat_result(conversation, chat_id, parent_message_id)
         except Exception as e:
             try:
-                with open("error.log", 'w', encoding='utf-8') as file:
+                from pathlib import Path as _Path
+                _log_dir = _Path(__file__).parent.parent / "logs"
+                _log_dir.mkdir(parents=True, exist_ok=True)
+                with open(_log_dir / "error.log", 'w', encoding='utf-8') as file:
                     file.write(traceback.format_exc())
             except Exception as log_error:
-                # If we can't write to error.log, just log the original error
                 import sys
                 print(f"Failed to write error log: {log_error}", file=sys.stderr)
             self._display_change_chat_error(conversation, str(e))
@@ -936,7 +938,7 @@ class MainApp(App):
             prev_msg_id = self.agent.previous_message_id
             parent_msg_id = self.agent.parent_message_id
             client = self.agent.client
-            asyncio.create_task(self._stop_completion_async(client, session_id, prev_msg_id, parent_msg_id))
+            asyncio.create_task(self._stop_completion_and_reset_canceling(client, session_id, prev_msg_id, parent_msg_id))
 
         # 2. Cancel the asyncio task (triggers finally block which sets running=False)
         self.agent.cancel()
@@ -957,8 +959,7 @@ class MainApp(App):
         self.timer_active = False
         self.thinking_title = ""
 
-        # 6. Clear canceling flag and reset status to Ready
-        self.is_canceling = False
+        # 6. Reset status to Ready (is_canceling is cleared by _stop_completion_and_reset_canceling)
         self.set_status_with_input("Ready")
 
         # 7. Focus input box
@@ -1583,13 +1584,15 @@ class MainApp(App):
         self.agent.clear_pending_files()
         conversation.write(f"[green]Cleared {count} pending attachment(s).[/green]")
 
-    async def _stop_completion_async(self, client, session_id, prev_msg_id, parent_msg_id) -> None:
-        """Run StopSendingPrompt in a background thread to avoid blocking the UI."""
+    async def _stop_completion_and_reset_canceling(self, client, session_id, prev_msg_id, parent_msg_id) -> None:
+        """Run StopSendingPrompt in a background thread, then clear the canceling flag."""
         try:
             await asyncio.to_thread(client.StopSendingPrompt, session_id, prev_msg_id)
             await asyncio.to_thread(client.StopSendingPrompt, session_id, parent_msg_id)
         except Exception as e:
             Logger.error(f"Failed to stop completion on server: {e}")
+        finally:
+            self.is_canceling = False
 
     def _apply_canceling_status(self) -> None:
         """Apply the canceling status after any pending callbacks have been processed."""

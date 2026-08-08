@@ -32,7 +32,9 @@ HEADERS = {
     'source': 'web',
 }
 
-cookies = build_cookies_with_active_token()
+def _get_cookies():
+    """Get fresh cookies with the current active token (avoids stale module-level value)."""
+    return build_cookies_with_active_token()
 
 def get_sts_token(filename, filesize, filetype='file'):
     """Request an STS token from the API for file upload."""
@@ -43,7 +45,7 @@ def get_sts_token(filename, filesize, filetype='file'):
     }
     response = requests.post(
         f'{BASE_URL}/api/v2/files/getstsToken',
-        cookies=cookies,
+        cookies=_get_cookies(),
         headers=HEADERS,
         json=json_data,
         verify=False
@@ -143,7 +145,7 @@ def upload_file(file_path):
     filename = os.path.basename(file_path)
     filesize = os.path.getsize(file_path)
 
-    with open(file_path, 'r') as f:
+    with open(file_path, 'rb') as f:
         file_data = f.read()
 
     sts_data = get_sts_token(filename, filesize)

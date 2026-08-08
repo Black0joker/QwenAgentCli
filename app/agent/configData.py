@@ -125,6 +125,7 @@ def build_cookies_with_active_token() -> dict:
     return result
 
 
-# Load cookies from JSON file (fallback to empty dict)
-cookies = load_cookies()
+# NOTE: Do NOT cache cookies at module level.
+# Always call load_cookies() or build_cookies_with_active_token() fresh
+# to ensure token rotation is reflected.
 

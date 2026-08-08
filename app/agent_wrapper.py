@@ -43,7 +43,7 @@ class AgentWrapper:
         self.total_tokens = 0
         # Mode tracking: "normal" or "thinking"
         self.mode = "thinking"
-        self.model="qwen3.7-max"
+        self.model = "qwen3.8-max"
         # Pending file attachments (list of file.json-style dicts)
         self.pending_files = []
     
@@ -163,8 +163,8 @@ class AgentWrapper:
             await self._run_agent_loop(user_prompt)
             
         except asyncio.CancelledError:
-            self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
-            self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
+            self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
+            self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
             Logger.info("Agent task cancelled")
         except Exception as e:
             Logger.error(f"Agent task error: {e}")
@@ -237,8 +237,8 @@ class AgentWrapper:
                     Logger.error(traceback.format_exc())
                     queue.put_nowait({'type': 'error', 'value': str(stream_err)})
                 finally:
-                    if lastEvent.get("type")!="closed":
-                        Logger.warn("It's ended")
+                    if lastEvent is None or lastEvent.get("type") != "closed":
+                        Logger.warn("Stream ended without 'closed' event")
                         Logger.warn(str(lastEvent))
                     queue.put_nowait(None)
             
@@ -489,7 +489,14 @@ class AgentWrapper:
                 Logger.info("Client recreated with next available token.")
 
                 # Step 5: Upload all chats to the new account (in-memory upload)
-                chat_index = all_chats_data.index(self.session_id)
+                chats_list = all_chats_data.get('data', [])
+                chat_index = next(
+                    (i for i, c in enumerate(chats_list) if c.get('id') == self.session_id),
+                    None
+                )
+                if chat_index is None:
+                    Logger.error(f"Current session_id '{self.session_id}' not found in downloaded chats.")
+                    chat_index = 0  # Fallback to first chat
 
                 Logger.info(f"Found current session_id in downloaded chats at index {chat_index}.")
 
@@ -506,7 +513,8 @@ class AgentWrapper:
 
                 # Step 6: Fetch chats from the new account and select the first one
                 try:
-                    new_chats = await asyncio.to_thread(self.client.fetch_chats)
+                    new_chats = await asyncio.to_thread(self.client.fetch_all_chats)
+                    new_chats= new_chats.get('data', [])
                     if new_chats and len(new_chats) > 0:
                         first_chat = new_chats[chat_index]
                         self.session_id = first_chat.get('id')

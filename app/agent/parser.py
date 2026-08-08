@@ -37,7 +37,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
             continue
 
         if response_id and chat_id:
-            LOG_FILE = _BASE / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
+            LOG_FILE = _BASE / "logs" / f"{chat_id}/stream_log_{response_id}.log"
             LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
             with LOG_FILE.open('a',encoding="utf-8") as file:
                 file.write(str(line)+"\n")
@@ -98,11 +98,13 @@ def parse_stream(response) -> Generator[dict, None, None]:
         resp_info = event.get("response.info")
         if resp_info and isinstance(resp_info, dict) and resp_info.get("action") == "keep_alive":
 
-            yield {
-                "type": "warnning",
-                "code": "Timeout",
-                "value": f"Stream timeout: received {keep_alive_count+1} keep_alive signals without progress"
-            }
+            keep_alive_count += 1
+            if keep_alive_count >= 5:
+                yield {
+                    "type": "warnning",
+                    "code": "Timeout",
+                    "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
+                }
 
             keep_alive_count += 1
             if keep_alive_count >= 10:
@@ -119,7 +121,7 @@ def parse_stream(response) -> Generator[dict, None, None]:
             chat_id=event.get('response.created').get("chat_id")
             if response_id and chat_id:
                 response_id_sent = True
-                LOG_FILE = _BASE / "logs" / f"logs/{chat_id}/stream_log_{response_id}.log"
+                LOG_FILE = _BASE / "logs" / f"{chat_id}/stream_log_{response_id}.log"
                 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
                 with LOG_FILE.open('a',encoding="utf-8") as file:
                     file.write(str(line)+"\n")

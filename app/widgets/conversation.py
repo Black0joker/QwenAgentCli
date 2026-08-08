@@ -62,8 +62,14 @@ class ConversationView(Container):
         
 
         else:
-            # Other messages (system, agent asks, tool info) - use markup directly
-            self.mount(Static(text, classes="system-message", markup=True))
+            # Other messages (system, agent asks, tool info)
+            # Escape Rich markup characters to prevent injection from agent output,
+            # unless the text contains intentional markup tags we generate.
+            if text.startswith("[") and "]" in text:
+                # Likely intentional markup from our own code - use markup
+                self.mount(Static(text, classes="system-message", markup=True))
+            else:
+                self.mount(Static(text, classes="system-message", markup=False))
         # Schedule scroll after layout is complete
         parent = self.parent
         if parent and hasattr(parent, 'scroll_end'):
