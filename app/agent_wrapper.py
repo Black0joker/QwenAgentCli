@@ -490,13 +490,14 @@ class AgentWrapper:
 
                 # Step 5: Upload all chats to the new account (in-memory upload)
                 chats_list = all_chats_data.get('data', [])
-                chat_index = next(
-                    (i for i, c in enumerate(chats_list) if c.get('id') == self.session_id),
-                    None
-                )
-                if chat_index is None:
-                    Logger.error(f"Current session_id '{self.session_id}' not found in downloaded chats.")
-                    chat_index = 0  # Fallback to first chat
+                # chat_index = next(
+                #     (i for i, c in enumerate(chats_list) if c.get('id') == self.session_id),
+                #     None
+                # )
+                # if chat_index is None:
+                #     Logger.error(f"Current session_id '{self.session_id}' not found in downloaded chats.")
+                #     chat_index = 0  # Fallback to first chat
+                chat_index=len(chats_list)-1
 
                 Logger.info(f"Found current session_id in downloaded chats at index {chat_index}.")
 
