@@ -1,6 +1,9 @@
+import re
 from textual.widgets import Static
 from textual.containers import Container
 from rich.text import Text
+from rich.markup import render as rich_markup_render
+from rich.errors import MarkupError
 
 class ConversationView(Container):
     """Conversation area that displays messages. It is meant to be placed inside a scrollable container."""
@@ -63,12 +66,18 @@ class ConversationView(Container):
 
         else:
             # Other messages (system, agent asks, tool info)
-            # Escape Rich markup characters to prevent injection from agent output,
-            # unless the text contains intentional markup tags we generate.
-            if text.startswith("[") and "]" in text:
-                # Likely intentional markup from our own code - use markup
-                self.mount(Static(text, classes="system-message", markup=True))
+            # Detect Rich markup tags anywhere in the text (not just at the start).
+            # Matches patterns like [dim], [bold cyan], [#88d8b0], [/dim], [bold #ff9966], etc.
+            if re.search(r'\[[\w#/ .:=]+\]|\[/', text):
+                # Contains intentional Rich markup from our own code - validate and render it
+                try:
+                    rich_markup_render(text)
+                    self.mount(Static(text, classes="system-message", markup=True))
+                except MarkupError:
+                    # Markup is malformed (e.g. unbalanced tags from external content)
+                    self.mount(Static(text, classes="system-message", markup=False))
             else:
+                # No markup detected - display as plain text to prevent injection
                 self.mount(Static(text, classes="system-message", markup=False))
         # Schedule scroll after layout is complete
         parent = self.parent

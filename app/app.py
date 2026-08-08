@@ -20,6 +20,7 @@ from app.agent.module import create_client
 import json
 import traceback
 from app.agent.logger import Logger
+from rich.markup import escape
 class MainApp(App):
     BINDINGS = [
         Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
@@ -518,7 +519,7 @@ class MainApp(App):
             path = args.get('path', '')
         
         if path:
-            tool_msg = f"{check} [bold]{display}[/bold] [dim]{path}[/dim]"
+            tool_msg = f"{check} [bold]{display}[/bold] [dim]{escape(str(path))}[/dim]"
         else:
             tool_msg = f"{check} [bold]{display}[/bold]"
         
@@ -592,7 +593,7 @@ class MainApp(App):
         """Called when agent finishes."""
         if message:
             conversation = self.query_one("#conversation")
-            conversation.write(f"[#88d8b0]✦ {message}[/#88d8b0]")
+            conversation.write(f"[#88d8b0]✦ {escape(message)}[/#88d8b0]")
         # Reset states
         self.waiting_for_agent_response = False
         self.timer_active = False
@@ -606,7 +607,7 @@ class MainApp(App):
     def _on_agent_error(self, error: str) -> None:
         """Called when agent encounters an error."""
         conversation = self.query_one("#conversation")
-        conversation.write(f"[red]Error: {error}[/red]")
+        conversation.write(f"[red]Error: {escape(error)}[/red]")
         if error=='The chat is in progress!':
             return
         # Reset states
@@ -625,7 +626,7 @@ class MainApp(App):
         and quota_limit errors (where the agent has stopped but input should remain disabled).
         """
         conversation = self.query_one("#conversation")
-        conversation.write(f"[red]Error: {error}[/red]")
+        conversation.write(f"[red]Error: {escape(error)}[/red]")
         self.call_after_refresh(self._scroll_to_bottom)
     def _on_agent_warnning_display(self, error: str) -> None:
         """Called when agent needs to display a warning via the status bar.
@@ -686,7 +687,7 @@ class MainApp(App):
         # Display arguments for all tools
         if args:
             for key, value in args.items():
-                conversation.write(f"  [dim]{key}:[/dim] [white]{value}[/white]")
+                conversation.write(f"  [dim]{key}:[/dim] [white]{escape(str(value))}[/white]")
         
         conversation.write("")
         
