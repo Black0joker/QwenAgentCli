@@ -485,6 +485,7 @@ class MainApp(App):
             "enter_plan_mode": "PlanMode",
             "list_background_processes": "ListBgProcs",
             "read_background_output": "ReadBgOutput",
+            "kill_process": "KillProcess",
             "ask_user": "AskUser",
             "user_response": "UserResponse"
         }
@@ -509,6 +510,8 @@ class MainApp(App):
         elif tool == "web_fetch":
             path = args.get('url', '')
         elif tool == "read_background_output":
+            path = f"id={args.get('id', '')}"
+        elif tool == "kill_process":
             path = f"id={args.get('id', '')}"
         elif tool == "enter_plan_mode":
             plan_value = args.get('plan', True)
@@ -675,6 +678,7 @@ class MainApp(App):
             "enter_plan_mode": "PlanMode",
             "list_background_processes": "ListBgProcs",
             "read_background_output": "ReadBgOutput",
+            "kill_process": "KillProcess",
             "ask_user": "AskUser",
             "user_response": "UserResponse"
         }

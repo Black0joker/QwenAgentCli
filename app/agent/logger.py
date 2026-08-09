@@ -89,6 +89,7 @@ class Logger:
             "user_response": "UserResponse",
             "list_background_processes": "ListBgProcs",
             "read_background_output": "ReadBgOutput",
+            "kill_process": "KillProcess",
             "enter_plan_mode": "EnterPlanMode",
             "google_web_search": "WebSearch",
             "web_fetch": "WebFetch",
@@ -128,6 +129,8 @@ class Logger:
         elif tool_name in ("list_directory", "read_file", "current_path"):
             msg = args.get("path", ".")
         elif tool_name == "read_background_output":
+            msg = f"id={args.get('id', '<unknown>')}"
+        elif tool_name == "kill_process":
             msg = f"id={args.get('id', '<unknown>')}"
         elif tool_name == "google_web_search":
             msg = f"query='{args.get('query', '<no query>')}'"
@@ -189,6 +192,7 @@ class Logger:
             "grep_search": "GrepSearch",
             "list_background_processes": "ListBgProcs",
             "read_background_output": "ReadBgOutput",
+            "kill_process": "KillProcess",
             "google_web_search": "WebSearch",
             "web_fetch": "WebFetch",
         }
