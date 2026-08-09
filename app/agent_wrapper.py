@@ -524,35 +524,38 @@ class AgentWrapper:
                 except Exception as prompt_err:
                     Logger.warn(f"Failed to update system prompt on new account: {prompt_err}")
                     # Step 6: Fetch chats from the new account and select the first one
-                    try:
-                        new_chats = await asyncio.to_thread(self.client.fetch_all_chats)
-                        new_chats= new_chats.get('data', [])
-                        if new_chats and len(new_chats) > 0:
-                            first_chat = new_chats[chat_index]
-                            self.session_id = first_chat.get('id')
-                            self.parent_message_id = await asyncio.to_thread(self.client.get_chat_parent_Id, self.session_id)
-                            self.previous_message_id = self.parent_message_id
-                            Logger.info(f"Selected first chat from new account: session_id={self.session_id}, parent_id={self.parent_message_id}")
-                            self._call_callback('on_error_display', f"Resuming with chat: {self.session_id}")
-                        else:
-                            Logger.warn("No chats found in new account after upload. Starting fresh session.")
-                            self.session_id = None
-                            self.parent_message_id = None
-                            self.previous_message_id = None
-                    except Exception as fetch_err:
-                        Logger.error(f"Failed to fetch chats from new account: {fetch_err}")
-                        Logger.error(traceback.format_exc())
-                        self._call_callback('on_error_display', f"Warning: failed to fetch chats: {fetch_err}")
+                    
+                    self._call_callback('on_error_display', "Token rotated. Retrying with new account...")
+                    await asyncio.sleep(2)
+                    
+
+                try:
+                    new_chats = await asyncio.to_thread(self.client.fetch_all_chats)
+                    new_chats= new_chats.get('data', [])
+                    if new_chats and len(new_chats) > 0:
+                        first_chat = new_chats[chat_index]
+                        self.session_id = first_chat.get('id')
+                        self.parent_message_id = await asyncio.to_thread(self.client.get_chat_parent_Id, self.session_id)
+                        self.previous_message_id = self.parent_message_id
+                        Logger.info(f"Selected first chat from new account: session_id={self.session_id}, parent_id={self.parent_message_id}")
+                        self._call_callback('on_error_display', f"Resuming with chat: {self.session_id}")
+                    else:
+                        Logger.warn("No chats found in new account after upload. Starting fresh session.")
                         self.session_id = None
                         self.parent_message_id = None
                         self.previous_message_id = None
-                    if last_tool_file is not None:
-                        files_to_send = [last_tool_file]
-                        Logger.info("Resending previous tool output file with retry")
-                    self._call_callback('on_error_display', "Token rotated. Retrying with new account...")
-                    await asyncio.sleep(2)
-                    # Step 7: Retry the prompt on the new account
-                    continue
+                except Exception as fetch_err:
+                    Logger.error(f"Failed to fetch chats from new account: {fetch_err}")
+                    Logger.error(traceback.format_exc())
+                    self._call_callback('on_error_display', f"Warning: failed to fetch chats: {fetch_err}")
+                    self.session_id = None
+                    self.parent_message_id = None
+                    self.previous_message_id = None
+                if last_tool_file is not None:
+                    files_to_send = [last_tool_file]
+                    Logger.info("Resending previous tool output file with retry")
+
+                continue
 
             if timeout_retry or quota_retry:
                 # Resend the same prompt with the restored previous parent_message_id
