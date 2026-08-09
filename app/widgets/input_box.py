@@ -220,14 +220,7 @@ class InputBox(Input):
 
     def apply_suggestion(self, suggestion: str) -> None:
         current = self.text
-        if current.startswith("/"):
-            space_idx = current.find(" ")
-            if space_idx == -1:
-                self.text = suggestion
-            else:
-                args = current[space_idx:]
-                self.text = suggestion + args
-        elif "@" in current:
+        if "@" in current:
             # Replace the @partial with the selected path
             at_pos = current.rfind("@")
             if at_pos != -1:
