@@ -19,6 +19,7 @@ from typing import Generator, Dict, Any, Optional
 import requests
 from app.agent.configData import HEADERS, load_cookies, save_cookies, build_cookies_with_active_token
 from app.agent.logger import Logger
+from app.agent.edit_file import edit_file as _edit_file
 
 # Global working directory that can be updated dynamically
 CURRENT_PATH = os.getcwd()
@@ -1697,31 +1698,39 @@ def execute_tool(name: str, arguments: dict):
         
             
         elif name=="replace":
-            
-            if replace_code(
-                os.path.join(CURRENT_PATH,arguments['path']),
-                arguments['search'],
-                arguments['replace']
-            ):
+            edit_result = _edit_file(
+                file_path=os.path.join(CURRENT_PATH, arguments['path']),
+                search=arguments['search'],
+                replace=arguments['replace'],
+                operation="replace"
+            )
+            if edit_result.success:
                 return {
                     "status": "success",
                     "tool": "replace",
                     "path": arguments['path'],
                     "result": {
-                        "replacements_made": 1
+                        "replacements_made": 1,
+                        "match_type": edit_result.match_type,
+                        "confidence": edit_result.confidence
                     }
                 }
             else:
-                Logger.error(f"Tool 'replace' failed: Target code not found in path={arguments['path']}")
+                Logger.error(f"Tool 'replace' failed: {edit_result.error} - {edit_result.message} (path={arguments['path']}, match_count={edit_result.match_count})")
+                error_result = {
+                    "error_msg": edit_result.message or "Target code not found.",
+                    "error_type": edit_result.error
+                }
+                if edit_result.hint:
+                    error_result["hint"] = edit_result.hint
+                if edit_result.match_count > 0:
+                    error_result["match_count"] = edit_result.match_count
                 return {
                     "status": "error",
                     "tool": "replace",
                     "path": arguments['path'],
-                    "result": {
-                        "error_msg":"Target code not found."
-                    }
+                    "result": error_result
                 }
-
         else:
             Logger.error(f"Tool execution failed: Unknown tool '{name}' with args={arguments}")
             return {
