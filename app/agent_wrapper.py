@@ -181,11 +181,13 @@ class AgentWrapper:
         last_tool_file = None  # Track the last uploaded tool output file for retries
         while True:
             try:
+
                 # await asyncio.sleep(1)
                 # Send prompt to API using asyncio.to_thread to avoid blocking
                 if prompt!=initial_prompt:
                     # self._call_callback('on_status', 'Sending Results .....')
                     Logger.info(f"{prompt}")
+                    prompt="The tools output is in this uploaded file 'tool_output.txt'"
                     
                 else:
                     self._call_callback('on_status', 'running')
@@ -380,7 +382,7 @@ class AgentWrapper:
                             continue
                         # If agent tries to read tool_output.txt, inform it the output is already in the uploaded file
                         if tool == 'read_file' and args.get('path', '').replace('\\', '/').endswith('tool_output.txt'):
-                            prompt="The tools output is in the uploaded file 'tool_output.txt'"
+                            prompt="The tools output is in this uploaded file 'tool_output.txt'"
                             if last_tool_file is not None:
                                 files_to_send = [last_tool_file]
                                 Logger.info("Resending previous tool output file with no-action retry")
