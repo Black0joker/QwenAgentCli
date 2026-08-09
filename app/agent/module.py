@@ -518,7 +518,7 @@ def _handle_shell_command(arguments: dict):
             }
         t = threading.Thread(
             target=_run_background_process,
-            args=(proc_id, command, parsed_cmd, first_cmd, resolved_cwd, timeout),
+            args=(proc_id, command, parsed_cmd, first_cmd, resolved_cwd, None),
             daemon=True,
         )
         with _state_lock:
@@ -677,6 +677,73 @@ def _handle_read_background_output(arguments: dict) -> dict:
         thread_to_join.join(timeout=1)
     
     return result
+
+def _handle_kill_process(arguments: dict) -> dict:
+    """Handle the kill_process tool: terminate a background process by its ID."""
+    proc_id = arguments.get('id')
+    if not proc_id:
+        return {
+            "status": "error",
+            "tool": "kill_process",
+            "result": {"error_msg": "Missing 'id' argument"}
+        }
+
+    with _state_lock:
+        if proc_id not in BACKGROUND_PROCESSES:
+            return {
+                "status": "error",
+                "tool": "kill_process",
+                "result": {"error_msg": f"Process {proc_id} not found"}
+            }
+
+        proc_info = BACKGROUND_PROCESSES[proc_id]
+        process = proc_info.get("process")
+
+        if process is None:
+            return {
+                "status": "error",
+                "tool": "kill_process",
+                "result": {"error_msg": f"Process {proc_id} has no associated OS process"}
+            }
+
+        # Check if already terminated
+        if process.poll() is not None:
+            BACKGROUND_PROCESSES[proc_id]["status"] = "completed"
+            return {
+                "status": "success",
+                "tool": "kill_process",
+                "result": {
+                    "id": proc_id,
+                    "message": f"Process {proc_id} was already terminated (exit code: {process.returncode})"
+                }
+            }
+
+        # Kill the process
+        try:
+            process.kill()
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            # Force kill if graceful wait times out
+            process.kill()
+        except Exception as e:
+            return {
+                "status": "error",
+                "tool": "kill_process",
+                "result": {"error_msg": f"Failed to kill process {proc_id}: {e}"}
+            }
+
+        BACKGROUND_PROCESSES[proc_id]["status"] = "killed"
+        Logger.info(f"Process killed: id={proc_id}, command={proc_info['command']}")
+
+    return {
+        "status": "success",
+        "tool": "kill_process",
+        "result": {
+            "id": proc_id,
+            "message": f"Process {proc_id} has been killed"
+        }
+    }
+
 
 def set_working_directory(path):
     """Update the global working directory for tool operations."""
@@ -1251,6 +1318,12 @@ EXPECTED_TOOLS=[
     }
   },
   {
+    "tool": "kill_process",
+    "arguments": {
+      "id": "string"
+    }
+  },
+  {
     "tool": "enter_plan_mode",
     "arguments": {
       "plan": "boolean (true to enter plan mode, false to exit plan mode)"
@@ -1471,6 +1544,9 @@ def execute_tool(name: str, arguments: dict):
 
         elif name=="read_background_output":
             return _handle_read_background_output(arguments)
+
+        elif name=="kill_process":
+            return _handle_kill_process(arguments)
 
         elif name=="enter_plan_mode":
             global PLAN_MODE_ENABLED

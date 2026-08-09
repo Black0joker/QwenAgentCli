@@ -126,7 +126,7 @@ Execute PowerShell commands (e.g., run tests, run linters, build code, check git
 - Args: `{"command": "string", "cwd": "string (optional)", "timeout": 60, "background": "boolean (optional, default false)"}`
 - Result (foreground): `{"exit_code": 0, "stdout": "string", "stderr": "string"}`
 - Result (background): `{"background_id": "string", "message": "string"}`
-- Note: Set background=true to run asynchronously. Use list_background_processes to check status and read_background_output to get output.
+- Note: Set background=true to run asynchronously (timeout is ignored for background processes). Use list_background_processes to check status, read_background_output to get output, and kill_process to terminate.
 
 ### list_background_processes
 Returns tracked background tasks 
@@ -137,6 +137,11 @@ Returns tracked background tasks
 Read output from a long-running background task.
 - Args: `{"id": "string"}`
 - Result: `{"output": "string", "status": "string"}`
+
+### kill_process
+Kill a running background process by its ID.
+- Args: `{"id": "string"}`
+- Result: `{"id": "string", "message": "string"}`
 
 ### enter_plan_mode
 Toggle plan mode on or off. Plan mode is a read-only mode to safely research and draft design/implementation documents without making modifications.
