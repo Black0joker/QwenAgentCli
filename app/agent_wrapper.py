@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE
 from app.agent.logger import Logger
 from app.agent.parser import stream_events
 
@@ -515,7 +515,7 @@ class AgentWrapper:
 
                 # Step 5.5: Update system prompt on the new account after migration
                 try:
-                    system_prompt_path = os.path.join(Path(__file__).parent.parent, "system_qwen.md")
+                    system_prompt_path = os.path.join(_BASE, "system_qwen.md")
                     with open(system_prompt_path, 'r', encoding='utf-8') as f:
                         instruction = f.read()
                     await asyncio.to_thread(self.client.update_system_prompt, instruction)

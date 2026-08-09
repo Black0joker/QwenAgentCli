@@ -16,7 +16,7 @@ from .state import AppState
 from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
 from app.agent.configData import save_cookies
-from app.agent.module import create_client
+from app.agent.module import create_client, _BASE
 import json
 import traceback
 from app.agent.logger import Logger
@@ -1099,7 +1099,7 @@ class MainApp(App):
         try:
             # Read system_qwen.md content
             import os
-            system_prompt_path = os.path.join(Path(__file__).parent.parent, "system_qwen.md")
+            system_prompt_path = os.path.join(_BASE, "system_qwen.md")
             with open(system_prompt_path, 'r', encoding='utf-8') as f:
                 instruction = f.read()
 
