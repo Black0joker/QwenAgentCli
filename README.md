@@ -13,7 +13,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats except the current one.
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt from `system_qwen.md` via `/update_system_prompt`.
-- **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
+- **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Background processes run without a timeout and can be terminated via `kill_process`. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
 - **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace, with directory-style browsing (selecting a folder appends `/` to navigate into it; hidden entries and `__pycache__` are skipped). The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
 - **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
@@ -208,7 +208,7 @@ The agent can invoke the following tools during conversations:
 - `grep_search` – Search file contents with regex
 - `read_file` / `write_file` / `replace` – File operations
 - `run_shell_command` – Execute shell commands (foreground or background with streaming output)
-- `list_background_processes` / `read_background_output` – Background process management (streaming partial output while running)
+- `list_background_processes` / `read_background_output` / `kill_process` – Background process management (streaming partial output while running, kill long-running processes)
 - `file_upload` – Upload generated content as a file via OSS/STS and return a file object
 - `google_web_search` / `web_fetch` – Web search and content fetching
 - `enter_plan_mode` – Switch to read-only planning mode
@@ -216,7 +216,7 @@ The agent can invoke the following tools during conversations:
 - `file_upload` – Upload content as a file to OSS via STS tokens
 - Image upload via OSS/STS pipeline for vision attachments
 
-Tool limits: `run_shell_command` defaults to a 1800-second timeout when none is specified (supports `background: true` for async execution), `web_fetch` truncates responses to 10,000 characters, and `grep_search` returns at most 500 matches.
+Tool limits: `run_shell_command` defaults to a 1800-second timeout when none is specified (supports `background: true` for async execution; timeout is ignored for background processes), `web_fetch` truncates responses to 10,000 characters, and `grep_search` returns at most 500 matches.
 
 ### Permission Modes
 
