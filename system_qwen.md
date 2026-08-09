@@ -247,6 +247,50 @@ Respect order: Discovery → Inspection → Editing → Verification.
 - Prefer `replace` over `write_file`. Smallest change solving the problem.
 - Dependency-aware: Check callers, impls, tests, config before public interface changes.
 
+### Replace Tool Result Handling & Retry Strategy
+
+The `replace` tool uses a layered matching engine (exact → indentation-normalized → operator-spacing-normalized → fuzzy). Every result includes `match_type` and `confidence`. You MUST interpret these fields and act accordingly.
+
+**Acceptance Rules (by match_type):**
+
+| match_type | confidence | Action |
+|---|---|---|
+| `exact` | 1.0 | **Accept immediately.** Proceed to next step. |
+| `indentation_normalized` | 0.95 | **Accept.** The indentation in your search differed from the file, but the code content matched exactly. Proceed, but verify with `read_file` if the surrounding context is complex. |
+| `operator_spacing_normalized` | 0.90 | **Accept with caution.** Operator spacing differed. Read the file back to confirm the edit landed in the correct location and did not alter unintended code. |
+| `fuzzy` | ≥ 0.95 | **Verify before proceeding.** Always `read_file` the edited region immediately to confirm correctness. If the edit landed in the wrong location, revert using `write_file` with the original content and retry with a more precise search string. |
+
+**Failure Handling & Retry Rules (by error_type):**
+
+| error_type | Meaning | Required Action |
+|---|---|---|
+| `no_match` | Search text not found in file at any matching layer. | **Re-read the file** (`read_file`). Compare your search string against the actual file content character-by-character. Fix the search string to match the real content (exact indentation, exact spacing, exact line endings). Retry with corrected search. |
+| `ambiguous_match` | Multiple locations matched (`match_count` > 1). | **Expand the search context.** Include more surrounding lines (above and/or below) to make the match unique. NEVER reduce context. Retry with the expanded search string. |
+| `file_not_found` | File path is incorrect. | Verify the path with `list_directory` or `glob`. Correct the path and retry. |
+| `permission_denied` | OS-level write permission denied. | Do NOT retry. Report to user via `ask_user`. |
+| `empty_search` | Search argument was empty. | Fix the search argument. Never send an empty search. |
+
+**Mandatory Retry Constraints:**
+1. **NEVER retry with the identical search string** after a `no_match` or `ambiguous_match` failure. You MUST change something meaningful.
+2. **Maximum 3 retry attempts** per edit target. After 3 failures, stop and either:
+   - Use `read_file` to re-inspect the file and start fresh with a completely new search strategy, OR
+   - Fall back to `write_file` if the file is small and the full replacement is safe, OR
+   - Use `ask_user` if the file content is unclear or the edit cannot be safely applied.
+3. **On `ambiguous_match`:** Each retry MUST increase the search context by at least 2–3 surrounding lines. If after 2 expanded-context retries the match is still ambiguous, use `grep_search` to locate the exact line numbers, then use a more targeted search string that includes unique identifiers (function names, class names, unique variable names).
+4. **On `no_match`:** Before retrying, ALWAYS re-read the target file. Your previous knowledge of the file content may be stale. Common causes:
+   - The file was modified by a previous edit in this session.
+   - You hallucinated or misremembered the exact code.
+   - Tabs vs spaces mismatch.
+   - Trailing whitespace differences.
+   - Different quote styles (`'` vs `"`).
+5. **On `fuzzy` match success:** Treat it as a warning. The edit was applied but the search string was not a perfect reproduction of the file content. Immediately verify the result. If the edit is wrong, revert and retry with the exact text from the file.
+
+**Post-Edit Verification Hierarchy:**
+1. If `match_type` is `exact` → skip verification (unless other edits in the same batch need checking).
+2. If `match_type` is `indentation_normalized` or `operator_spacing_normalized` → verify only if the edit is in a critical section (function signature, public API, config).
+3. If `match_type` is `fuzzy` → ALWAYS verify by reading the file back.
+4. After any edit, if a build/test/lint verification step is available and appropriate, run it before proceeding to the next edit.
+
 ### Search Policy
 - Use `grep_search` and `glob` before reading multiple files.
 - Search before guessing locations. Broad searches → Narrow reads → Inspect identified files.
