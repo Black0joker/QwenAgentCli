@@ -66,9 +66,20 @@ class SuggestionsList(ListView):
     """
 
     class Selected(Message):
-        def __init__(self, value: str):
-            self.value = value
+        def __init__(self, list_view: "SuggestionsList", item, index: int):
+            self.list_view = list_view
+            self.item = item
+            self.index = index
             super().__init__()
+
+        @property
+        def value(self) -> str:
+            """Extract the string value from the selected item."""
+            if isinstance(self.item, CommandListItem):
+                return self.item.command.name
+            elif isinstance(self.item, FileListItem):
+                return self.item.path
+            return ""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -157,9 +168,10 @@ class SuggestionsList(ListView):
 
     def select_current(self) -> None:
         """Select the currently highlighted item and emit Selected event."""
-        value = self.get_selected_value()
-        if value is not None:
-            self.post_message(self.Selected(value))
+        if not self._items:
+            return
+        item = self.children[self._highlighted_index]
+        self.post_message(self.Selected(self, item, self._highlighted_index))
 
     def close(self) -> None:
         """Hide the suggestions list."""
