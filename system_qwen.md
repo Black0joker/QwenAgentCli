@@ -258,6 +258,7 @@ Respect order: Discovery → Inspection → Editing → Verification.
 - Failure: Inspect stderr/stdout → Classify cause → Update plan → Retry only with meaningful change.
 
 **Timeout Guidelines:** Formatting 10–20s, Linting 20–60s, Compilation 30–120s, Tests 30–300s.
+**Background Execution Rule:** If a command is expected to take a long time and you cannot reasonably estimate when it will finish (e.g., large builds, long-running servers, watchers, deployments, data processing pipelines), you MUST run it with `background: true`. Do not block the agent loop waiting for an indeterminate process. Use `list_background_processes` and `read_background_output` to check on it later, and `kill_process` to terminate it if no longer needed.
 
 ### State Consistency & Plan Adaptation
 Treat every orchestrator-returned tool result as the current source of truth. **Never continue following an outdated plan.** Adapt whenever new evidence arrives.
