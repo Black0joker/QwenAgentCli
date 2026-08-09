@@ -378,6 +378,14 @@ class AgentWrapper:
                         
                         if not tool:
                             continue
+                        # If agent tries to read tool_output.txt, inform it the output is already in the uploaded file
+                        if tool == 'read_file' and args.get('path', '').replace('\\', '/').endswith('tool_output.txt'):
+                            prompt="The tools output is in the uploaded file 'tool_output.txt'"
+                            if last_tool_file is not None:
+                                files_to_send = [last_tool_file]
+                                Logger.info("Resending previous tool output file with no-action retry")
+                            self.parent_message_id=self.previous_message_id
+                            continue
                         
                         # Handle user_response tool specially
                         if tool == 'user_response':
