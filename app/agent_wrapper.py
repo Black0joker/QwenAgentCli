@@ -408,9 +408,9 @@ class AgentWrapper:
                         # Execute tool based on permission mode
                         if self.permission_mode == 'auto':
                             Logger.tool(tool, args)
-                            self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                             result = await asyncio.to_thread(execute_tool, tool, args)
                             Logger.tool_result(tool, result)
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error')})
                             results.append(result)
                         elif tool not in self._get_allowed_tools():
                             self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
@@ -423,26 +423,26 @@ class AgentWrapper:
                             
                             if permission == 'allow_once':
                                 Logger.tool(tool, args)
-                                self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                                 result = await asyncio.to_thread(execute_tool, tool, args)
                                 Logger.tool_result(tool, result)
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error')})
                                 results.append(result)
                             elif permission == 'allow_session':
                                 self._add_allowed_tool(tool)
                                 Logger.tool(tool, args)
-                                self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                                 result = await asyncio.to_thread(execute_tool, tool, args)
                                 Logger.tool_result(tool, result)
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error')})
                                 results.append(result)
                             elif permission == 'deny':
-                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'denied': True})
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'denied': True, 'status': 'error'})
                                 result = {'error': 'Tool execution denied by user'}
                                 results.append(result)
                         else:
                             Logger.tool(tool, args)
-                            self._call_callback('on_tool', {'tool': tool, 'arguments': args})
                             result = await asyncio.to_thread(execute_tool, tool, args)
                             Logger.tool_result(tool, result)
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error')})
                             results.append(result)
                         continue
                     

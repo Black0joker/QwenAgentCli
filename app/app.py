@@ -463,6 +463,7 @@ class MainApp(App):
         tool = tool_data.get('tool', 'unknown')
         args = tool_data.get('arguments', {})
         denied = tool_data.get('denied', False)
+        status = tool_data.get('status', 'success')
         conversation = self.query_one("#conversation")
         display_names = {
             "read_file": "ReadFile",
@@ -484,8 +485,13 @@ class MainApp(App):
         }
         display = display_names.get(tool, tool)
         
-        # Show different indicator for denied tools
-        check = "[red]\u2717[/red]" if denied else "[green]\u2713[/green]"
+        # Show different indicator based on execution status
+        if denied:
+            check = "[red]\u2717[/red]"
+        elif status == 'success':
+            check = "[green]\u2713[/green]"
+        else:
+            check = "[red]\u2717[/red]"
         
         # Determine path/command to display
         if tool == "run_shell_command":
