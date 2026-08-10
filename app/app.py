@@ -53,7 +53,7 @@ class MainApp(App):
     }
     #input_area {
         layout: vertical;
-        height: 12;
+        height: 14;
         border: solid #30363d;
         padding: 0;
         background: #0d1117;
@@ -70,18 +70,11 @@ class MainApp(App):
         display: block;
     }
     #input_box {
-        height: 3;
-        padding: 0 2;
-        color: #c9d1d9;
-        background: #161b22;
-        border: solid #30363d;
-    }
-    #input_box .input {
-        color: #c9d1d9;
-        background: #161b22;
-    }
-    #input_box .placeholder {
-        color: #8b949e;
+    height: 6;
+    padding: 0 1;
+    color: #c9d1d9;
+    background: #161b22;
+    border: solid #30363d;
     }
     #tool_permission {
         height: auto;

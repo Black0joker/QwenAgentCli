@@ -9,7 +9,7 @@ class ConversationView(Container):
     """Conversation area that displays messages. It is meant to be placed inside a scrollable container."""
     DEFAULT_CSS = """
     .user-message {
-        height:3;
+    height:auto;
         background: #161b22;
         border-left: solid #58a6ff;
         padding: 1 1;

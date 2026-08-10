@@ -1,14 +1,15 @@
 import os
-from textual.widgets import Input
+from textual.widgets import TextArea
 from textual import events
 from textual.message import Message
+from textual.binding import Binding
 from typing import Any, cast
-
 from app.widgets.suggestions import SuggestionsList
+
 
 def _list_directory(dir_path: str, workspace: str) -> list[dict]:
     """List direct children (files and subdirectories) of dir_path.
-    
+
     Returns a list of dicts with 'name' (relative path from workspace) and 'is_dir' keys.
     Directories are listed first (sorted), then files (sorted).
     Skips hidden entries (starting with '.') and __pycache__.
@@ -31,7 +32,15 @@ def _list_directory(dir_path: str, workspace: str) -> list[dict]:
     except (OSError, PermissionError):
         return []
 
-class InputBox(Input):
+
+class InputBox(TextArea):
+
+    BINDINGS = [
+        Binding("enter", "send_or_select", "Send", show=False, priority=True),
+        Binding("ctrl+j", "newline", "New Line", show=False),
+        Binding("ctrl+a", "select_all", "Select All", show=False),
+    ]
+
     class MessageSent(Message):
         def __init__(self, text: str):
             self.text = text
@@ -49,20 +58,17 @@ class InputBox(Input):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.placeholder = "Type your message or @path/to/file"
+        self.show_line_numbers = False
+        self.language = None
 
-    @property
-    def text(self) -> str:
-        return self.value
+    def on_mount(self) -> None:
+        self.placeholder = "Type your message or @path/to/file (Ctrl+J for new line)"
 
-    @text.setter
-    def text(self, val: str) -> None:
-        self.value = val
-
-    def watch_value(self, old_value: str, new_value: str) -> None:
-        """Textual reactive watcher - called whenever self.value changes."""
-        if "@" in new_value:
-            self._check_at_mention(new_value)
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        """Called whenever the TextArea content changes."""
+        text = self.text
+        if "@" in text:
+            self._check_at_mention(text)
         else:
             try:
                 suggestions = self.app.query_one("#suggestions", SuggestionsList)
@@ -71,79 +77,85 @@ class InputBox(Input):
                 pass
         self._emit_text_changed()
 
+    def action_send_or_select(self) -> None:
+        """Handle Enter key: select suggestion if visible, otherwise send message."""
+        try:
+            suggestions = self.app.query_one("#suggestions", SuggestionsList)
+        except Exception:
+            suggestions = None
+
+        if suggestions and suggestions.is_visible:
+            value = suggestions.get_selected_value()
+            if value:
+                self.apply_suggestion(value)
+                current_text = self.text
+                if current_text.endswith("/") and "@" in current_text:
+                    self._check_at_mention(current_text)
+                return
+            suggestions.close()
+            if "@" in self.text:
+                self.move_cursor_end()
+                self.refresh()
+                self.focus()
+            return
+
+        # Send the message
+        text = self.text
+        if text.startswith("/"):
+            parts = text.split()
+            cmd_name = parts[0] if parts else ""
+            requires_args = self.app.command_requires_arguments(cmd_name) if hasattr(self.app, "command_requires_arguments") else False
+            if requires_args:
+                self.move_cursor_end()
+                self.refresh()
+                self.focus()
+            else:
+                self.clear()
+                self.post_message(self.MessageSent(text.strip()))
+        else:
+            if text.strip():
+                self.clear()
+                self.post_message(self.MessageSent(text.strip()))
+
+    def action_newline(self) -> None:
+        """Insert a newline for multi-line input (Ctrl+J)."""
+        self.insert("\n")
+
     def on_key(self, event: events.Key) -> None:
         try:
             suggestions = self.app.query_one("#suggestions", SuggestionsList)
         except Exception:
             suggestions = None
-        suggestions = cast(SuggestionsList, suggestions)
 
+        suggestions = cast(SuggestionsList, suggestions)
         if suggestions and suggestions.is_visible:
             if event.key == "up":
                 suggestions.move_up()
                 event.prevent_default()
+                event.stop()
                 return
             elif event.key == "down":
                 suggestions.move_down()
                 event.prevent_default()
+                event.stop()
                 return
-            elif event.key in ("enter", "tab"):
+            elif event.key == "tab":
                 value = suggestions.get_selected_value()
                 if value:
                     self.apply_suggestion(value)
-                    # If it's a directory suggestion (ends with /), keep suggestions open for navigation
                     current_text = self.text
                     if current_text.endswith("/") and "@" in current_text:
-                        # Trigger re-evaluation of suggestions for the new path
                         self._check_at_mention(current_text)
-                        event.prevent_default()
-                        return
-                suggestions.close()
-                event.prevent_default()
-                # After selecting a file/folder via @ mention, always just focus
-                # and let the user continue typing their prompt. Never auto-send.
-                if "@" in self.text:
-                    self.cursor_position = len(self.text)
-                    self.refresh()
-                    self.focus()
+                    event.prevent_default()
+                    event.stop()
                     return
-                text = self.text
-                if text.startswith("/"):
-                    parts = text.split()
-                    cmd_name = parts[0] if parts else ""
-                    requires_args = self.app.command_requires_arguments(cmd_name) if hasattr(self.app, "command_requires_arguments") else False
-                    if requires_args:
-                        # Show hint in placeholder that arguments are needed
-                        original_placeholder = self.placeholder
-                        self.placeholder = f"{cmd_name} requires arguments (e.g., {cmd_name} <value>)"
-                        self.cursor_position = len(self.text)
-                        self.refresh()
-                        self.focus()
-                    else:
-                        self.text = ""
-                        self.post_message(self.MessageSent(text.strip()))
-                else:
-                    self.text = ""
-                    self.post_message(self.MessageSent(text.strip()))
-                return
-            elif event.key == "escape":
+
+        if event.key == "escape":
+            if suggestions:
                 suggestions.close()
-                event.prevent_default()
-                return
-
-        if event.key == "enter":
-            text = self.text
-            if text.strip():
-                self.text = ""
-                self.post_message(self.MessageSent(text.strip()))
             event.prevent_default()
+            event.stop()
             return
-        elif event.key == "shift+enter":
-            event.prevent_default()
-            return
-
-        # watch_value handles @ detection reactively when value changes.
-        # No additional action needed here for normal keystrokes.
 
     def _emit_text_changed(self):
         text = self.text
@@ -151,7 +163,7 @@ class InputBox(Input):
 
     def _check_at_mention(self, text: str) -> None:
         """Check if text contains an @ mention and show file suggestions.
-        
+
         When just '@' is typed (no partial path), lists the direct children
         of the workspace (current path). When a partial path ending with '/'
         is provided, lists the direct children of that subdirectory. When a
@@ -166,25 +178,25 @@ class InputBox(Input):
             pass
         if suggestions is None:
             return
-        
+
         # Find the last @ symbol position
         at_pos = text.rfind("@")
         if at_pos == -1:
             suggestions.hide()
             return
-        
+
         # Get the partial path after @
         partial = text[at_pos + 1:]
-        
+
         # If there's a space after @, it means the mention is complete or invalid
         if " " in partial:
             suggestions.hide()
             return
-        
+
         # Determine workspace root
         workspace = getattr(self.app.state, 'workspace', os.getcwd()) if hasattr(self.app, 'state') else os.getcwd()
         workspace = os.path.abspath(workspace)
-        
+
         try:
             if partial == "":
                 # Just @ typed: list direct children of the workspace (current path)
@@ -210,7 +222,7 @@ class InputBox(Input):
                     ]
                 else:
                     entries = []
-            
+
             if entries:
                 suggestions.update_items(entries)
             else:
@@ -235,10 +247,13 @@ class InputBox(Input):
                     suffix = "/"
                 else:
                     suffix = " "
-                self.text = before_at + "@" + suggestion + suffix
+                self.clear()
+                self.insert(before_at + "@" + suggestion + suffix)
             else:
-                self.text = suggestion
+                self.clear()
+                self.insert(suggestion)
         else:
-            self.text = suggestion
-        self.cursor_position = len(self.text)
+            self.clear()
+            self.insert(suggestion)
+        self.move_cursor_end()
         self.refresh()
