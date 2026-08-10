@@ -94,7 +94,7 @@ class InputBox(TextArea):
                 return
             suggestions.close()
             if "@" in self.text:
-                self.move_cursor_end()
+                self.cursor_location = self.document.end
                 self.refresh()
                 self.focus()
             return
@@ -106,7 +106,7 @@ class InputBox(TextArea):
             cmd_name = parts[0] if parts else ""
             requires_args = self.app.command_requires_arguments(cmd_name) if hasattr(self.app, "command_requires_arguments") else False
             if requires_args:
-                self.move_cursor_end()
+                self.cursor_location = self.document.end
                 self.refresh()
                 self.focus()
             else:
@@ -255,5 +255,5 @@ class InputBox(TextArea):
         else:
             self.clear()
             self.insert(suggestion)
-        self.move_cursor_end()
+        self.cursor_location = self.document.end
         self.refresh()
