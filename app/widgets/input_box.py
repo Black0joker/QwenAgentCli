@@ -122,7 +122,8 @@ class InputBox(TextArea):
             cmd_name = parts[0] if parts else ""
             requires_args = self.app.command_requires_arguments(cmd_name) if hasattr(self.app, "command_requires_arguments") else False
             if requires_args and len(parts) == 1:
-                # Command needs arguments but none provided yet - keep waiting
+                # Command needs arguments - add a space and let user type them
+                self.insert(" ")
                 self.cursor_location = self.document.end
                 self.refresh()
                 self.focus()
