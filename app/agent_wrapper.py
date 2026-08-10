@@ -218,6 +218,7 @@ class AgentWrapper:
                 # self._call_callback('on_status', 'Sent ......')
             except Exception as e:
                 Logger.error(f"Failed to send prompt: {e}")
+                Logger.error(f"Prompt: {prompt_to_send}")
                 Logger.error(traceback.format_exc())
                 self._call_callback('on_error', f"Failed to send prompt: {e}")
                 return
