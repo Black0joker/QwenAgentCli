@@ -1501,28 +1501,46 @@ def execute_tool(name: str, arguments: dict):
                 # Use cached compiled pattern to avoid recompilation on repeated searches
                 pattern = _get_compiled_pattern(arguments['pattern'])
                 include = arguments.get('include', '*')
-                full_pattern = os.path.join(search_path, '**', include)
                 # Pre-compute relpath base to avoid repeated string operations
                 current_path_norm = CURRENT_PATH
                 max_results = 500  # Cap results to prevent memory issues on large codebases
-                for filepath in glob_module.glob(full_pattern, recursive=True):
-                    if os.path.isfile(filepath):
-                        try:
-                            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-                                rel_file = os.path.relpath(filepath, current_path_norm)
-                                for line_num, line in enumerate(f, 1):
-                                    if pattern.search(line):
-                                        results.append({
-                                            "file": rel_file,
-                                            "line": line_num,
-                                            "content": line.rstrip()
-                                        })
-                                        if len(results) >= max_results:
-                                            break
-                        except (PermissionError, UnicodeDecodeError):
-                            continue
-                    if len(results) >= max_results:
-                        break
+
+                # If search_path is a file, search it directly instead of globbing
+                if os.path.isfile(search_path):
+                    try:
+                        with open(search_path, 'r', encoding='utf-8', errors='ignore') as f:
+                            rel_file = os.path.relpath(search_path, current_path_norm)
+                            for line_num, line in enumerate(f, 1):
+                                if pattern.search(line):
+                                    results.append({
+                                        "file": rel_file,
+                                        "line": line_num,
+                                        "content": line.rstrip()
+                                    })
+                                    if len(results) >= max_results:
+                                        break
+                    except (PermissionError, UnicodeDecodeError):
+                        pass
+                else:
+                    full_pattern = os.path.join(search_path, '**', include)
+                    for filepath in glob_module.glob(full_pattern, recursive=True):
+                        if os.path.isfile(filepath):
+                            try:
+                                with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+                                    rel_file = os.path.relpath(filepath, current_path_norm)
+                                    for line_num, line in enumerate(f, 1):
+                                        if pattern.search(line):
+                                            results.append({
+                                                "file": rel_file,
+                                                "line": line_num,
+                                                "content": line.rstrip()
+                                            })
+                                            if len(results) >= max_results:
+                                                break
+                            except (PermissionError, UnicodeDecodeError):
+                                continue
+                        if len(results) >= max_results:
+                            break
                 return {
                     "status": "success",
                     "tool": "grep_search",
