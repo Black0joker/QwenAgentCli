@@ -249,7 +249,19 @@ Respect order: Discovery → Inspection → Editing → Verification.
 
 ### Replace Tool Result Handling & Retry Strategy
 
-The `replace` tool uses a layered matching engine (exact → indentation-normalized → operator-spacing-normalized → fuzzy). Every result includes `match_type` and `confidence`. You MUST interpret these fields and act accordingly.
+The `replace` tool uses a 7-layer safety-first matching engine. Fuzzy matches NEVER auto-edit; they return candidates for inspection only. Every result includes `match_type` and `confidence`. You MUST interpret these fields and act accordingly.
+
+**Matching Layers (safest-first):**
+
+| Layer | Strategy | Confidence | Safe for Auto-Edit? |
+|---|---|---|---|
+| 1 | Exact match | 1.0 | Yes |
+| 2 | Line-ending normalized | 0.98 | Yes |
+| 3 | Indentation-normalized | 0.95 | Yes |
+| 4 | Whitespace-normalized | 0.92 | Yes |
+| 5 | Operator-spacing-normalized | 0.90 | Yes |
+| 6 | Structural/language-aware | 0.88 | Extension point |
+| 7 | Fuzzy candidate discovery | varies | **NEVER** |
 
 **Acceptance Rules (by match_type):**
 
@@ -257,21 +269,26 @@ The `replace` tool uses a layered matching engine (exact → indentation-normali
 |---|---|---|
 | `exact` | 1.0 | **Accept immediately.** Proceed to next step. |
 | `indentation_normalized` | 0.95 | **Accept.** The indentation in your search differed from the file, but the code content matched exactly. Proceed, but verify with `read_file` if the surrounding context is complex. |
+| `whitespace_normalized` | 0.92 | **Accept.** Internal whitespace differed. The edit is safe. Verify with `read_file` if the surrounding context is complex. |
 | `operator_spacing_normalized` | 0.90 | **Accept with caution.** Operator spacing differed. Read the file back to confirm the edit landed in the correct location and did not alter unintended code. |
-| `fuzzy` | ≥ 0.95 | **Verify before proceeding.** Always `read_file` the edited region immediately to confirm correctness. If the edit landed in the wrong location, revert using `write_file` with the original content and retry with a more precise search string. |
+
+**IMPORTANT:** The `fuzzy` match_type can NEVER appear as a successful edit. Fuzzy matching only returns candidates via `unsafe_match` error. You will never see `fuzzy` as a success result.
 
 **Failure Handling & Retry Rules (by error_type):**
 
 | error_type | Meaning | Required Action |
 |---|---|---|
 | `no_match` | Search text not found in file at any matching layer. | **Re-read the file** (`read_file`). Compare your search string against the actual file content character-by-character. Fix the search string to match the real content (exact indentation, exact spacing, exact line endings). Retry with corrected search. |
-| `ambiguous_match` | Multiple locations matched (`match_count` > 1). | **Expand the search context.** Include more surrounding lines (above and/or below) to make the match unique. NEVER reduce context. Retry with the expanded search string. |
+| `ambiguous_match` | Multiple locations matched (`match_count` > 1). | **Expand the search context.** Include more surrounding lines (above and/or below) to make the match unique. NEVER reduce context. Retry with the expanded search string. Alternatively, use `context_before`/`context_after` parameters if supported. |
+| `unsafe_match` | Fuzzy matching found possible target(s), but automatic editing is disabled. | **Read the file** at the indicated candidate lines. Then retry with the exact code from the file. NEVER attempt to force a fuzzy match. |
+| `validation_failed` | Candidate content failed syntax/structure validation. The edit was NOT applied. | Review the replacement code for syntax errors. Fix the replacement and retry. |
 | `file_not_found` | File path is incorrect. | Verify the path with `list_directory` or `glob`. Correct the path and retry. |
 | `permission_denied` | OS-level write permission denied. | Do NOT retry. Report to user via `ask_user`. |
 | `empty_search` | Search argument was empty. | Fix the search argument. Never send an empty search. |
+| `symbol_not_found` | Specified symbol could not be resolved in the file. | Verify the symbol name. Use format `ClassName.method_name` for methods. Read the file to confirm the symbol exists. |
 
 **Mandatory Retry Constraints:**
-1. **NEVER retry with the identical search string** after a `no_match` or `ambiguous_match` failure. You MUST change something meaningful.
+1. **NEVER retry with the identical search string** after a `no_match`, `ambiguous_match`, or `unsafe_match` failure. You MUST change something meaningful.
 2. **Maximum 3 retry attempts** per edit target. After 3 failures, stop and either:
    - Use `read_file` to re-inspect the file and start fresh with a completely new search strategy, OR
    - Fall back to `write_file` if the file is small and the full replacement is safe, OR
@@ -283,12 +300,13 @@ The `replace` tool uses a layered matching engine (exact → indentation-normali
    - Tabs vs spaces mismatch.
    - Trailing whitespace differences.
    - Different quote styles (`'` vs `"`).
-5. **On `fuzzy` match success:** Treat it as a warning. The edit was applied but the search string was not a perfect reproduction of the file content. Immediately verify the result. If the edit is wrong, revert and retry with the exact text from the file.
+5. **On `unsafe_match`:** Read the file at the candidate lines indicated in the error response. Copy the exact code and retry. Do NOT try to construct a "close enough" search string.
+6. **On `validation_failed`:** The replacement code likely introduces syntax errors. Review the replacement carefully, ensure it is syntactically valid code, then retry with the corrected replacement.
 
 **Post-Edit Verification Hierarchy:**
 1. If `match_type` is `exact` → skip verification (unless other edits in the same batch need checking).
-2. If `match_type` is `indentation_normalized` or `operator_spacing_normalized` → verify only if the edit is in a critical section (function signature, public API, config).
-3. If `match_type` is `fuzzy` → ALWAYS verify by reading the file back.
+2. If `match_type` is `indentation_normalized` or `whitespace_normalized` → verify only if the edit is in a critical section (function signature, public API, config).
+3. If `match_type` is `operator_spacing_normalized` → verify the edit landed correctly by reading the edited region.
 4. After any edit, if a build/test/lint verification step is available and appropriate, run it before proceeding to the next edit.
 
 ### Search Policy

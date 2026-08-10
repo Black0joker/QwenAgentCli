@@ -1705,15 +1705,26 @@ def execute_tool(name: str, arguments: dict):
                 operation="replace"
             )
             if edit_result.success:
+                result_data = {
+                    "replacements_made": 1,
+                    "match_type": edit_result.match_type,
+                    "confidence": edit_result.confidence
+                }
+                if edit_result.diff_preview:
+                    result_data["diff_preview"] = edit_result.diff_preview
+                if edit_result.lines_added > 0:
+                    result_data["lines_added"] = edit_result.lines_added
+                if edit_result.lines_removed > 0:
+                    result_data["lines_removed"] = edit_result.lines_removed
+                if edit_result.start_line is not None:
+                    result_data["start_line"] = edit_result.start_line
+                if edit_result.end_line is not None:
+                    result_data["end_line"] = edit_result.end_line
                 return {
                     "status": "success",
                     "tool": "replace",
                     "path": arguments['path'],
-                    "result": {
-                        "replacements_made": 1,
-                        "match_type": edit_result.match_type,
-                        "confidence": edit_result.confidence
-                    }
+                    "result": result_data
                 }
             else:
                 Logger.error(f"Tool 'replace' failed: {edit_result.error} - {edit_result.message} (path={arguments['path']}, match_count={edit_result.match_count})")
@@ -1723,8 +1734,12 @@ def execute_tool(name: str, arguments: dict):
                 }
                 if edit_result.hint:
                     error_result["hint"] = edit_result.hint
+                if edit_result.suggested_action:
+                    error_result["suggested_action"] = edit_result.suggested_action
                 if edit_result.match_count > 0:
                     error_result["match_count"] = edit_result.match_count
+                if edit_result.candidates:
+                    error_result["candidates"] = edit_result.candidates
                 return {
                     "status": "error",
                     "tool": "replace",
