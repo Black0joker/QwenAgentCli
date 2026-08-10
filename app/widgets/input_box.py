@@ -91,13 +91,29 @@ class InputBox(TextArea):
                 current_text = self.text
                 if current_text.endswith("/") and "@" in current_text:
                     self._check_at_mention(current_text)
+                    return
+                suggestions.close()
+                if "@" in self.text:
+                    self.cursor_location = self.document.end
+                    self.refresh()
+                    self.focus()
+                    return
+                # Command suggestion was applied: check if it requires args before sending
+                text = self.text
+                if text.strip():
+                    parts = text.split()
+                    cmd_name = parts[0] if parts else ""
+                    requires_args = self.app.command_requires_arguments(cmd_name) if hasattr(self.app, "command_requires_arguments") else False
+                    if requires_args and len(parts) == 1:
+                        # Command needs arguments - add a space and let user type them
+                        self.insert(" ")
+                        self.cursor_location = self.document.end
+                        self.refresh()
+                        self.focus()
+                    else:
+                        self.clear()
+                        self.post_message(self.MessageSent(text.strip()))
                 return
-            suggestions.close()
-            if "@" in self.text:
-                self.cursor_location = self.document.end
-                self.refresh()
-                self.focus()
-            return
 
         # Send the message
         text = self.text
@@ -105,7 +121,8 @@ class InputBox(TextArea):
             parts = text.split()
             cmd_name = parts[0] if parts else ""
             requires_args = self.app.command_requires_arguments(cmd_name) if hasattr(self.app, "command_requires_arguments") else False
-            if requires_args:
+            if requires_args and len(parts) == 1:
+                # Command needs arguments but none provided yet - keep waiting
                 self.cursor_location = self.document.end
                 self.refresh()
                 self.focus()
