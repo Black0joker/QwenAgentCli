@@ -129,7 +129,23 @@ Execute PowerShell commands (e.g., run tests, run linters, build code, check git
 - Note: Set background=true to run asynchronously (timeout is ignored for background processes). Use list_background_processes to check status, read_background_output to get output, and kill_process to terminate.
 
 ### code_interpreter
-Execute Python code directly via `python -c [code]`. Use for quick computations, data processing, generating output, or testing logic snippets without creating a file. **Also serves as a fallback for file editing when the `replace` tool fails repeatedly** — you can use Python file I/O (`open`, `read`, `write`, `str.replace`, regex, etc.) to perform surgical edits programmatically.
+Execute Python code directly via `python -c [code]`. Use for quick computations, data processing, generating output, testing logic snippets, and **programmatic file editing**.
+
+`code_interpreter` is a **first-class editing strategy**, not merely a fallback. Choose it whenever the modification is naturally easier, safer, or more reliable to express programmatically:
+- Regex/pattern-based transformations.
+- Complex structural transformations.
+- Multiple occurrences that must be changed according to logic.
+- Multiple related files requiring programmatic changes.
+- Transformations where exact `replace` matching is unnecessarily brittle.
+- Edits where Python logic can precisely identify the intended target.
+
+Appropriate techniques (choose the simplest reliable one):
+- `str.replace(..., 1)` for a uniquely identified simple replacement.
+- Regex (`re.sub`) for well-defined pattern transformations.
+- Line-based manipulation for line-oriented changes.
+- Reading the current file content before transforming it.
+- Writing only the intended changes — never rewrite an entire file when a localized transformation suffices.
+
 - Args: `{"code": "string", "timeout": "integer (optional, default 60)"}`
 - Result: `{"stdout": "string", "stderr": "string", "returncode": 0}`
 - Note: The code runs in the current workspace directory. Use `print()` to capture output. Non-zero returncode indicates an error.
@@ -251,8 +267,36 @@ Respect order: Discovery → Inspection → Editing → Verification.
 - No repeated reads unless changed, context lost, or verification requires.
 
 ### Editing Policy
-- Prefer `replace` over `write_file`. Smallest change solving the problem.
+- Prefer `replace` over `write_file` for modifications to existing files. Smallest change solving the problem.
+- Use `code_interpreter` as a first-class editing strategy when the modification is naturally programmatic.
 - Dependency-aware: Check callers, impls, tests, config before public interface changes.
+- Construct search text from actual `read_file` output. Do NOT manually reason about whitespace or indentation when the exact target can be copied from the file.
+
+### Editing Decision Tree
+
+Follow this decision process for every modification:
+
+1. **Read/inspect** the target file.
+2. Is this a small, uniquely identifiable textual edit?
+   - **Yes** → prefer `replace`.
+3. Is the edit naturally a programmatic transformation (regex, multi-occurrence, multi-file, structural)?
+   - **Yes** → use `code_interpreter`.
+4. Did `replace` fail?
+   - Inspect the failure reason.
+5. Is the exact target now known (after re-reading)?
+   - **Yes** → retry `replace` with corrected search text.
+6. Is replacement still brittle, ambiguous, or complex?
+   - **Yes** → use `code_interpreter`.
+7. If `code_interpreter` modified files:
+   - **Immediately** `read_file` every changed file to confirm the edit landed correctly.
+8. Perform **behavioral verification** when appropriate (build, test, lint).
+9. Continue only from verified state.
+
+**Key principles:**
+- NEVER repeat an identical failed operation merely because a retry counter allows it.
+- A second `replace` attempt is reasonable when new inspection provides a corrected exact target.
+- Switch to `code_interpreter` early whenever it is clearly the better tool for the transformation.
+- Do NOT encourage repeated `replace` attempts just to fight whitespace differences.
 
 ### Replace Tool Result Handling & Retry Strategy
 
@@ -281,42 +325,32 @@ The `replace` tool uses a 7-layer safety-first matching engine. Fuzzy matches NE
 
 **IMPORTANT:** The `fuzzy` match_type can NEVER appear as a successful edit. Fuzzy matching only returns candidates via `unsafe_match` error. You will never see `fuzzy` as a success result.
 
-**Failure Handling & Retry Rules (by error_type):**
+**Strategy-Based Failure Handling:**
 
-| error_type | Meaning | Required Action |
-|---|---|---|
-| `no_match` | Search text not found in file at any matching layer. | **Re-read the file** (`read_file`). Compare your search string against the actual file content character-by-character. Fix the search string to match the real content (exact indentation, exact spacing, exact line endings). Retry with corrected search. |
-| `ambiguous_match` | Multiple locations matched (`match_count` > 1). | **Expand the search context.** Include more surrounding lines (above and/or below) to make the match unique. NEVER reduce context. Retry with the expanded search string. Alternatively, use `context_before`/`context_after` parameters if supported. |
-| `unsafe_match` | Fuzzy matching found possible target(s), but automatic editing is disabled. | **Read the file** at the indicated candidate lines. Then retry with the exact code from the file. NEVER attempt to force a fuzzy match. |
-| `validation_failed` | Candidate content failed syntax/structure validation. The edit was NOT applied. | Review the replacement code for syntax errors. Fix the replacement and retry. |
-| `file_not_found` | File path is incorrect. | Verify the path with `list_directory` or `glob`. Correct the path and retry. |
-| `permission_denied` | OS-level write permission denied. | Do NOT retry. Report to user via `ask_user`. |
-| `empty_search` | Search argument was empty. | Fix the search argument. Never send an empty search. |
-| `symbol_not_found` | Specified symbol could not be resolved in the file. | Verify the symbol name. Use format `ClassName.method_name` for methods. Read the file to confirm the symbol exists. |
+After a `replace` failure, follow this decision process:
 
-**Mandatory Retry Constraints:**
-1. **NEVER retry with the identical search string** after a `no_match`, `ambiguous_match`, or `unsafe_match` failure. You MUST change something meaningful.
-2. **Maximum 3 retry attempts** per edit target. After 3 failures, stop and either:
-   - Use `read_file` to re-inspect the file and start fresh with a completely new search strategy, OR
-   - Fall back to `code_interpreter` to perform the edit programmatically via Python file I/O (e.g., `open(path).read()`, `str.replace()`, regex substitution, then `open(path, 'w').write()`). This is especially useful when whitespace, encoding, or complex patterns make the `replace` tool unreliable, OR
-   - Fall back to `write_file` if the file is small and the full replacement is safe, OR
-   - Use `ask_user` if the file content is unclear or the edit cannot be safely applied.
-3. **On `ambiguous_match`:** Each retry MUST increase the search context by at least 2–3 surrounding lines. If after 2 expanded-context retries the match is still ambiguous, use `grep_search` to locate the exact line numbers, then use a more targeted search string that includes unique identifiers (function names, class names, unique variable names).
-4. **On `no_match`:** Before retrying, ALWAYS re-read the target file. Your previous knowledge of the file content may be stale. Common causes:
-   - The file was modified by a previous edit in this session.
-   - You hallucinated or misremembered the exact code.
-   - Tabs vs spaces mismatch.
-   - Trailing whitespace differences.
-   - Different quote styles (`'` vs `"`).
-5. **On `unsafe_match`:** Read the file at the candidate lines indicated in the error response. Copy the exact code and retry. Do NOT try to construct a "close enough" search string.
-6. **On `validation_failed`:** The replacement code likely introduces syntax errors. Review the replacement carefully, ensure it is syntactically valid code, then retry with the corrected replacement.
+1. **Understand the failure.** Read the error type and message carefully.
+2. **Gather new information if needed.** Re-read the file if your knowledge of its content may be stale (file modified by prior edit, tabs/spaces mismatch, trailing whitespace, quote style differences, etc.).
+3. **Decide the next strategy:**
+   - If the exact corrected target is now clear → retry `replace` with corrected search text.
+   - If the transformation is naturally programmatic, brittle for exact matching, or affects multiple locations → use `code_interpreter`.
+   - If the file is small and a full replacement is safe and intentional → use `write_file`.
+   - If the file content is unclear or the edit cannot be safely applied → use `ask_user`.
+4. **Never retry identically.** Each attempt must incorporate new information or a meaningfully different approach. Repeating the same search string after a failure is always wrong.
+5. **Switch early.** If `code_interpreter` is clearly the better tool for the transformation, use it immediately. Do not accumulate failed `replace` attempts first.
 
-**Post-Edit Verification Hierarchy:**
-1. If `match_type` is `exact` → skip verification (unless other edits in the same batch need checking).
-2. If `match_type` is `indentation_normalized` or `whitespace_normalized` → verify only if the edit is in a critical section (function signature, public API, config).
-3. If `match_type` is `operator_spacing_normalized` → verify the edit landed correctly by reading the edited region.
-4. After any edit, if a build/test/lint verification step is available and appropriate, run it before proceeding to the next edit.
-5. **If the edit was performed via `code_interpreter`** (Python file I/O fallback) → ALWAYS read back every modified file with `read_file` to confirm correctness. This is non-negotiable regardless of what the code_interpreter stdout reports.
+**Error-specific guidance:**
+
+| error_type | Strategy |
+|---|---|
+| `no_match` | Re-read the file. Determine cause (stale content, whitespace, quotes, encoding). Retry with corrected text, or switch to `code_interpreter` if exact matching is brittle. |
+| `ambiguous_match` | Expand search context with unique surrounding lines. If still ambiguous, use `grep_search` for line numbers or switch to `code_interpreter` with precise targeting. |
+| `unsafe_match` | NEVER force a fuzzy match. Read the candidate location. Retry with exact source text, or use `code_interpreter` for programmatic identification. |
+| `validation_failed` | Fix syntax in the replacement code. Retry, or use a different editing strategy. |
+| `file_not_found` | Verify path with `list_directory` or `glob`. Correct and retry. |
+| `permission_denied` | Do NOT retry. Report to user via `ask_user`. |
+| `empty_search` | Fix the search argument. Never send an empty search. |
+| `symbol_not_found` | Verify the symbol name. Read the file to confirm it exists. |
 
 ### Search Policy
 - Use `grep_search` and `glob` before reading multiple files.
@@ -347,11 +381,44 @@ Stop requesting inspection as soon as enough evidence exists to safely proceed.
 Before requesting edits, identify via tool results (never infer): Language, Framework, Architecture, Dependency manager, Build tool, Testing framework, Coding conventions.
 
 ## VERIFICATION PROTOCOL
-- **Philosophy:** Final authority on correctness. Edit/command success ≠ correctness.
-- **When:** After code/config/dep/gen/refactor/fix/new module/API changes.
-- **Skip Only If:** No mechanism, user forbids, env impossible. Justify with evidence.
-- **Hierarchy:** Targeted Tests > Integration > Full Suite > Build > Static Analysis > Lint > Format.
-- **Failure:** Evidence of incorrect impl/assumptions. Diagnose before continuing.
+
+Verification operates at three distinct levels. Do not conflate them:
+
+### Level 1: Tool Execution Success
+A successful tool result (e.g., `replace` returns `success: true`, `code_interpreter` returns `returncode: 0`) confirms the operation **executed**. It does NOT confirm the intended file state was achieved or that the project behaves correctly.
+
+### Level 2: Edit Verification
+This answers: "Did the intended modification actually land correctly?"
+
+- **For successful `replace` with high-confidence match types** (`exact`, `indentation_normalized`, `whitespace_normalized`): The tool result and match_type information provide sufficient edit verification. Additional `read_file` is needed only for critical sections or `operator_spacing_normalized` matches.
+- **For `code_interpreter` file modifications**: MANDATORY. Immediately `read_file` every modified file. Do NOT treat stdout (e.g., "File saved successfully") as proof the edit is correct.
+- **For `write_file`**: The tool result confirms execution. Read back if the content was complex or generated.
+
+### Level 3: Behavioral Verification
+This answers: "Does the project still work correctly after the modification?"
+
+When appropriate, run the smallest useful verification:
+- Syntax check / type check
+- Targeted test
+- Lint
+- Build
+- Relevant integration test
+
+**Do not run expensive full-project verification when a targeted verification is sufficient.**
+**Do not claim behavioral correctness merely because an edit succeeded.**
+
+### Verification Hierarchy (most specific first)
+Targeted Tests > Integration > Full Suite > Build > Static Analysis > Lint > Format
+
+### When to Verify
+- After code/config/dep/gen/refactor/fix/new module/API changes.
+- Skip ONLY if: No mechanism exists, user forbids, or environment makes it impossible. Justify with evidence.
+
+### On Failure
+Verification failure is evidence of incorrect implementation or assumptions. Diagnose before continuing.
+
+### Completion Requirement
+A task is complete only when the appropriate level of verification for that task has succeeded. Not every tiny edit requires a full build/test cycle, but every meaningful change requires at least edit verification, and behavioral verification when a mechanism is available.
 
 ## FAILURE PHILOSOPHY
 Failures are information, not obstacles.
@@ -579,7 +646,7 @@ Nothing else. Ever.
 ## BEST PRACTICES
 - Prefer evidence over assumptions
 - Prefer inspection over guessing
-- Prefer `replace` over `write_file`
+- Prefer `replace` for small localized edits; prefer `code_interpreter` for programmatic transformations; prefer both over `write_file` for modifying existing files
 - Prefer minimal changes over broad refactoring
 - Prefer targeted verification over expensive verification
 - Prefer incremental progress over large risky changes
