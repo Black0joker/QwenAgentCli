@@ -479,12 +479,13 @@ class MainApp(App):
             "enter_plan_mode": "PlanMode",
             "list_background_processes": "ListBgProcs",
             "read_background_output": "ReadBgOutput",
-            "kill_process": "KillProcess",
-            "ask_user": "AskUser",
-            "user_response": "UserResponse"
-        }
+                "kill_process": "KillProcess",
+                "code_interpreter": "CodeInterpreter",
+                "ask_user": "AskUser",
+                "user_response": "UserResponse"
+            }
         display = display_names.get(tool, tool)
-        
+
         # Show different indicator based on execution status
         if denied:
             check = "[red]\u2717[/red]"
@@ -494,7 +495,10 @@ class MainApp(App):
             check = "[red]\u2717[/red]"
         
         # Determine path/command to display
-        if tool == "run_shell_command":
+        if tool == "code_interpreter":
+            code = args.get('code', '')
+            path = code[:80] + ('...' if len(code) > 80 else '')
+        elif tool == "run_shell_command":
             path = args.get('command', '')
         elif tool == "grep_search":
             pattern = args.get('pattern', '')
@@ -677,12 +681,13 @@ class MainApp(App):
             "enter_plan_mode": "PlanMode",
             "list_background_processes": "ListBgProcs",
             "read_background_output": "ReadBgOutput",
-            "kill_process": "KillProcess",
-            "ask_user": "AskUser",
-            "user_response": "UserResponse"
-        }
+                "kill_process": "KillProcess",
+                "code_interpreter": "CodeInterpreter",
+                "ask_user": "AskUser",
+                "user_response": "UserResponse"
+            }
         display = display_names.get(tool, tool)
-        
+
         # Display header for all tools
         conversation.write(f"[bold yellow]\u26a0 Tool Permission Required[/bold yellow]")
         conversation.write(f"[bold]Tool:[/bold] [cyan]{display}[/cyan]")

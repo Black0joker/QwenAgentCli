@@ -564,6 +564,60 @@ def _handle_shell_command(arguments: dict):
         }
 
 
+def _handle_code_interpreter(arguments: dict) -> dict:
+    """Handle the code_interpreter tool: execute Python code via python -c."""
+    code = arguments.get('code')
+    if not code:
+        return {
+            "status": "error",
+            "tool": "code_interpreter",
+            "result": {"error_msg": "Missing 'code' argument"}
+        }
+
+    timeout = arguments.get('timeout', 60)
+    try:
+        timeout = int(timeout)
+    except (ValueError, TypeError):
+        timeout = 60
+
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=CURRENT_PATH,
+        )
+        return {
+            "status": "success",
+            "tool": "code_interpreter",
+            "result": {
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "returncode": result.returncode,
+            }
+        }
+    except subprocess.TimeoutExpired as e:
+        stdout = e.stdout.decode() if isinstance(e.stdout, (bytes, bytearray)) else (e.stdout or '')
+        stderr = e.stderr.decode() if isinstance(e.stderr, (bytes, bytearray)) else (e.stderr or '')
+        return {
+            "status": "success",
+            "tool": "code_interpreter",
+            "result": {
+                "stdout": stdout,
+                "stderr": stderr,
+                "returncode": -1,
+            }
+        }
+    except Exception as e:
+        Logger.error(f"Tool 'code_interpreter' failed: {e}")
+        return {
+            "status": "error",
+            "tool": "code_interpreter",
+            "result": {"error_msg": str(e)}
+        }
+
+
 def _handle_list_background_processes() -> dict:
     """Handle the list_background_processes tool with thread-safe state access.
     
@@ -1301,12 +1355,18 @@ EXPECTED_TOOLS=[
     }
   },
   {
-    "tool": "run_shell_command",
-    "arguments": {
-      "command": "string",
-      "cwd": "string (optional)",
-      "timeout": "integer (optional)"
-    }
+  "tool": "run_shell_command",
+  "arguments": {
+  "command": "string",
+  "cwd": "string (optional)",
+  "timeout": "integer (optional)"
+  }
+  },
+  {
+  "tool": "code_interpreter",
+  "arguments": {
+  "code": "string"
+  }
   },
   {
     "tool": "list_background_processes",
@@ -1411,9 +1471,11 @@ def execute_tool(name: str, arguments: dict):
                     }
     
     try:
-        if name == "run_shell_command":
+        if name == "code_interpreter":
+            return _handle_code_interpreter(arguments)
+        elif name == "run_shell_command":
             return _handle_shell_command(arguments)
-            
+                
         elif name=="current_path":
             return {
                     "status": "success",

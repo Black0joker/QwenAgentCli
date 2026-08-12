@@ -128,6 +128,12 @@ Execute PowerShell commands (e.g., run tests, run linters, build code, check git
 - Result (background): `{"background_id": "string", "message": "string"}`
 - Note: Set background=true to run asynchronously (timeout is ignored for background processes). Use list_background_processes to check status, read_background_output to get output, and kill_process to terminate.
 
+### code_interpreter
+Execute Python code directly via `python -c [code]`. Use for quick computations, data processing, generating output, or testing logic snippets without creating a file.
+- Args: `{"code": "string", "timeout": "integer (optional, default 60)"}`
+- Result: `{"stdout": "string", "stderr": "string", "returncode": 0}`
+- Note: The code runs in the current workspace directory. Use `print()` to capture output. Non-zero returncode indicates an error.
+
 ### list_background_processes
 Returns tracked background tasks 
 - Args: `{}`
