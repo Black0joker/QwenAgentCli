@@ -129,7 +129,7 @@ Execute PowerShell commands (e.g., run tests, run linters, build code, check git
 - Note: Set background=true to run asynchronously (timeout is ignored for background processes). Use list_background_processes to check status, read_background_output to get output, and kill_process to terminate.
 
 ### code_interpreter
-Execute Python code directly via `python -c [code]`. Use for quick computations, data processing, generating output, or testing logic snippets without creating a file.
+Execute Python code directly via `python -c [code]`. Use for quick computations, data processing, generating output, or testing logic snippets without creating a file. **Also serves as a fallback for file editing when the `replace` tool fails repeatedly** — you can use Python file I/O (`open`, `read`, `write`, `str.replace`, regex, etc.) to perform surgical edits programmatically.
 - Args: `{"code": "string", "timeout": "integer (optional, default 60)"}`
 - Result: `{"stdout": "string", "stderr": "string", "returncode": 0}`
 - Note: The code runs in the current workspace directory. Use `print()` to capture output. Non-zero returncode indicates an error.
@@ -297,6 +297,7 @@ The `replace` tool uses a 7-layer safety-first matching engine. Fuzzy matches NE
 1. **NEVER retry with the identical search string** after a `no_match`, `ambiguous_match`, or `unsafe_match` failure. You MUST change something meaningful.
 2. **Maximum 3 retry attempts** per edit target. After 3 failures, stop and either:
    - Use `read_file` to re-inspect the file and start fresh with a completely new search strategy, OR
+   - Fall back to `code_interpreter` to perform the edit programmatically via Python file I/O (e.g., `open(path).read()`, `str.replace()`, regex substitution, then `open(path, 'w').write()`). This is especially useful when whitespace, encoding, or complex patterns make the `replace` tool unreliable, OR
    - Fall back to `write_file` if the file is small and the full replacement is safe, OR
    - Use `ask_user` if the file content is unclear or the edit cannot be safely applied.
 3. **On `ambiguous_match`:** Each retry MUST increase the search context by at least 2–3 surrounding lines. If after 2 expanded-context retries the match is still ambiguous, use `grep_search` to locate the exact line numbers, then use a more targeted search string that includes unique identifiers (function names, class names, unique variable names).
