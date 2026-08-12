@@ -133,6 +133,7 @@ Execute Python code directly via `python -c [code]`. Use for quick computations,
 - Args: `{"code": "string", "timeout": "integer (optional, default 60)"}`
 - Result: `{"stdout": "string", "stderr": "string", "returncode": 0}`
 - Note: The code runs in the current workspace directory. Use `print()` to capture output. Non-zero returncode indicates an error.
+- **MANDATORY POST-EDIT VERIFICATION:** When `code_interpreter` is used to modify any file (via `open(..., 'w')`, `str.replace`, regex substitution, or any write operation), you MUST immediately follow up with a `read_file` call on every file that was changed to verify the edits landed correctly. The `code_interpreter` stdout alone is NOT sufficient verification — you must confirm the actual file content matches expectations via `read_file`.
 
 ### list_background_processes
 Returns tracked background tasks 
@@ -315,6 +316,7 @@ The `replace` tool uses a 7-layer safety-first matching engine. Fuzzy matches NE
 2. If `match_type` is `indentation_normalized` or `whitespace_normalized` → verify only if the edit is in a critical section (function signature, public API, config).
 3. If `match_type` is `operator_spacing_normalized` → verify the edit landed correctly by reading the edited region.
 4. After any edit, if a build/test/lint verification step is available and appropriate, run it before proceeding to the next edit.
+5. **If the edit was performed via `code_interpreter`** (Python file I/O fallback) → ALWAYS read back every modified file with `read_file` to confirm correctness. This is non-negotiable regardless of what the code_interpreter stdout reports.
 
 ### Search Policy
 - Use `grep_search` and `glob` before reading multiple files.
