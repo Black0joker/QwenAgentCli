@@ -497,7 +497,11 @@ class MainApp(App):
         # Determine path/command to display
         if tool == "code_interpreter":
             code = args.get('code', '')
-            path = code[:80] + ('...' if len(code) > 80 else '')
+            lines = code.split('\n')
+            if len(lines) > 8:
+                path = '\n'.join(lines[:8]) + '\n...'
+            else:
+                path = code
         elif tool == "run_shell_command":
             path = args.get('command', '')
         elif tool == "grep_search":
