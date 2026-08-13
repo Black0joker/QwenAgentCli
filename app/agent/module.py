@@ -443,9 +443,23 @@ def _run_background_process(proc_id: str, command: str, parsed_cmd, first_cmd: s
     Uses subprocess.Popen to read output incrementally as it is produced,
     updating the shared output buffer so that read_background_output can
     return partial results while the process is still running.
+
+    A separate watchdog timer ensures the process is killed even if it
+    produces no output (fixes the per-line-only timeout check bug).
+
     The thread releases all resources (process handles, pipes) upon completion.
     """
     proc = None
+    timed_out = False
+    timeout_timer = None
+
+    def _timeout_watchdog():
+        """Watchdog callback: kill the process if still running after timeout."""
+        nonlocal timed_out
+        if proc is not None and proc.poll() is None:
+            timed_out = True
+            proc.kill()
+
     try:
         # Use Popen for streaming output (merge stderr into stdout)
         if _which_cached(first_cmd):
@@ -472,7 +486,12 @@ def _run_background_process(proc_id: str, command: str, parsed_cmd, first_cmd: s
 
         # Stream output line by line into the shared buffer
         output_lines = []
-        start_time = time.time()
+
+        # Set up a watchdog timer to kill the process even if it produces no output
+        if timeout:
+            timeout_timer = threading.Timer(timeout, _timeout_watchdog)
+            timeout_timer.daemon = True
+            timeout_timer.start()
 
         for line in proc.stdout:
             output_lines.append(line)
@@ -480,15 +499,10 @@ def _run_background_process(proc_id: str, command: str, parsed_cmd, first_cmd: s
             with _state_lock:
                 if proc_id in BACKGROUND_PROCESSES:
                     BACKGROUND_PROCESSES[proc_id]["output"] = "".join(output_lines)
-            # Check timeout
-            if timeout and (time.time() - start_time) > timeout:
-                proc.kill()
-                proc.wait()
-                with _state_lock:
-                    if proc_id in BACKGROUND_PROCESSES:
-                        BACKGROUND_PROCESSES[proc_id]["output"] = "".join(output_lines) + f"\nProcess timed out after {timeout}s"
-                        BACKGROUND_PROCESSES[proc_id]["status"] = "timeout"
-                return
+
+        # Cancel the watchdog timer if the process finished naturally
+        if timeout_timer:
+            timeout_timer.cancel()
 
         # Wait for process to fully exit and get return code
         proc.wait()
@@ -496,17 +510,25 @@ def _run_background_process(proc_id: str, command: str, parsed_cmd, first_cmd: s
 
         with _state_lock:
             if proc_id in BACKGROUND_PROCESSES:
-                BACKGROUND_PROCESSES[proc_id]["output"] = "".join(output_lines)
-                BACKGROUND_PROCESSES[proc_id]["status"] = "completed"
-                BACKGROUND_PROCESSES[proc_id]["returncode"] = returncode
+                if timed_out:
+                    BACKGROUND_PROCESSES[proc_id]["output"] = "".join(output_lines) + f"\nProcess timed out after {timeout}s"
+                    BACKGROUND_PROCESSES[proc_id]["status"] = "timeout"
+                else:
+                    BACKGROUND_PROCESSES[proc_id]["output"] = "".join(output_lines)
+                    BACKGROUND_PROCESSES[proc_id]["status"] = "completed"
+                    BACKGROUND_PROCESSES[proc_id]["returncode"] = returncode
 
     except Exception as ex:
+        if timeout_timer:
+            timeout_timer.cancel()
         with _state_lock:
             if proc_id in BACKGROUND_PROCESSES:
                 BACKGROUND_PROCESSES[proc_id]["output"] = str(ex)
                 BACKGROUND_PROCESSES[proc_id]["status"] = "failed"
     finally:
-        # Release process resources (close pipes, ensure process is dead)
+        # Cancel watchdog timer and release process resources
+        if timeout_timer:
+            timeout_timer.cancel()
         if proc is not None:
             try:
                 if proc.stdout:
@@ -516,7 +538,6 @@ def _run_background_process(proc_id: str, command: str, parsed_cmd, first_cmd: s
                     proc.wait(timeout=5)
             except Exception:
                 pass
-
 
 def _handle_shell_command(arguments: dict):
     """Handle the run_shell_command tool with full validation."""
@@ -639,7 +660,7 @@ def _handle_code_interpreter(arguments: dict) -> dict:
 
     try:
         result = subprocess.run(
-            [sys.executable, "-c", code],
+            ["python", "-c", code],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -882,8 +903,8 @@ class QwenClient:
         self.session = requests.Session()
         
         # Configure SSL certificate verification using cert.pem for request interception
-        if os.path.exists(_CERT_PATH):
-            self.session.verify = _CERT_PATH
+
+        self.session.verify = _CERT_PATH
         
         # Load cookies from JSON file and build session cookies with the active (first) token.
         # The on-disk format uses a 'tokens' list (multi-token rotation); the session itself
@@ -1248,10 +1269,10 @@ class QwenClient:
             'parent_id': parent_message_id,
             'messages': [
                 {
-                    'fid': 'b5c99c0c-5dd6-4650-b804-ac9b7dd14d92',
+                    'fid': str(uuid.uuid4()),
                     'parentId': parent_message_id,
                     'childrenIds': [
-                        '1a9caddb-255c-4cf0-889b-a99e2c97cd1c',
+                        str(uuid.uuid4()),
                     ],
                     'role': 'user',
                     'content': prompt,

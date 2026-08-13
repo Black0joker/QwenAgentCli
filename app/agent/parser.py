@@ -106,7 +106,6 @@ def parse_stream(response) -> Generator[dict, None, None]:
                     "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
                 }
 
-            keep_alive_count += 1
             if keep_alive_count >= 10:
                 yield {
                     "type": "error",
@@ -117,8 +116,10 @@ def parse_stream(response) -> Generator[dict, None, None]:
             continue
 
         if not response_id_sent:
-            response_id = event.get("response.created").get("response_id")
-            chat_id=event.get('response.created').get("chat_id")
+            resp_created = event.get("response.created")
+            if resp_created and isinstance(resp_created, dict):
+                response_id = resp_created.get("response_id")
+                chat_id = resp_created.get("chat_id")
             if response_id and chat_id:
                 response_id_sent = True
                 LOG_FILE = _BASE / "logs" / f"{chat_id}/stream_log_{response_id}.log"

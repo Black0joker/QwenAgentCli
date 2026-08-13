@@ -1,6 +1,8 @@
 import json
 import os
 import sys
+import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
@@ -16,16 +18,36 @@ else:
 
 COOKIE_FILE = _BASE_DIR / "config" / "cookies.json"
 
+
+def _build_timezone_string() -> str:
+    """Build a timezone string matching the format expected by the API.
+
+    Example output: 'Thu Aug 13 2026 14:30:00 GMT+0300'
+    """
+    now = datetime.now().astimezone()
+    utc_offset = now.utcoffset()
+    if utc_offset is None:
+        offset_str = "GMT+0000"
+    else:
+        total_seconds = int(utc_offset.total_seconds())
+        sign = "+" if total_seconds >= 0 else "-"
+        total_seconds = abs(total_seconds)
+        hours, remainder = divmod(total_seconds, 3600)
+        minutes = remainder // 60
+        offset_str = f"GMT{sign}{hours:02d}{minutes:02d}"
+    return now.strftime(f"%a %b %d %Y %H:%M:%S {offset_str}")
+
+
 # Headers as constants
 HEADERS = {
     'Host': 'chat.qwen.ai',
     'Pragma': 'no-cache',
     'Cache-Control': 'no-cache',
-    'X-Request-Id': '43f6ae12-a8c4-435f-8369-de5184b64591',
+    'X-Request-Id': str(uuid.uuid4()),
     'sec-ch-ua-platform': '"Windows"',
     'X-Accel-Buffering': 'no',
     'Accept-Language': 'en-US,en;q=0.9',
-    'Timezone': 'Sun Jul 19 2026 11:20:27 GMT+0300',
+    'Timezone': _build_timezone_string(),
     'sec-ch-ua': '"Not;A=Brand";v="8", "Chromium";v="150", "Brave";v="150"',
     'sec-ch-ua-mobile': '?0',
     'source': 'web',
