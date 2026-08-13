@@ -28,5 +28,5 @@ class CustomFooter(Static):
             parts.append(f"[dim]Mode:[/dim] {mode}")
             parts.append(f"[dim]Permission:[/dim] {permission_mode}")
             return "  ".join(parts)
-        parts = ["[dim]Workspace:[/dim] .", "[dim]Model:[/dim] Qwen3.7-Max", f"[dim]Mode:[/dim] {mode}", f"[dim]Permission:[/dim] {permission_mode}"]
+        parts = ["[dim]Workspace:[/dim] .", "[dim]Model:[/dim] Qwen3.8-Max", f"[dim]Mode:[/dim] {mode}", f"[dim]Permission:[/dim] {permission_mode}"]
         return "  ".join(parts)

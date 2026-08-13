@@ -894,7 +894,7 @@ def get_working_directory():
     return CURRENT_PATH
 
 class QwenClient:
-    """Client for interacting with the DeepSeek chat API."""
+    """Client for interacting with the Qwen chat API."""
     
     # Headers as class constant
     HEADERS = HEADERS
@@ -1355,22 +1355,6 @@ class QwenClient:
         )
         return response.json()
         
-
-
-def replace_code(file_path, old_code, new_code):
-    """Replace only the first occurrence of old_code with new_code in the file."""
-    path = Path(file_path)
-
-    text = path.read_text(encoding="utf-8")
-
-    if old_code not in text:
-        return False
-
-    # Replace only the first occurrence to avoid unintended replacements
-    text = text.replace(old_code, new_code, 1)
-
-    path.write_text(text, encoding="utf-8")
-    return True
 
 
 def load_system_prompt(path: str = "system_qwen.md") -> str:

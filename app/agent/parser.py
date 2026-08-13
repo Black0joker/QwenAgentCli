@@ -3,6 +3,8 @@ from pathlib import Path
 import sys
 from typing import Generator
 
+from app.agent.logger import Logger
+
 
 if getattr(sys, 'frozen', False):
     _BASE = Path(sys.executable).parent
@@ -374,7 +376,7 @@ def parse_answer(events):
                                 }
                         except json.JSONDecodeError as e:
                             # Fallback warning if parsing fails
-                            print(f"[!] Failed to parse action JSON: {e}")
+                            Logger.error(f"[!] Failed to parse action JSON: {e}")
 
                         # Reset action state for the next action in the array
                         in_action_object = False
@@ -387,7 +389,7 @@ def parse_answer(events):
                 try:
                     obj = json.loads(json_buffer)
                 except json.JSONDecodeError as e:
-                    print(f"[!] Failed to parse final JSON: {e}")
+                    Logger.error(f"[!] Failed to parse final JSON: {e}")
                     collecting = False
                     json_buffer = ""
                     continue

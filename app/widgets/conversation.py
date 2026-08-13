@@ -68,7 +68,7 @@ class ConversationView(Container):
             # Other messages (system, agent asks, tool info)
             # Detect Rich markup tags anywhere in the text (not just at the start).
             # Matches patterns like [dim], [bold cyan], [#88d8b0], [/dim], [bold #ff9966], etc.
-            if re.search(r'\[[\w#/ .:=]+\]|\[/', text):
+            if re.search(r'\[/?\s*(?:bold|dim|italic|underline|strike|blink|blink2|reverse|conceal|overline|red|green|blue|cyan|magenta|yellow|white|black|bright_\w+|#[0-9a-fA-F]{3,8}|on\s+\S+|link\s*=)(?:\s+(?:\w+|#[0-9a-fA-F]{3,8}))*\s*\]', text):
                 # Contains intentional Rich markup from our own code - validate and render it
                 try:
                     rich_markup_render(text)
