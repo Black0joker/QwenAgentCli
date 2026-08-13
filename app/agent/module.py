@@ -1334,10 +1334,12 @@ EXPECTED_TOOLS=[
     }
   },
   {
-    "tool": "read_file",
-    "arguments": {
-      "path": "string"
-    }
+      "tool": "read_file",
+      "arguments": {
+          "path": "string",
+          "start_line": "integer (optional)",
+          "end_line": "integer (optional)"
+      }
   },
   {
     "tool": "replace",
@@ -1734,44 +1736,131 @@ def execute_tool(name: str, arguments: dict):
         elif name == "read_file":
             try:
                 file_path = os.path.join(CURRENT_PATH, arguments['path'])
+                # Validate line range arguments
+                start_line = arguments.get('start_line')
+                end_line = arguments.get('end_line')
+                if start_line is not None:
+                    try:
+                        start_line = int(start_line)
+                    except (ValueError, TypeError):
+                        return {
+                            "status": "error",
+                            "tool": "read_file",
+                            "error": {
+                                "code": "INVALID_LINE_RANGE",
+                                "message": f"start_line must be an integer, got: {start_line!r}"
+                            }
+                        }
+                    if start_line < 1:
+                        return {
+                            "status": "error",
+                            "tool": "read_file",
+                            "error": {
+                                "code": "INVALID_LINE_RANGE",
+                                "message": "start_line must be >= 1."
+                            }
+                        }
+                if end_line is not None:
+                    try:
+                        end_line = int(end_line)
+                    except (ValueError, TypeError):
+                        return {
+                            "status": "error",
+                            "tool": "read_file",
+                            "error": {
+                                "code": "INVALID_LINE_RANGE",
+                                "message": f"end_line must be an integer, got: {end_line!r}"
+                            }
+                        }
+                    if end_line < 1:
+                        return {
+                            "status": "error",
+                            "tool": "read_file",
+                            "error": {
+                                "code": "INVALID_LINE_RANGE",
+                                "message": "end_line must be >= 1."
+                            }
+                        }
+                if start_line is not None and end_line is not None and end_line < start_line:
+                    return {
+                        "status": "error",
+                        "tool": "read_file",
+                        "error": {
+                            "code": "INVALID_LINE_RANGE",
+                            "message": "start_line must be less than or equal to end_line."
+                        }
+                    }
                 with open(file_path, encoding="utf-8") as f:
-                    content = f.read()
+                    all_lines = f.readlines()
+                total_lines = len(all_lines)
+                # Determine effective range
+                if start_line is None:
+                    start_line = 1
+                if end_line is None:
+                    # No explicit range: return the entire file from start_line to end
+                    effective_end = total_lines
+                    truncated = False
+                else:
+                    effective_end = min(end_line, total_lines)
+                    truncated = (effective_end < total_lines)
+                # Clamp start_line to file bounds
+                if start_line > total_lines:
+                    # Requested range is beyond EOF - return empty content
+                    return {
+                        "status": "success",
+                        "tool": "read_file",
+                        "result": {
+                            "path": arguments['path'],
+                            "content": "",
+                            "start_line": start_line,
+                            "end_line": start_line,
+                            "total_lines": total_lines,
+                            "truncated": False
+                        }
+                    }
+                # Extract the requested lines (0-indexed)
+                selected_lines = all_lines[start_line - 1:effective_end]
+                content_str = "".join(selected_lines)
                 return {
                     "status": "success",
                     "tool": "read_file",
-                    "path":arguments['path'],
                     "result": {
-                        "content": content
+                        "path": arguments['path'],
+                        "content": content_str,
+                        "start_line": start_line,
+                        "end_line": effective_end,
+                        "total_lines": total_lines,
+                        "truncated": truncated
                     }
                 }
-            except FileNotFoundError as e:
-                Logger.error(f"Tool 'read_file' failed: File not found path={arguments['path']} ({e})")
+            except FileNotFoundError:
+                Logger.error(f"Tool 'read_file' failed: File not found path={arguments['path']}")
                 return {
                     "status": "error",
                     "tool": "read_file",
-                    "path": arguments['path'],
-                    "result": {
-                        "error_msg": f"File not found: {e}"
+                    "error": {
+                        "code": "FILE_NOT_FOUND",
+                        "message": f"File '{arguments['path']}' does not exist."
                     }
                 }
-            except PermissionError as e:
-                Logger.error(f"Tool 'read_file' failed: Permission denied for path={arguments['path']} ({e})")
+            except PermissionError:
+                Logger.error(f"Tool 'read_file' failed: Permission denied for path={arguments['path']}")
                 return {
                     "status": "error",
                     "tool": "read_file",
-                    "path": arguments['path'],
-                    "result": {
-                        "error_msg": f"Permission denied: {e}"
+                    "error": {
+                        "code": "PERMISSION_DENIED",
+                        "message": f"Permission denied while reading '{arguments['path']}'."
                     }
                 }
-            except UnicodeDecodeError as e:
-                Logger.error(f"Tool 'read_file' failed: Invalid UTF-8 for path={arguments['path']} ({e})")
+            except UnicodeDecodeError:
+                Logger.error(f"Tool 'read_file' failed: Invalid UTF-8 for path={arguments['path']}")
                 return {
                     "status": "error",
                     "tool": "read_file",
-                    "path": arguments['path'],
-                    "result": {
-                        "error_msg": f"File is not valid UTF-8: {e}"
+                    "error": {
+                        "code": "INVALID_ENCODING",
+                        "message": f"File '{arguments['path']}' is not valid UTF-8 text."
                     }
                 }
             

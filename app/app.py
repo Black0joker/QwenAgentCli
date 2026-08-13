@@ -530,7 +530,17 @@ class MainApp(App):
         elif tool == "enter_plan_mode":
             plan_value = args.get('plan', True)
             path = f"plan={plan_value}"
-        elif tool in ["list_directory", "read_file", "current_path", "list_background_processes"]:
+        elif tool == "read_file":
+            path = args.get('path', '')
+            start_line = args.get('start_line')
+            end_line = args.get('end_line')
+            if start_line is not None and end_line is not None:
+                path = f"{path} [lines {start_line}-{end_line}]"
+            elif start_line is not None:
+                path = f"{path} [line {start_line}+]"
+            elif end_line is not None:
+                path = f"{path} [lines 1-{end_line}]"
+        elif tool in ["list_directory", "current_path", "list_background_processes"]:
             path = args.get('path', '')
         else:
             path = args.get('path', '')

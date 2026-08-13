@@ -105,9 +105,10 @@ Search for text patterns or regular expressions inside files.
 - Result: `{"results": [{"file": "string", "line": "integer", "content": "string"}]}`
 
 ### read_file
-Reads file content.
-- Args: `{"path": "string"}`
-- Result: `{"content": "string"}`
+Reads file content. Returns the whole file by default; use `start_line`/`end_line` to read a specific range.
+- Args: `{"path": "string", "start_line": "integer (optional)", "end_line": "integer (optional)"}`
+- Result: `{"path": "string", "content": "string", "start_line": "integer", "end_line": "integer", "total_lines": "integer", "truncated": "boolean"}`
+- If the file is large, request a specific line range when possible. If the result is truncated (a range was requested that does not cover the full file), use the returned line metadata to request the next relevant range.
 
 ### write_file
 Creates or completely replaces a file.
