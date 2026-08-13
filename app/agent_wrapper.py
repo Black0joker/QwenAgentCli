@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE, _trigger_file_parse, _wait_for_file_parse_status
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE, _trigger_file_parse, _wait_for_file_parse_status,json_size_kb
 from app.agent.logger import Logger
 from app.agent.parser import stream_events
 
@@ -187,10 +187,13 @@ class AgentWrapper:
                 if prompt!=initial_prompt:
                     # self._call_callback('on_status', 'Sending Results .....')
                     Logger.info(f"{prompt}")
-                    prompt="The tools output is in this uploaded file 'tool_output.txt'"
+                    
                     
                 else:
                     self._call_callback('on_status', 'running')
+
+                if files_to_send !=None:
+                    prompt="The tools output is in this uploaded file 'tool_output.txt'"
                 
                 # Check if plan mode is enabled and prepend a reminder to the prompt
                 from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE
@@ -460,22 +463,28 @@ class AgentWrapper:
 
             # Upload all collected tool results as a single file
             if action_received and results:
-                try:
-                    file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.txt')
-                    # Trigger server-side parsing and wait until status is 'success'
-                    file_id = file_obj.get('id', '')
-                    self._call_callback('on_status', 'Parsing.....')
-                    if file_id:
-                        await asyncio.to_thread(_trigger_file_parse, file_id)
-                        await asyncio.to_thread(_wait_for_file_parse_status, file_id)
-                    self._call_callback('on_status', '')
-                    files_to_send = [file_obj]
-                    last_tool_file = file_obj  # Save for retry scenarios
-                    prompt = ""
-                    Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment")
-                except Exception as upload_err:
-                    Logger.warn(f"File upload failed, falling back to text: {upload_err}")
-                    prompt = f"Tools output:\n{json.dumps(results)}"
+
+                if json_size_kb(results)>118.47:
+
+
+                    try:
+                        file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.txt')
+                        # Trigger server-side parsing and wait until status is 'success'
+                        file_id = file_obj.get('id', '')
+                        self._call_callback('on_status', 'Parsing.....')
+                        if file_id:
+                            await asyncio.to_thread(_trigger_file_parse, file_id)
+                            await asyncio.to_thread(_wait_for_file_parse_status, file_id)
+                        self._call_callback('on_status', '')
+                        files_to_send = [file_obj]
+                        last_tool_file = file_obj  # Save for retry scenarios
+                        prompt = ""
+                        Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment")
+                    except Exception as upload_err:
+                        Logger.warn(f"File upload failed, falling back to text: {upload_err}")
+                        prompt = f"{json.dumps(results)}"
+                else:
+                    prompt = f"{json.dumps(results)}"
 
             if rate_limited_retry:
                 from app.agent.configData import remove_first_token, get_token_count

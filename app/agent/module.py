@@ -41,6 +41,8 @@ _plan_mode_lock = threading.Lock()
 # Cached workspace path to avoid repeated os.path.abspath calls
 _CACHED_WORKSPACE_PATH = None
 
+def json_size_kb(results):
+    return len(json.dumps(results).encode('utf-8')) / 1024
 
 class _DDGParser(HTMLParser):
     """Reusable DuckDuckGo HTML parser. Defined at module level to avoid
