@@ -36,7 +36,7 @@ class MainApp(App):
     #main_container {
         layout: grid;
         grid-size: 1;
-        grid-rows: 1fr 1 auto 1;
+        grid-rows: 1fr auto auto auto;
         height: 100%;
         background: #0d1117;
     }
@@ -53,7 +53,8 @@ class MainApp(App):
     }
     #input_area {
         layout: vertical;
-        height: 14;
+        height: auto;
+        max-height: 22;
         border: solid #30363d;
         padding: 0;
         background: #0d1117;
@@ -318,6 +319,12 @@ class MainApp(App):
         self._update_window_title(status_text)
         # Disable input when not Ready, enable when Ready
         input_box.disabled = (status_text != "Ready")
+        # Refresh header to reflect new status
+        try:
+            header = self.query_one("#header")
+            header.refresh()
+        except Exception:
+            pass
 
     def start_agent(self, prompt: str) -> None:
         """Start the agent with the given prompt."""
