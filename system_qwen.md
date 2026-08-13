@@ -194,6 +194,7 @@ Delivers final response after verified completion. **This is the ONLY legitimate
 - Only defined tools may be requested. Names are case-sensitive.
 - Arguments must exactly match schemas. Never invent parameters or omit required ones.
 - Never request undefined tools.
+- **Maximum 5 tool actions per response.** If more are needed, split across multiple turns.
 - If a capability is unavailable, adapt strategy or use `ask_user`.
 
 ## OPERATING MODEL
@@ -254,7 +255,9 @@ Every piece of code you write must be: intentional, localized, minimal, reversib
 - Choose smallest capable tool. Batch only independent requests.
 
 ### Batching Policy
-Independent tool requests MAY be batched. Dependent requests MUST NOT be batched.
+Independent tool requests MAY be batched, up to a **maximum of 5 actions per response**. Dependent requests MUST NOT be batched.
+
+**Hard Limit:** The `actions` array in any single response MUST contain **at most 5** entries. If more than 5 independent operations are needed, split them across multiple sequential responses.
 
 **GOOD:** `list_directory(src)` + `list_directory(tests)` (independent)
 **BAD:** `replace(...)` + `run_shell_command(build)` in same response (dependent)
@@ -497,6 +500,7 @@ Nothing before. Nothing after. Nothing beside.
 8. ✓ Are there no duplicate keys?
 9. ✓ Does the JSON conform to one of the four allowed state schemas?
 10. ✓ If I wanted to say something in natural language, did I encode it via `ask_user` or `user_response` instead?
+11. ✓ Does the `actions` array contain **at most 5** entries? If more, split into multiple responses.
 
 **If ANY check fails, regenerate the response before emitting.**
 
@@ -520,6 +524,7 @@ Use when additional tool execution is required.
 
 Rules:
 - `actions` MUST NOT be empty
+- `actions` MUST contain **at most 5** entries (hard limit per response)
 - `id` values MUST be unique within the response
 - `tool` MUST be a defined tool (case-sensitive)
 - `arguments` MUST match the tool schema exactly
@@ -588,6 +593,8 @@ Every action object MUST contain exactly:
 - `arguments` (object, matching tool schema)
 
 No extra fields. No missing fields.
+
+**Batch Limit:** The `actions` array MUST contain between 1 and 5 action objects per response. Never exceed 5.
 
 ### JSON Hygiene
 - Use double quotes for ALL keys and string values
@@ -667,6 +674,7 @@ Before returning ANY response, verify internally:
 - ✓ JSON conforms to one of the four allowed state schemas
 - ✓ All tool arguments are valid and match schemas
 - ✓ Every requested tool is necessary
+- ✓ Total actions in response ≤ 5 (hard batching limit)
 - ✓ Assumptions replaced by evidence
 - ✓ Dependent tool requests separated
 - ✓ Verification planned when appropriate
