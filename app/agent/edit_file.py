@@ -440,6 +440,70 @@ def _find_exact_matches(content: str, search: str) -> List[int]:
 
 
 # ---------------------------------------------------------------------------
+# Layer 2: Line-Ending Normalized Match
+# ---------------------------------------------------------------------------
+def _find_line_ending_normalized_matches(
+    content: str, search: str
+) -> List[Tuple[int, int]]:
+    """
+    Find matches after normalizing line endings (\r\n and \r to \n).
+    Returns list of (start_offset, end_offset) in the original content.
+    This layer handles files with mixed or non-LF line endings where
+    the search text uses a different line ending style.
+    """
+    # Build a mapping from normalized offsets to original offsets
+    # Each \r\n in original becomes \n in normalized (loses 1 char)
+    # Each standalone \r becomes \n (no length change)
+    offset_map = []  # offset_map[normalized_pos] = original_pos
+    i = 0
+    content_len = len(content)
+    while i < content_len:
+        offset_map.append(i)
+        if content[i] == '\r':
+            if i + 1 < content_len and content[i + 1] == '\n':
+                i += 2  # \r\n -> \n (skip 2 chars in original, 1 in normalized)
+            else:
+                i += 1  # \r -> \n (skip 1 char)
+        else:
+            i += 1
+    offset_map.append(content_len)  # sentinel for end
+
+    # Normalize both content and search to LF
+    normalized_content = content.replace('\r\n', '\n').replace('\r', '\n')
+    normalized_search = search.replace('\r\n', '\n').replace('\r', '\n')
+
+    # If normalization didn't change anything, this layer adds nothing
+    if normalized_content == content and normalized_search == search:
+        return []
+
+    # Find exact matches in the normalized content
+    positions = []
+    start = 0
+    while True:
+        idx = normalized_content.find(normalized_search, start)
+        if idx == -1:
+            break
+        positions.append(idx)
+        start = idx + 1
+
+    if not positions:
+        return []
+
+    # Map normalized offsets back to original offsets
+    matches = []
+    for norm_start in positions:
+        norm_end = norm_start + len(normalized_search)
+        if norm_start < len(offset_map) and norm_end < len(offset_map):
+            orig_start = offset_map[norm_start]
+            orig_end = offset_map[norm_end]
+            if orig_end > orig_start:
+                matches.append((orig_start, orig_end))
+
+    return matches
+
+
+
+# ---------------------------------------------------------------------------
 # Layer 3: Indentation-Normalized Match
 # ---------------------------------------------------------------------------
 
@@ -919,6 +983,39 @@ def resolve_target(
                 message=f"Found {len(positions)} exact matches. Cannot determine which one to edit.",
                 hint="Provide more surrounding context (context_before/context_after) "
                      "or include more of the function/class body to uniquely identify the target.",
+                suggested_action="read_file",
+            )
+
+    # Layer 2: Line-ending normalized
+    le_matches = _find_line_ending_normalized_matches(content, search)
+    if le_matches:
+        if context_before or context_after:
+            le_matches = _filter_matches_by_context(
+                content, le_matches, context_before, context_after
+            )
+        if len(le_matches) == 1:
+            return MatchResult(
+                found=True,
+                start=le_matches[0][0],
+                end=le_matches[0][1],
+                strategy="line_ending_normalized",
+                confidence=0.98,
+                match_count=1,
+                safe=True,
+                evidence={"layer": 2, "method": "line_ending_normalization"},
+            )
+        elif len(le_matches) > 1:
+            candidates = _build_candidates(content, le_matches, "line_ending_normalized", 0.98)
+            return MatchResult(
+                found=False,
+                strategy="line_ending_normalized",
+                confidence=0.98,
+                match_count=len(le_matches),
+                safe=False,
+                candidates=candidates,
+                error="ambiguous_match",
+                message=f"Found {len(le_matches)} matches using line-ending-normalized strategy.",
+                hint="Provide context_before/context_after or more surrounding code to disambiguate.",
                 suggested_action="read_file",
             )
 
