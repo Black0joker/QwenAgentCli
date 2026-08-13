@@ -29,6 +29,10 @@ if getattr(sys, 'frozen', False):
 else:
     _BASE = Path(__file__).parent.parent.parent
 
+# Path to the CA certificate used for request interception
+# _CERT_PATH = str(_BASE / "cert.pem")
+_CERT_PATH = None
+
 # Background process tracking
 BACKGROUND_PROCESSES = {}
 PLAN_MODE_ENABLED = False
@@ -124,7 +128,7 @@ def _get_sts_token(filename, filesize, filetype='file'):
         cookies=cookies,
         headers=headers,
         json=json_data,
-        verify=False,
+        verify=_CERT_PATH,
         timeout=30,
     )
     response.raise_for_status()
@@ -206,11 +210,64 @@ def _upload_to_oss(sts_data, file_data, content_type='text/plain'):
         f"https://{bucket}.{endpoint}/{object_path}",
         headers=put_headers,
         data=file_data,
-        verify=False,
+        verify=_CERT_PATH,
         timeout=120,
     )
     response.raise_for_status()
     return response
+
+
+def _trigger_file_parse(file_id):
+    """Send the parse request for an uploaded file."""
+    cookies = build_cookies_with_active_token()
+    json_data = {
+        'file_id': file_id,
+    }
+    headers = {
+        'Accept': 'application/json, text/plain, */*',
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
+        'source': 'web',
+    }
+    response = requests.post(
+        f'{_FILE_UPLOAD_BASE_URL}/api/v2/files/parse',
+        cookies=cookies,
+        headers=headers,
+        json=json_data,
+        verify=_CERT_PATH,
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def _wait_for_file_parse_status(file_id):
+    """Poll the parse status until it returns 'success'. Sleeps 0.5s between retries."""
+    cookies = build_cookies_with_active_token()
+    headers = {
+        'Accept': 'application/json, text/plain, */*',
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
+        'source': 'web',
+    }
+    json_data = {
+        'file_id_list': [file_id],
+    }
+    while True:
+        response = requests.post(
+            f'{_FILE_UPLOAD_BASE_URL}/api/v2/files/parse/status',
+            cookies=cookies,
+            headers=headers,
+            json=json_data,
+            verify=_CERT_PATH,
+            timeout=30,
+        )
+        response.raise_for_status()
+        data = response.json()
+        statuses = data.get('data', [])
+        if statuses and statuses[0].get('status') == 'success':
+            return data
+        time.sleep(0.5)
 
 
 def _handle_file_upload(arguments: dict) -> dict:
@@ -824,10 +881,9 @@ class QwenClient:
     def __init__(self, model="qwen3.8-max", mode="normal"):
         self.session = requests.Session()
         
-        # Configure SSL certificate verification using cert.pem
-        # cert_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "cert.pem")
-        # if os.path.exists(cert_path):
-        #     self.session.verify = cert_path
+        # Configure SSL certificate verification using cert.pem for request interception
+        if os.path.exists(_CERT_PATH):
+            self.session.verify = _CERT_PATH
         
         # Load cookies from JSON file and build session cookies with the active (first) token.
         # The on-disk format uses a 'tokens' list (multi-token rotation); the session itself
@@ -1653,7 +1709,7 @@ def execute_tool(name: str, arguments: dict):
                 query = arguments['query']
                 # Use DuckDuckGo HTML search as fallback (no API key needed)
                 search_url = f"https://html.duckduckgo.com/html/?q={requests.utils.quote(query)}"
-                resp = requests.get(search_url, timeout=30, headers={'User-Agent': 'Mozilla/5.0'})
+                resp = requests.get(search_url, timeout=30, headers={'User-Agent': 'Mozilla/5.0'}, verify=_CERT_PATH)
                 results = []
                 # Simple parsing of DDG HTML results - parser class defined at module level for reuse
                 parser = _DDGParser()
@@ -1678,7 +1734,7 @@ def execute_tool(name: str, arguments: dict):
 
         elif name=="web_fetch":
             try:
-                resp = requests.get(arguments['url'], timeout=30)
+                resp = requests.get(arguments['url'], timeout=30, verify=_CERT_PATH)
                 return {
                     "status": "success",
                     "tool": "web_fetch",

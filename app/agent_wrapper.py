@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE, _trigger_file_parse, _wait_for_file_parse_status
 from app.agent.logger import Logger
 from app.agent.parser import stream_events
 
@@ -462,6 +462,13 @@ class AgentWrapper:
             if action_received and results:
                 try:
                     file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.txt')
+                    # Trigger server-side parsing and wait until status is 'success'
+                    file_id = file_obj.get('id', '')
+                    self._call_callback('on_status', 'Parsing.....')
+                    if file_id:
+                        await asyncio.to_thread(_trigger_file_parse, file_id)
+                        await asyncio.to_thread(_wait_for_file_parse_status, file_id)
+                    self._call_callback('on_status', '')
                     files_to_send = [file_obj]
                     last_tool_file = file_obj  # Save for retry scenarios
                     prompt = ""
