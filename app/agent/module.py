@@ -1884,10 +1884,31 @@ def execute_tool(name: str, arguments: dict):
                 # Extract the requested lines (0-indexed)
                 selected_lines = all_lines[start_line - 1:effective_end]
                 content_str = "".join(selected_lines)
-                return {
-                    "status": "success",
-                    "tool": "read_file",
-                    "result": {
+
+                # Build the result object
+                result_obj = {
+                    "path": arguments['path'],
+                    "content": content_str,
+                    "start_line": start_line,
+                    "end_line": effective_end,
+                    "total_lines": total_lines,
+                    "truncated": truncated
+                }
+
+                # Check if the serialized result exceeds 20 KB;
+                # if so, progressively reduce the number of lines returned.
+                MAX_RESULT_SIZE_KB = 20
+                while json_size_kb({"status": "success", "tool": "read_file", "result": result_obj}) > MAX_RESULT_SIZE_KB:
+                    current_line_count = effective_end - start_line + 1
+                    if current_line_count <= 1:
+                        break  # Cannot reduce further
+                    # Halve the line range
+                    effective_end = start_line + (current_line_count // 2) - 1
+                    effective_end = max(effective_end, start_line)
+                    selected_lines = all_lines[start_line - 1:effective_end]
+                    content_str = "".join(selected_lines)
+                    truncated = True
+                    result_obj = {
                         "path": arguments['path'],
                         "content": content_str,
                         "start_line": start_line,
@@ -1895,6 +1916,11 @@ def execute_tool(name: str, arguments: dict):
                         "total_lines": total_lines,
                         "truncated": truncated
                     }
+
+                return {
+                    "status": "success",
+                    "tool": "read_file",
+                    "result": result_obj
                 }
             except FileNotFoundError:
                 Logger.error(f"Tool 'read_file' failed: File not found path={arguments['path']}")

@@ -464,7 +464,7 @@ class AgentWrapper:
             # Upload all collected tool results as a single file
             if action_received and results:
 
-                if json_size_kb(results)>118.47:
+                if json_size_kb(results)>118.4:
 
 
                     try:
