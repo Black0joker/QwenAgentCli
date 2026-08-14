@@ -188,9 +188,7 @@ class AgentWrapper:
                     # self._call_callback('on_status', 'Sending Results .....')
                     Logger.info(f"{prompt}")
                     
-                    
-                else:
-                    self._call_callback('on_status', 'running')
+                self._call_callback('on_status', 'running')
                 
                 # Check if plan mode is enabled and prepend a reminder to the prompt
                 from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE
@@ -493,6 +491,7 @@ class AgentWrapper:
                 # Step 1: Download all chats from the current (rate-limited) account
                 all_chats_data = None
                 try:
+                    self._call_callback('on_status', 'Uploading the current chats')
                     all_chats_data = await asyncio.to_thread(self.client.fetch_all_chats)
                     Logger.info(f"Downloaded {len(all_chats_data.get('data', []))} chat(s) from rate-limited account.")
                 except Exception as fetch_err:
@@ -526,6 +525,7 @@ class AgentWrapper:
 
 
                 try:
+                    self._call_callback('on_status', 'Uploading the chats to the other account')
                     upload_result = await asyncio.to_thread(self.client.upload_chat, all_chats_data)
                     Logger.info(f"Uploaded chats to new account: {upload_result}")
                     self._call_callback('on_error_display', f"Migrated {len(all_chats_data)} chat(s) to new account.")
@@ -538,6 +538,7 @@ class AgentWrapper:
 
                 # Step 5.5: Update system prompt on the new account after migration
                 try:
+                    self._call_callback('on_status', 'Uploading the system prompt.')
                     system_prompt_path = os.path.join(_BASE, "system_qwen.md")
                     with open(system_prompt_path, 'r', encoding='utf-8') as f:
                         instruction = f.read()
@@ -553,6 +554,7 @@ class AgentWrapper:
                     
 
                 try:
+                    self._call_callback('on_status', 'Selecting the current chat')
                     new_chats = await asyncio.to_thread(self.client.fetch_all_chats)
                     new_chats= new_chats.get('data', [])
                     if new_chats and len(new_chats) > 0:
