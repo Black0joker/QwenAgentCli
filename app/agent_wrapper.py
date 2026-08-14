@@ -463,28 +463,12 @@ class AgentWrapper:
 
             # Upload all collected tool results as a single file
             if action_received and results:
+                # If prompt exceeds 118KB, trim results from the end until it fits
+                while results and json_size_kb(results) > 118:
+                    removed = results.pop()
+                    Logger.warn(f"Prompt exceeds 118KB, removed result for tool '{removed.get('tool', 'unknown')}' to reduce size")
 
-                if json_size_kb(results)>118.4:
-
-
-                    try:
-                        file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.txt')
-                        # Trigger server-side parsing and wait until status is 'success'
-                        file_id = file_obj.get('id', '')
-                        self._call_callback('on_status', 'Parsing.....')
-                        if file_id:
-                            await asyncio.to_thread(_trigger_file_parse, file_id)
-                            await asyncio.to_thread(_wait_for_file_parse_status, file_id)
-                        self._call_callback('on_status', '')
-                        files_to_send = [file_obj]
-                        last_tool_file = file_obj  # Save for retry scenarios
-                        prompt = ""
-                        Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment")
-                    except Exception as upload_err:
-                        Logger.warn(f"File upload failed, falling back to text: {upload_err}")
-                        prompt = f"{json.dumps(results)}"
-                else:
-                    prompt = f"{json.dumps(results)}"
+                prompt = f"{json.dumps(results)}"
 
             if rate_limited_retry:
                 from app.agent.configData import remove_first_token, get_token_count
