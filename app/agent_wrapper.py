@@ -285,7 +285,7 @@ class AgentWrapper:
                             await asyncio.sleep(2)
                             timeout_retry = True
                             break
-                        if code=="invalid_input":
+                        elif code=="invalid_input":
                             # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
                             Logger.warn(f"{event.get('value')}")
                             self._call_callback('on_error_display', f"{event.get('value')}")
@@ -299,7 +299,7 @@ class AgentWrapper:
                             await asyncio.sleep(2)
                             timeout_retry = True
                             break
-                        if code=="internal_error":
+                        elif code=="internal_error":
                             # Stream timeout: display error in red (without enabling input) and retry with previous parent_message_id
                             Logger.warn(f"{event.get('value')}")
                             self._call_callback('on_error_display', f"{event.get('value')}")
@@ -313,7 +313,7 @@ class AgentWrapper:
                             await asyncio.sleep(2)
                             timeout_retry = True
                             break
-                        if code == 'quota_limit':
+                        elif code == 'quota_limit':
                             # Quota limit: display error in red (without enabling input), wait 5s, then retry
                             Logger.warn(f"Quota limit reached: {event.get('value')}. Retrying in 5 seconds...")
                             self._call_callback('on_error_display', f"{event.get('value')} (retrying in 5s...)")
@@ -326,8 +326,8 @@ class AgentWrapper:
                             await asyncio.sleep(5)
                             quota_retry = True
                             break
-                        self._call_callback('on_error', f"{event.get('value')}")
-                        if code == 'Bad_Request':
+                        
+                        elif code == 'Bad_Request':
                             continue
                         elif code == 'RateLimited':
                             Logger.warn(f"Rate limited on current token. Rotating to next token and migrating chats...")
@@ -340,6 +340,7 @@ class AgentWrapper:
                             rate_limited_retry = True
                             break
                         else:
+                            self._call_callback('on_error', f"{event.get('value')}")
                             return
                     elif evt_type=="warnning":
                         code = event.get('code')
@@ -493,7 +494,7 @@ class AgentWrapper:
                 all_chats_data = None
                 try:
                     all_chats_data = await asyncio.to_thread(self.client.fetch_all_chats)
-                    Logger.info(f"Downloaded {len(all_chats_data)} chat(s) from rate-limited account.")
+                    Logger.info(f"Downloaded {len(all_chats_data.get('data', []))} chat(s) from rate-limited account.")
                 except Exception as fetch_err:
                     Logger.error(f"Failed to download all chats before token rotation: {fetch_err}")
                     Logger.error(traceback.format_exc())
