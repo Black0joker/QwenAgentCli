@@ -8,21 +8,23 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Qwen Chat API Integration**: Communicates with `chat.qwen.ai` API v2 for chat completions, session management, user settings, and personalization.
 - **Dual Operating Modes**: Toggle between `normal` (fast) and `thinking` (deep reasoning with summaries, default) modes via `/mode` or `Ctrl+T`.
 - **Streaming Responses**: Real-time streaming of AI responses with thinking summaries, reasoning indicators, token usage tracking, and incremental JSON parsing.
-- **Tool Execution**: Built-in tool system supporting file operations, file upload (OSS/STS), shell commands, web search (DuckDuckGo fallback), glob/grep search, background processes, plan mode, and more.
+- **Tool Execution**: Built-in tool system supporting file operations, safe layered file editing, file upload (OSS/STS), shell commands, Python code interpretation, web search (DuckDuckGo fallback), glob/grep search, background processes, plan mode, and more.
+- **Safety-First Replace Engine**: The `replace` tool is backed by a 7-layer matching engine (`edit_file.py`) that tries exact match first, then progressively normalized matches (line endings, indentation, whitespace, operator spacing), with fuzzy matches returned only as candidates for inspection — never auto-applied. Edits are written atomically via temp-file + rename, preserve original line endings, re-indent replacement code to match the target location, and return structured results with match type, confidence, diff preview, and line numbers.
 - **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
 - **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats except the current one.
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt from `system_qwen.md` via `/update_system_prompt`.
-- **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Background processes run without a timeout and can be terminated via `kill_process`. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
-- **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent.
+- **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Background processes run without a timeout and can be terminated via `kill_process`. A separate watchdog timer ensures processes are killed even if they produce no output. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
+- **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent. The upload endpoint and API key are configurable via the `IMAGE_UPLOAD_URL` and `IMAGE_UPLOAD_API_KEY` environment variables.
 - **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace, with directory-style browsing (selecting a folder appends `/` to navigate into it; hidden entries and `__pycache__` are skipped). The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
 - **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
-- **Resilient Streaming**: Automatic detection and recovery from stream timeouts (`keep_alive` watchdog), quota limits, and transient server errors — the wrapper stops the server-side completion, rolls back to the previous parent message, and retries.
+- **Resilient Streaming**: Automatic detection and recovery from stream timeouts (`keep_alive` watchdog: warning after 5 signals, timeout recovery after 10), quota limits, and transient server errors — the wrapper stops the server-side completion, rolls back to the previous parent message, and retries.
 - **Dynamic Terminal Title**: The terminal window/tab title updates live with the current status (e.g., `QwenAgent - Thinking...`) on Windows.
 - **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory using a fast prefix check backed by `os.path.commonpath`.
 - **Syntax Highlighting**: VSCode Dark+ themed code display using Pygments and Rich.
 - **Async Architecture**: Agent runs as asyncio tasks with threaded stream workers to keep the UI responsive. Network-bound operations (chat creation, chat switching, completion cancellation, history download, etc.) are offloaded to background threads to keep the UI responsive.
 - **Status Bar**: Live status indicator with animated spinner, elapsed-seconds timer, and a comma-formatted token counter (e.g., `· 179,882 tokens`).
+- **Rich Tool Feedback**: The conversation view shows per-tool execution indicators (✓/✗), file read ranges with truncation notes, and inline diff previews for `replace` edits (color-coded additions/removals).
 - **PyInstaller Bundling**: Build standalone executables with bundled system prompt.
 
 ## Project Structure
@@ -31,19 +33,19 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 QwenAgentCli/
 ├── main.py                 # Application entry point
 ├── README.md               # Project documentation
-├── task.md                 # Development task notes
 ├── system_qwen.md          # System prompt for the agent
 ├── QwenAgent.spec          # PyInstaller spec for building executable
-├── cert.pem                # SSL certificate (optional, e.g. Charles Proxy)
+├── file.py                 # Scratch/development artifact (agent action log)
+├── cert.pem                # SSL certificate (optional, e.g. Charles Proxy; gitignored)
 ├── .gitignore              # Git ignore rules
-├── .github/                # GitHub configuration (workflows placeholder)
+├── .github/
+│   └── workflows/          # GitHub Actions workflows (currently empty)
 ├── build/                  # PyInstaller build output (gitignored)
 ├── dist/                   # PyInstaller distribution output (gitignored)
 ├── config/
 │   └── cookies.json        # Authentication cookies (gitignored)
-├── logs/                   # Stream and tool call logs
+├── logs/                   # Stream and tool call logs (gitignored)
 │   ├── agent.log           # General agent log
-│   ├── error.log           # Error log for chat loading failures
 │   ├── tool_calls.log      # Structured tool invocation log (JSON lines)
 │   └── {chat_id}/          # Per-chat stream logs (grouped by chat_id)
 └── app/
@@ -54,6 +56,8 @@ QwenAgentCli/
     ├── agent/
     │   ├── module.py       # QwenClient, tool execution, stream parsing
     │   ├── configData.py   # Headers, cookie load/save, multi-token rotation
+    │   ├── edit_file.py    # 7-layer safety-first replace/edit engine
+    │   ├── file_upload.py  # OSS/STS file upload client
     │   ├── image_upload.py # Remote image upload client
     │   ├── logger.py       # Logging utilities (console + file + structured)
     │   └── parser.py       # Incremental JSON stream parser
@@ -121,8 +125,9 @@ The application requires valid Qwen chat cookies stored in `config/cookies.json`
   2. Removes the rate-limited token from `cookies.json`.
   3. Recreates the client with the next token in the list.
   4. Uploads the downloaded chats to the new account (in-memory, no filesystem I/O).
-  5. Fetches chats on the new account, selects the migrated chat corresponding to the previous session, and resumes with its parent message ID.
-  6. Retries the last prompt on the new account.
+  5. Re-applies the system prompt (`system_qwen.md`) and user settings on the new account.
+  6. Fetches chats on the new account, selects the migrated chat corresponding to the previous session, and resumes with its parent message ID.
+  7. Retries the last prompt on the new account.
 
 The legacy single-token format (`"token": "..."`) is still supported as a fallback and will be transparently migrated to the `tokens` list when you run `/change_token <token>`.
 
@@ -131,6 +136,13 @@ You can update the token at runtime using the `/change_token <token>` command.
 ### System Prompt
 
 Edit `system_qwen.md` to customize the agent's behavior, then apply it with `/update_system_prompt`. This updates both the personalization instruction and disables built-in server-side tools to avoid conflicts.
+
+### Image Upload Endpoint
+
+Image attachments are uploaded to a remote image hosting API. The endpoint and API key can be configured via environment variables:
+
+- `IMAGE_UPLOAD_URL` — Upload API endpoint (default: `http://blackhunt.somee.com/api/images`)
+- `IMAGE_UPLOAD_API_KEY` — API key sent in the `x-api-key` header
 
 ### Model Selection
 
@@ -170,6 +182,9 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `Ctrl+Q`   | Toggle permission mode (auto / read-only)                   |
 | `Ctrl+T`   | Toggle mode (normal / thinking)                             |
 | `Ctrl+E`   | Exit application                                            |
+| `Enter`    | Send message (or select suggestion when list is visible)    |
+| `Ctrl+J`   | Insert a new line in the input box                          |
+| `Ctrl+A`   | Select all text in the input box                            |
 
 ### Slash Commands
 
@@ -204,19 +219,22 @@ The agent can invoke the following tools during conversations:
 
 - `current_path` – Get current workspace path
 - `list_directory` – List directory contents
-- `glob` – Find files matching patterns
-- `grep_search` – Search file contents with regex
-- `read_file` / `write_file` / `replace` – File operations
+- `glob` – Find files matching patterns (also aliased as `search_file`)
+- `grep_search` – Search file contents with regex (supports searching a single file directly)
+- `read_file` / `write_file` / `replace` – File operations (`replace` uses the layered edit engine)
 - `run_shell_command` – Execute shell commands (foreground or background with streaming output)
+- `code_interpreter` – Execute Python code directly via `python -c` (default 60s timeout)
 - `list_background_processes` / `read_background_output` / `kill_process` – Background process management (streaming partial output while running, kill long-running processes)
-- `file_upload` – Upload generated content as a file via OSS/STS and return a file object
-- `google_web_search` / `web_fetch` – Web search and content fetching
+- `google_web_search` / `web_fetch` – Web search (DuckDuckGo fallback) and content fetching
 - `enter_plan_mode` – Switch to read-only planning mode
 - `ask_user` / `user_response` – Interactive user prompts
-- `file_upload` – Upload content as a file to OSS via STS tokens
-- Image upload via OSS/STS pipeline for vision attachments
 
-Tool limits: `run_shell_command` defaults to a 1800-second timeout when none is specified (supports `background: true` for async execution; timeout is ignored for background processes), `web_fetch` truncates responses to 10,000 characters, and `grep_search` returns at most 500 matches.
+Tool limits:
+- `run_shell_command` defaults to a 1800-second timeout when none is specified (supports `background: true` for async execution; timeout is ignored for background processes).
+- `web_fetch` truncates responses to 10,000 characters.
+- `grep_search` returns at most 500 matches.
+- `read_file` results are capped at 20 KB; when exceeded, the returned line range is progressively halved and marked as truncated.
+- Collected tool results are trimmed to fit within 118 KB before being sent back to the model.
 
 ### Permission Modes
 
@@ -244,17 +262,20 @@ The resulting executable will be named `QwenAgent` and includes `system_qwen.md`
 - Sensitive files (`cookies.json`, `cert.pem`, logs) are excluded from version control via `.gitignore`.
 - Tool permission system allows users to approve, deny, or auto-approve tool executions per-session.
 - Shell commands fall back to PowerShell on Windows when the command is not found as a direct executable.
+- The replace/edit engine never auto-applies fuzzy matches; ambiguous matches are rejected with structured errors, and all writes are atomic.
 
 ## Architecture Notes
 
 - **Async Agent Loop**: The agent runs as an `asyncio.Task` with a threaded stream worker to keep the Textual event loop unblocked.
-- **Incremental JSON Parsing**: Streamed agent responses are parsed incrementally to emit status, actions, and final results as soon as they are complete, without waiting for the full response. The parser tracks brace depth, string state, and escape sequences character-by-character.
+- **Incremental JSON Parsing**: Streamed agent responses are parsed incrementally to emit status, actions, and final results as soon as they are complete, without waiting for the full response. The parser tracks brace depth, string state, and escape sequences character-by-character. Individual action objects are yielded as soon as each one is fully received.
+- **Layered Edit Engine**: `edit_file.py` implements a 7-layer safety-first matching strategy for the `replace` tool: exact match (1.0) → line-ending normalized (0.98) → indentation normalized (0.95) → whitespace normalized (0.92) → operator-spacing normalized (0.90) → structural/language-aware (0.88, extension point) → fuzzy candidate discovery (never auto-edits). All layers reject ambiguous matches. Edits use atomic writes (temp file + rename), preserve original line endings, re-indent replacement code to the target location, and support dry-run mode and pluggable validation.
 - **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis. Per-chat stream logs are stored in `logs/{chat_id}/` directories.
 - **State Management**: `AppState` tracks model, workspace, branch, and settings independently from the agent lifecycle. Git branch detection supports both `git` CLI and direct `.git/HEAD` parsing with detached HEAD resolution.
-- **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QwenClient` selects the first token on instantiation.
-- **Automatic Rate-Limit Recovery**: On `RateLimited` errors, the agent wrapper automatically migrates chat history to the next token and resumes the session — no user intervention required.
-- **Stream Resilience**: The parser implements a `keep_alive` watchdog (5 consecutive signals triggers timeout recovery), handles `quota_limit` with automatic retry after 5 seconds, and recovers from `internal_error` and `invalid_input` by rolling back to the previous parent message.
-- **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Output is streamed line-by-line into a shared buffer as it is produced, allowing `read_background_output` to return partial results while the process is still running. Completed processes are automatically cleaned up after their output is read, and their threads are joined with all resources (pipes, process handles) properly released.
+- **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QwenClient` selects the first token on instantiation. Cookies are never cached at module level to ensure rotation is always reflected.
+- **Automatic Rate-Limit Recovery**: On `RateLimited` errors, the agent wrapper automatically migrates chat history to the next token, re-applies the system prompt and settings, and resumes the session — no user intervention required.
+- **Stream Resilience**: The parser implements a `keep_alive` watchdog (warning after 5 consecutive signals, timeout recovery after 10), handles `quota_limit` with automatic retry after 5 seconds, and recovers from `Timeout`, `internal_error`, and `invalid_input` by rolling back to the previous parent message and retrying.
+- **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Output is streamed line-by-line into a shared buffer as it is produced, allowing `read_background_output` to return partial results while the process is still running. A separate `threading.Timer` watchdog ensures processes are killed on timeout even if they produce no output. Completed processes are automatically cleaned up after their output is read, and their threads are joined with all resources (pipes, process handles) properly released.
+- **File Upload Pipeline**: Generated content can be uploaded to Alibaba Cloud OSS via STS tokens (`file_upload.py` / `upload_file_content`) with OSS V4 HMAC-SHA256 signature computation. Uploaded files can trigger server-side parsing with status polling (`_trigger_file_parse` / `_wait_for_file_parse_status`). Image attachments use a separate external image hosting API (`image_upload.py`).
 - **Performance Optimizations**: Cached workspace path resolution, compiled regex patterns for grep (LRU-style cache with 32-entry cap), cached `shutil.which` lookups, and module-level HTML parser class to avoid repeated allocations.
 - **Plan Mode**: When plan mode is enabled via `enter_plan_mode`, a reminder prefix is prepended to all prompts instructing the agent to focus on research and analysis without write operations until plan mode is exited.
 
