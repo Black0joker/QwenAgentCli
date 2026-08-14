@@ -552,9 +552,54 @@ class MainApp(App):
         
         if denied:
             tool_msg += " [red](denied)[/red]"
-        
+
         conversation.write(tool_msg)
-        
+
+        # Display result details for read_file and edit operations
+        result_data = tool_data.get('result', {})
+        if status == 'success' and result_data:
+            if tool == 'read_file':
+                start_line = result_data.get('start_line', 1)
+                end_line = result_data.get('end_line', 0)
+                total_lines = result_data.get('total_lines', 0)
+                truncated = result_data.get('truncated', False)
+                lines_read = end_line - start_line + 1 if end_line >= start_line else 0
+                trunc_note = " [yellow](truncated)[/yellow]" if truncated else ""
+                conversation.write(f"  [dim cyan]│ Lines {start_line}-{end_line} of {total_lines} ({lines_read} lines read){trunc_note}[/dim cyan]")
+            elif tool == 'replace':
+                diff_preview = result_data.get('diff_preview', '')
+                lines_added = result_data.get('lines_added', 0)
+                lines_removed = result_data.get('lines_removed', 0)
+                match_type = result_data.get('match_type', '')
+                start_line = result_data.get('start_line')
+                end_line = result_data.get('end_line')
+                if diff_preview:
+                    if start_line is not None and end_line is not None:
+                        conversation.write(f"  [dim cyan]│ Edit at lines {start_line}-{end_line} ({match_type})[/dim cyan]")
+                    else:
+                        conversation.write(f"  [dim cyan]│ Edit applied ({match_type})[/dim cyan]")
+                    diff_lines = diff_preview.split('\n')
+                    max_diff_lines = 15
+                    for dl in diff_lines[:max_diff_lines]:
+                        if dl.startswith('+'):
+                            conversation.write(f"  [green]{escape(dl)}[/green]")
+                        elif dl.startswith('-'):
+                            conversation.write(f"  [red]{escape(dl)}[/red]")
+                        else:
+                            conversation.write(f"  [dim]{escape(dl)}[/dim]")
+                    if len(diff_lines) > max_diff_lines:
+                        conversation.write(f"  [dim]  ... ({len(diff_lines) - max_diff_lines} more diff lines)[/dim]")
+                else:
+                    summary = f"  [dim cyan]│ Replaced"
+                    if lines_added:
+                        summary += f" +{lines_added}"
+                    if lines_removed:
+                        summary += f" -{lines_removed}"
+                    if start_line is not None:
+                        summary += f" (lines {start_line}-{end_line})"
+                    summary += f" [{match_type}]"
+                    conversation.write(summary + "[/dim cyan]")
+
         self.call_after_refresh(self._scroll_to_bottom)
 
     def _on_agent_status(self, data) -> None:

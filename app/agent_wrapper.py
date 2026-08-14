@@ -191,14 +191,11 @@ class AgentWrapper:
                     
                 else:
                     self._call_callback('on_status', 'running')
-
-                if files_to_send !=None:
-                    prompt="The tools output is in this uploaded file 'tool_output.txt'"
                 
                 # Check if plan mode is enabled and prepend a reminder to the prompt
                 from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE
                 if _PLAN_MODE:
-                    plan_mode_prefix = "[PLAN MODE ACTIVE] You are currently in read-only plan mode. Focus on research, analysis, and planning. Do not request write operations (write_file, replace, run_shell_command that modifies state) until you exit plan mode by calling enter_plan_mode with plan=false.\n\n"
+                    plan_mode_prefix = "[PLAN MODE ACTIVE] You are currently in read-only plan mode. Focus on research, analysis, and planning. Do not request write operations (write_file, replace, run_shell_command that modifies state) until you exit plan mode by calling enter_plan_mode with plan=false.\n"
                     prompt_to_send = plan_mode_prefix + prompt
                 else:
                     prompt_to_send = prompt
@@ -385,13 +382,7 @@ class AgentWrapper:
                         if not tool:
                             continue
                         # If agent tries to read tool_output.txt, inform it the output is already in the uploaded file
-                        if tool == 'read_file' and args.get('path', '').replace('\\', '/').endswith('tool_output.txt'):
-                            prompt="The tools output is in this uploaded file 'tool_output.txt'"
-                            if last_tool_file is not None:
-                                files_to_send = [last_tool_file]
-                                Logger.info("Resending previous tool output file with no-action retry")
-                            self.parent_message_id=self.previous_message_id
-                            continue
+
                         
                         # Handle user_response tool specially
                         if tool == 'user_response':
@@ -413,7 +404,7 @@ class AgentWrapper:
                             Logger.tool(tool, args)
                             result = await asyncio.to_thread(execute_tool, tool, args)
                             Logger.tool_result(tool, result)
-                            self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error')})
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error'), 'result': result.get('result', {})})
                             results.append(result)
                         elif tool not in self._get_allowed_tools():
                             self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
@@ -428,14 +419,14 @@ class AgentWrapper:
                                 Logger.tool(tool, args)
                                 result = await asyncio.to_thread(execute_tool, tool, args)
                                 Logger.tool_result(tool, result)
-                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error')})
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error'), 'result': result.get('result', {})})
                                 results.append(result)
                             elif permission == 'allow_session':
                                 self._add_allowed_tool(tool)
                                 Logger.tool(tool, args)
                                 result = await asyncio.to_thread(execute_tool, tool, args)
                                 Logger.tool_result(tool, result)
-                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error')})
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error'), 'result': result.get('result', {})})
                                 results.append(result)
                             elif permission == 'deny':
                                 self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'denied': True, 'status': 'error'})
@@ -445,7 +436,7 @@ class AgentWrapper:
                             Logger.tool(tool, args)
                             result = await asyncio.to_thread(execute_tool, tool, args)
                             Logger.tool_result(tool, result)
-                            self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error')})
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error'), 'result': result.get('result', {})})
                             results.append(result)
                         continue
                     
@@ -562,9 +553,7 @@ class AgentWrapper:
                     self.session_id = None
                     self.parent_message_id = None
                     self.previous_message_id = None
-                if last_tool_file is not None:
-                    files_to_send = [last_tool_file]
-                    Logger.info("Resending previous tool output file with retry")
+
 
                 continue
 
@@ -572,9 +561,7 @@ class AgentWrapper:
                 # Resend the same prompt with the restored previous parent_message_id
                 Logger.warn(f"timeout : {timeout_retry} ---- quota : {quota_retry}")
                 # If tools were executed previously, resend the tool output file
-                if last_tool_file is not None:
-                    files_to_send = [last_tool_file]
-                    Logger.info("Resending previous tool output file with retry")
+                
                 continue
             
             if not action_received:
@@ -583,9 +570,7 @@ class AgentWrapper:
                 # self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                 self.parent_message_id=self.previous_message_id
                 # If tools were executed previously, resend the tool output file with the prompt
-                if last_tool_file is not None:
-                    files_to_send = [last_tool_file]
-                    Logger.info("Resending previous tool output file with no-action retry")
+                
                 # if json.dumps(EXPECTED_TOOLS) not in prompt:
                 prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
