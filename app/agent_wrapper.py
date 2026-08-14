@@ -381,8 +381,14 @@ class AgentWrapper:
                         
                         if not tool:
                             continue
-                        # If agent tries to read tool_output.txt, inform it the output is already in the uploaded file
 
+                        if tool == 'read_file' and args.get('path', '').replace('\\', '/').endswith('tool_output.txt'):
+                            prompt="The tools output is in this uploaded file 'tool_output.txt'"
+                            if last_tool_file is not None:
+                                files_to_send = [last_tool_file]
+                                Logger.info("Resending previous tool output file with no-action retry")
+                            self.parent_message_id=self.previous_message_id
+                            continue
                         
                         # Handle user_response tool specially
                         if tool == 'user_response':
@@ -454,12 +460,26 @@ class AgentWrapper:
 
             # Upload all collected tool results as a single file
             if action_received and results:
-                # If prompt exceeds 118KB, trim results from the end until it fits
-                while results and json_size_kb(results) > 118:
-                    removed = results.pop()
-                    Logger.warn(f"Prompt exceeds 118KB, removed result for tool '{removed.get('tool', 'unknown')}' to reduce size")
-
-                prompt = f"{json.dumps(results)}"
+                if json_size_kb(results) > 118:
+                    # Results too large for text prompt — upload as file attachment
+                    try:
+                        file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.txt')
+                        # Trigger server-side parsing and wait until status is 'success'
+                        file_id = file_obj.get('id', '')
+                        self._call_callback('on_status', 'Parsing.....')
+                        if file_id:
+                            await asyncio.to_thread(_trigger_file_parse, file_id)
+                            await asyncio.to_thread(_wait_for_file_parse_status, file_id)
+                        self._call_callback('on_status', '')
+                        files_to_send = [file_obj]
+                        last_tool_file = file_obj  # Save for retry scenarios
+                        prompt = "The tools output is in this uploaded file 'tool_output.txt'"
+                        Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment ({json_size_kb(results):.1f}KB)")
+                    except Exception as upload_err:
+                        Logger.warn(f"File upload failed, falling back to text: {upload_err}")
+                        prompt = f"{json.dumps(results)}"
+                else:
+                    prompt = f"{json.dumps(results)}"
 
             if rate_limited_retry:
                 from app.agent.configData import remove_first_token, get_token_count
@@ -554,14 +574,18 @@ class AgentWrapper:
                     self.parent_message_id = None
                     self.previous_message_id = None
 
-
+                if last_tool_file is not None:
+                    files_to_send = [last_tool_file]
+                    prompt = "The tools output is in this uploaded file 'tool_output.txt'"
                 continue
 
             if timeout_retry or quota_retry:
                 # Resend the same prompt with the restored previous parent_message_id
                 Logger.warn(f"timeout : {timeout_retry} ---- quota : {quota_retry}")
                 # If tools were executed previously, resend the tool output file
-                
+                if last_tool_file is not None:
+                    prompt = "The tools output is in this uploaded file 'tool_output.txt'"
+                    files_to_send = [last_tool_file]
                 continue
             
             if not action_received:
@@ -570,7 +594,10 @@ class AgentWrapper:
                 # self.client.StopSendingPrompt(self.session_id,self.previous_message_id)
                 self.parent_message_id=self.previous_message_id
                 # If tools were executed previously, resend the tool output file with the prompt
-                
+                if last_tool_file is not None:
+                    files_to_send = [last_tool_file]
+                    prompt = "The tools output is in this uploaded file 'tool_output.txt'"
+                    Logger.info("Resending previous tool output file with no-action retry")
                 # if json.dumps(EXPECTED_TOOLS) not in prompt:
                 prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
