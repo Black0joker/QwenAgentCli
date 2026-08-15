@@ -9,9 +9,12 @@ class CommandListItem(ListItem):
     """Custom ListItem for displaying a command with name and description."""
     def __init__(self, command: Command, name_width: int = 15):
         self.command = command
-        name_text = command.name.ljust(name_width)
+        # +1 guarantees at least one column of gap between name and description
+        col_width = name_width + 1
+        name_text = command.name.ljust(col_width)
         desc_text = command.description
         name_static = Static(name_text, classes="command-name")
+        name_static.styles.width = col_width
         desc_static = Static(desc_text, classes="command-desc")
         container = Horizontal(name_static, desc_static, classes="command-row")
         super().__init__(container)
@@ -40,7 +43,6 @@ class SuggestionsList(ListView):
     }
     .command-name {
         color: #3fb950;
-        width: 15;
         height: 1;
     }
     .command-desc {
