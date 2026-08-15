@@ -138,6 +138,20 @@ def get_token_count() -> int:
     return 0
 
 
+def add_token(token: str) -> bool:
+    """Append a token to the tokens list and save cookies.
+
+    Returns True if the token was added and saved successfully.
+    """
+    cookies = load_cookies()
+    tokens = cookies.get('tokens', [])
+    if not isinstance(tokens, list):
+        tokens = []
+    tokens.append(token)
+    cookies['tokens'] = tokens
+    return save_cookies(cookies)
+
+
 def build_cookies_with_active_token() -> dict:
     """Build a cookies dict with the active (first) token set as the 'token' field.
 

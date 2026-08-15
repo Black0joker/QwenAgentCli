@@ -15,7 +15,7 @@ from .widgets import Logo
 from .state import AppState
 from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
-from app.agent.configData import save_cookies, get_token_count
+from app.agent.configData import save_cookies, get_token_count, add_token
 from app.agent.module import create_client, _BASE
 import json
 import traceback
@@ -455,6 +455,17 @@ class MainApp(App):
         elif cmd == "tokens":
             count = get_token_count()
             conversation.write(f"Available tokens: {count}")
+            self.set_status_with_input("Ready")
+        elif cmd == "add_token":
+            if len(parts) < 2:
+                conversation.write("Usage: /add_token <token>")
+            else:
+                token = parts[1]
+                if add_token(token):
+                    count = get_token_count()
+                    conversation.write(f"Token added successfully. Total tokens: {count}")
+                else:
+                    conversation.write("[red]Failed to save token.[/red]")
             self.set_status_with_input("Ready")
         else:
             conversation.write(f"Unknown command: {command}")

@@ -38,4 +38,5 @@ COMMANDS = [
     Command("/attachments", "List currently pending image attachments"),
     Command("/clear_attachments", "Remove all pending image attachments"),
     Command("/tokens", "Display the number of available tokens"),
+    Command("/add_token", "Append a token to the tokens list", requires_arguments=True),
 ]
