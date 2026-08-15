@@ -407,6 +407,9 @@ class AgentWrapper:
                             self._call_callback('on_status', 'finished')
                             return
                         
+                        # Notify the UI that a tool call is about to run (renders a "running" card)
+                        self._call_callback('on_tool_start', {'tool': tool, 'arguments': args})
+
                         # Execute tool based on permission mode
                         if self.permission_mode == 'auto':
                             Logger.tool(tool, args)

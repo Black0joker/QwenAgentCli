@@ -1,6 +1,6 @@
 import re
-from textual.widgets import Static
-from textual.containers import Container
+from textual.widgets import Static, LoadingIndicator
+from textual.containers import Container, Horizontal
 from rich.text import Text
 from rich.markup import render as rich_markup_render
 from rich.errors import MarkupError
@@ -35,6 +35,27 @@ class ConversationView(Container):
         margin: 1 0;
         background: #0d1117;
         color: #8b949e;
+    }
+    .tool-message {
+        height: auto;
+        margin: 1 0;
+        padding: 0 1;
+        background: #0d1117;
+        border-left: solid #d29922;
+    }
+    .tool-message.tool-success { border-left: solid #3fb950; }
+    .tool-message.tool-error { border-left: solid #f85149; }
+    .tool-message.tool-denied { border-left: solid #f85149; }
+    .tool-message .tool-row { height: auto; }
+    .tool-message LoadingIndicator {
+        width: 3;
+        height: 1;
+        color: #d29922;
+        background: #0d1117;
+    }
+    .tool-message .tool-label {
+        color: #c9d1d9;
+        height: auto;
     }
     """
 
@@ -83,6 +104,42 @@ class ConversationView(Container):
         parent = self.parent
         if parent and hasattr(parent, 'scroll_end'):
             self.call_after_refresh(lambda p=parent: p.scroll_end(animate=False) if p else None)
+
+    def _scroll_to_end(self) -> None:
+        parent = self.parent
+        if parent and hasattr(parent, 'scroll_end'):
+            self.call_after_refresh(lambda p=parent: p.scroll_end(animate=False) if p else None)
+
+    def write_tool_running(self, label) -> "Container":
+        """Mount a tool-call card in its running (in-progress) state.
+
+        Returns the container so the caller can finalize it once the tool finishes.
+        """
+        spinner = LoadingIndicator()
+        label_static = Static(label, classes="tool-label")
+        row = Horizontal(spinner, label_static, classes="tool-row")
+        container = Container(row, classes="tool-message tool-running")
+        self.mount(container)
+        self._scroll_to_end()
+        return container
+
+    def finalize_tool(self, container, markup_lines, state: str) -> None:
+        """Replace a running tool card's content with the final result.
+
+        state: 'success' | 'error' | 'denied'
+        """
+        if container is None:
+            return
+        try:
+            container.remove_class("tool-running")
+            container.add_class(f"tool-{state}")
+            container.remove_children()
+            text = "\n".join(markup_lines)
+            container.mount(Static(text, markup=True, classes="tool-label"))
+        except Exception:
+            for line in markup_lines:
+                self.write(line)
+        self._scroll_to_end()
 
     def clear(self) -> None:
         """Clear all messages."""

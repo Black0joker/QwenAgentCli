@@ -22,6 +22,7 @@ import json
 import traceback
 from app.agent.logger import Logger
 from rich.markup import escape
+from rich.text import Text
 class MainApp(App):
     BINDINGS = [
         Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
@@ -126,6 +127,7 @@ class MainApp(App):
         self.last_chats = []  # Store the last fetched chat list for number-based selection
         self.waiting_for_tool_permission = False  # Track when waiting for tool permission
         self.is_canceling = False  # Track when ESC cancellation is in progress
+        self._active_tool_widget = None  # Running tool card, finalized when the tool completes
 
     def compose(self) -> ComposeResult:
         with Container(id="main_container"):
@@ -155,6 +157,7 @@ class MainApp(App):
         callbacks = {
             'on_message': self._on_agent_message,
             'on_tool': self._on_agent_tool,
+            'on_tool_start': self._on_agent_tool_start,
             'on_status': self._on_agent_status,
             # 'on_question': self._on_agent_question,
             'on_finish': self._on_agent_finish,
@@ -509,95 +512,113 @@ class MainApp(App):
         conversation.write(f"\u2726 {message}")
         self.call_after_refresh(self._scroll_to_bottom)
 
-    def _on_agent_tool(self, tool_data: dict) -> None:
-        """Called when agent executes a tool."""
-        tool = tool_data.get('tool', 'unknown')
-        args = tool_data.get('arguments', {})
-        denied = tool_data.get('denied', False)
-        status = tool_data.get('status', 'success')
-        conversation = self.query_one("#conversation")
-        display_names = {
-            "read_file": "ReadFile",
-            "list_directory": "ListDir",
-            "replace": "EditFile",
-            "write_file": "WriteFile",
-            "run_shell_command": "RunCommand",
-            "current_path": "CurrentPath",
-            "glob": "Glob",
-            "grep_search": "GrepSearch",
-            "google_web_search": "WebSearch",
-            "web_fetch": "WebFetch",
-            "enter_plan_mode": "PlanMode",
-            "list_background_processes": "ListBgProcs",
-            "read_background_output": "ReadBgOutput",
-                "kill_process": "KillProcess",
-                "code_interpreter": "CodeInterpreter",
-                "ask_user": "AskUser",
-                "user_response": "UserResponse"
-            }
-        display = display_names.get(tool, tool)
+    # Friendly display names for tools in the conversation view.
+    _TOOL_DISPLAY_NAMES = {
+        "read_file": "ReadFile",
+        "list_directory": "ListDir",
+        "replace": "EditFile",
+        "write_file": "WriteFile",
+        "run_shell_command": "RunCommand",
+        "current_path": "CurrentPath",
+        "glob": "Glob",
+        "grep_search": "GrepSearch",
+        "google_web_search": "WebSearch",
+        "web_fetch": "WebFetch",
+        "enter_plan_mode": "PlanMode",
+        "list_background_processes": "ListBgProcs",
+        "read_background_output": "ReadBgOutput",
+        "kill_process": "KillProcess",
+        "code_interpreter": "CodeInterpreter",
+        "ask_user": "AskUser",
+        "user_response": "UserResponse",
+    }
 
-        # Show different indicator based on execution status
-        if denied:
-            check = "[red]\u2717[/red]"
-        elif status == 'success':
-            check = "[green]\u2713[/green]"
-        else:
-            check = "[red]\u2717[/red]"
-        
-        # Determine path/command to display
+    def _tool_display(self, tool: str) -> str:
+        return self._TOOL_DISPLAY_NAMES.get(tool, tool)
+
+    def _tool_arg_summary(self, tool: str, args: dict) -> str:
+        """Return a short human-readable summary of a tool's arguments."""
         if tool == "code_interpreter":
             code = args.get('code', '')
-            lines = code.split('\n')
-            if len(lines) > 8:
-                path = '\n'.join(lines[:8]) + '\n...'
-            else:
-                path = code
-        elif tool == "run_shell_command":
-            path = args.get('command', '')
-        elif tool == "grep_search":
+            code_lines = code.split('\n')
+            if len(code_lines) > 8:
+                return '\n'.join(code_lines[:8]) + '\n...'
+            return code
+        if tool == "run_shell_command":
+            return args.get('command', '')
+        if tool == "grep_search":
             pattern = args.get('pattern', '')
             include = args.get('include', '')
-            path = f"pattern='{pattern}'" + (f" include={include}" if include else "")
-        elif tool == "glob":
+            return f"pattern='{pattern}'" + (f" include={include}" if include else "")
+        if tool == "glob":
             pattern = args.get('pattern', '')
             search_path = args.get('path', '.')
-            path = f"pattern='{pattern}' in {search_path}"
-        elif tool == "google_web_search":
-            path = args.get('query', '')
-        elif tool == "web_fetch":
-            path = args.get('url', '')
-        elif tool == "read_background_output":
-            path = f"id={args.get('id', '')}"
-        elif tool == "kill_process":
-            path = f"id={args.get('id', '')}"
-        elif tool == "enter_plan_mode":
-            plan_value = args.get('plan', True)
-            path = f"plan={plan_value}"
-        elif tool == "read_file":
+            return f"pattern='{pattern}' in {search_path}"
+        if tool == "google_web_search":
+            return args.get('query', '')
+        if tool == "web_fetch":
+            return args.get('url', '')
+        if tool in ("read_background_output", "kill_process"):
+            return f"id={args.get('id', '')}"
+        if tool == "enter_plan_mode":
+            return f"plan={args.get('plan', True)}"
+        if tool == "read_file":
             path = args.get('path', '')
             start_line = args.get('start_line')
             end_line = args.get('end_line')
             if start_line is not None and end_line is not None:
-                path = f"{path} [lines {start_line}-{end_line}]"
-            elif start_line is not None:
-                path = f"{path} [line {start_line}+]"
-            elif end_line is not None:
-                path = f"{path} [lines 1-{end_line}]"
-        elif tool in ["list_directory", "current_path", "list_background_processes"]:
-            path = args.get('path', '')
-        else:
-            path = args.get('path', '')
-        
-        if path:
-            tool_msg = f"{check} [bold]{display}[/bold] [dim]{escape(str(path))}[/dim]"
-        else:
-            tool_msg = f"{check} [bold]{display}[/bold]"
-        
-        if denied:
-            tool_msg += " [red](denied)[/red]"
+                return f"{path} [lines {start_line}-{end_line}]"
+            if start_line is not None:
+                return f"{path} [line {start_line}+]"
+            if end_line is not None:
+                return f"{path} [lines 1-{end_line}]"
+            return path
+        return args.get('path', '')
 
-        conversation.write(tool_msg)
+    def _on_agent_tool_start(self, tool_data: dict) -> None:
+        """Called when the agent is about to execute a tool (renders a running card)."""
+        tool = tool_data.get('tool', 'unknown')
+        args = tool_data.get('arguments', {})
+        display = self._tool_display(tool)
+        path = self._tool_arg_summary(tool, args)
+        conversation = self.query_one("#conversation")
+
+        label = Text(display, style="bold #58a6ff")
+        if path:
+            label.append("  ")
+            label.append(str(path), style="dim #8b949e")
+
+        self._active_tool_widget = conversation.write_tool_running(label)
+        self.call_after_refresh(self._scroll_to_bottom)
+
+    def _on_agent_tool(self, tool_data: dict) -> None:
+        """Called when a tool finishes executing; finalizes the running card in place."""
+        tool = tool_data.get('tool', 'unknown')
+        args = tool_data.get('arguments', {})
+        denied = tool_data.get('denied', False)
+        status = tool_data.get('status', 'success')
+        display = self._tool_display(tool)
+        path = self._tool_arg_summary(tool, args)
+
+        # Show different indicator based on execution status
+        if denied:
+            check = "[red]\u2717[/red]"
+            state = "denied"
+        elif status == 'success':
+            check = "[green]\u2713[/green]"
+            state = "success"
+        else:
+            check = "[red]\u2717[/red]"
+            state = "error"
+        
+        # Build the header line for the tool card
+        if path:
+            header = f"{check} [bold #58a6ff]{escape(display)}[/] [dim]{escape(str(path))}[/]"
+        else:
+            header = f"{check} [bold #58a6ff]{escape(display)}[/]"
+        if denied:
+            header += " [red](denied)[/red]"
+        lines = [header]
 
         # Display result details for read_file and edit operations
         result_data = tool_data.get('result', {})
@@ -608,8 +629,8 @@ class MainApp(App):
                 total_lines = result_data.get('total_lines', 0)
                 truncated = result_data.get('truncated', False)
                 lines_read = end_line - start_line + 1 if end_line >= start_line else 0
-                trunc_note = " [yellow](truncated)[/yellow]" if truncated else ""
-                conversation.write(f"  [dim cyan]│ Lines {start_line}-{end_line} of {total_lines} ({lines_read} lines read){trunc_note}[/dim cyan]")
+                trunc_note = " [yellow](truncated)[/]" if truncated else ""
+                lines.append(f"  [dim cyan]Lines {start_line}-{end_line} of {total_lines} ({lines_read} lines read){trunc_note}[/]")
             elif tool == 'replace':
                 diff_preview = result_data.get('diff_preview', '')
                 lines_added = result_data.get('lines_added', 0)
@@ -619,30 +640,41 @@ class MainApp(App):
                 end_line = result_data.get('end_line')
                 if diff_preview:
                     if start_line is not None and end_line is not None:
-                        conversation.write(f"  [dim cyan]│ Edit at lines {start_line}-{end_line} ({match_type})[/dim cyan]")
+                        lines.append(f"  [dim cyan]Edit at lines {start_line}-{end_line} ({match_type})[/]")
                     else:
-                        conversation.write(f"  [dim cyan]│ Edit applied ({match_type})[/dim cyan]")
+                        lines.append(f"  [dim cyan]Edit applied ({match_type})[/]")
                     diff_lines = diff_preview.split('\n')
                     max_diff_lines = 15
                     for dl in diff_lines[:max_diff_lines]:
                         if dl.startswith('+'):
-                            conversation.write(f"  [green]{escape(dl)}[/green]")
+                            lines.append(f"  [green]{escape(dl)}[/]")
                         elif dl.startswith('-'):
-                            conversation.write(f"  [red]{escape(dl)}[/red]")
+                            lines.append(f"  [red]{escape(dl)}[/]")
                         else:
-                            conversation.write(f"  [dim]{escape(dl)}[/dim]")
+                            lines.append(f"  [dim]{escape(dl)}[/]")
                     if len(diff_lines) > max_diff_lines:
-                        conversation.write(f"  [dim]  ... ({len(diff_lines) - max_diff_lines} more diff lines)[/dim]")
+                        lines.append(f"  [dim]... ({len(diff_lines) - max_diff_lines} more diff lines)[/]")
                 else:
-                    summary = f"  [dim cyan]│ Replaced"
+                    summary = "  [dim cyan]Replaced"
                     if lines_added:
                         summary += f" +{lines_added}"
                     if lines_removed:
                         summary += f" -{lines_removed}"
                     if start_line is not None:
-                        summary += f" (lines {start_line}-{end_line})"
-                    summary += f" [{match_type}]"
-                    conversation.write(summary + "[/dim cyan]")
+                        el = end_line if end_line is not None else start_line
+                        summary += f" (lines {start_line}-{el})"
+                    summary += f" ({match_type})"
+                    lines.append(summary + "[/]")
+
+        conversation = self.query_one("#conversation")
+        widget = getattr(self, '_active_tool_widget', None)
+        if widget is not None:
+            conversation.finalize_tool(widget, lines, state)
+            self._active_tool_widget = None
+        else:
+            # Fallback: no running card (start callback skipped) -> write normally
+            for ln in lines:
+                conversation.write(ln)
 
         self.call_after_refresh(self._scroll_to_bottom)
 
