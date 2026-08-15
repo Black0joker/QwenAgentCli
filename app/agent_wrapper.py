@@ -604,8 +604,8 @@ class AgentWrapper:
                     files_to_send = [last_tool_file]
                     prompt = "The tools output is in this uploaded file 'tool_output.txt'"
                     Logger.info("Resending previous tool output file with no-action retry")
-                # if json.dumps(EXPECTED_TOOLS) not in prompt:
-                prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
+                if json.dumps(EXPECTED_TOOLS) not in prompt:
+                    prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
                 continue
 
     
