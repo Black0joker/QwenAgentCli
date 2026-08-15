@@ -18,6 +18,12 @@ else:
 
 COOKIE_FILE = _BASE_DIR / "config" / "cookies.json"
 
+# Ensure the config directory and cookies.json file exist
+if not COOKIE_FILE.exists():
+    COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(COOKIE_FILE, 'w', encoding='utf-8') as f:
+        json.dump({}, f, indent=2)
+
 
 def _build_timezone_string() -> str:
     """Build a timezone string matching the format expected by the API.
