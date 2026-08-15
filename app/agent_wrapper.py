@@ -70,7 +70,7 @@ class AgentWrapper:
             Logger.info("Creating agent client...")
             self.client = create_client(mode=self.mode)
             if self.client._cookies=={}:
-                self._call_callback('on_error_warnning', f"There is no tokens yet. register a new account")
+                self._call_callback('on_error_warnning', f"There is no tokens yet. register a new account using `/register_account` command.")
             Logger.success("Agent client initialized successfully")
             return True
             

@@ -12,6 +12,9 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Safety-First Replace Engine**: The `replace` tool is backed by a 7-layer matching engine (`edit_file.py`) that tries exact match first, then progressively normalized matches (line endings, indentation, whitespace, operator spacing), with fuzzy matches returned only as candidates for inspection — never auto-applied. Edits are written atomically via temp-file + rename, preserve original line endings, re-indent replacement code to match the target location, and return structured results with match type, confidence, diff preview, and line numbers.
 - **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
 - **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats except the current one.
+- **In-App Account Registration**: Create fresh Qwen accounts without leaving the app via `/register_account`. The pipeline (`app/agent/qwen_account_creator.py`) generates a temporary mail.tm inbox, registers the account (solving the WAF slider captcha through a local HTTP server and your browser), polls the inbox for the activation email, activates the account, and automatically appends the new token to `cookies.json`.
+- **Token Management**: Inspect and grow the token rotation pool at runtime — `/tokens` shows how many tokens are available, and `/add_token <token>` appends a new one.
+- **Tokenless Startup**: The app boots even with no cookies configured. Commands that call the Qwen API are guarded, and a warning suggests `/register_account` or `/add_token <token>` to get started.
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt from `system_qwen.md` via `/update_system_prompt`.
 - **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Background processes run without a timeout and can be terminated via `kill_process`. A separate watchdog timer ensures processes are killed even if they produce no output. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
@@ -37,6 +40,7 @@ QwenAgentCli/
 ├── QwenAgent.spec          # PyInstaller spec for building executable
 ├── file.py                 # Scratch/development artifact (agent action log)
 ├── cert.pem                # SSL certificate (optional, e.g. Charles Proxy; gitignored)
+├── images/                 # Image assets (app icon, screenshots)
 ├── .gitignore              # Git ignore rules
 ├── .github/
 │   └── workflows/          # GitHub Actions workflows (currently empty)
@@ -60,7 +64,8 @@ QwenAgentCli/
     │   ├── file_upload.py  # OSS/STS file upload client
     │   ├── image_upload.py # Remote image upload client
     │   ├── logger.py       # Logging utilities (console + file + structured)
-    │   └── parser.py       # Incremental JSON stream parser
+    │   ├── parser.py       # Incremental JSON stream parser
+    │   └── qwen_account_creator.py  # End-to-end Qwen account creation (temp email + signup + activation)
     ├── widgets/
     │   ├── __init__.py
     │   ├── conversation.py # Conversation display view
@@ -106,7 +111,7 @@ pip install textual requests pygments
 
 ### Authentication
 
-The application requires valid Qwen chat cookies stored in `config/cookies.json`. The recommended format uses a `tokens` list to support **multi-token rotation** (automatic failover on rate limits):
+The application authenticates with Qwen chat cookies stored in `config/cookies.json`. If the file is missing or empty, the app still boots and suggests creating an account with `/register_account` or adding a token with `/add_token <token>`. The recommended format uses a `tokens` list to support **multi-token rotation** (automatic failover on rate limits):
 
 ```json
 {
@@ -131,7 +136,11 @@ The application requires valid Qwen chat cookies stored in `config/cookies.json`
 
 The legacy single-token format (`"token": "..."`) is still supported as a fallback and will be transparently migrated to the `tokens` list when you run `/change_token <token>`.
 
-You can update the token at runtime using the `/change_token <token>` command.
+You can manage tokens at runtime:
+
+- `/change_token <token>` — replace the active token and recreate the client.
+- `/add_token <token>` — append a token to the rotation list.
+- `/tokens` — display how many tokens are currently available.
 
 ### System Prompt
 
@@ -212,6 +221,9 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/attach <path>` | Attach an image to the next message (e.g., `/attach path/to/image.png`) |
 | `/attachments` | List currently pending image attachments |
 | `/clear_attachments` | Remove all pending image attachments |
+| `/tokens` | Display the number of available tokens |
+| `/add_token <token>` | Append a token to the tokens list |
+| `/register_account` | Create a new Qwen account (temp email + signup + activation) |
 
 ### Available Tools
 
@@ -278,6 +290,7 @@ The resulting executable will be named `QwenAgent` and includes `system_qwen.md`
 - **File Upload Pipeline**: Generated content can be uploaded to Alibaba Cloud OSS via STS tokens (`file_upload.py` / `upload_file_content`) with OSS V4 HMAC-SHA256 signature computation. Uploaded files can trigger server-side parsing with status polling (`_trigger_file_parse` / `_wait_for_file_parse_status`). Image attachments use a separate external image hosting API (`image_upload.py`).
 - **Performance Optimizations**: Cached workspace path resolution, compiled regex patterns for grep (LRU-style cache with 32-entry cap), cached `shutil.which` lookups, and module-level HTML parser class to avoid repeated allocations.
 - **Plan Mode**: When plan mode is enabled via `enter_plan_mode`, a reminder prefix is prepended to all prompts instructing the agent to focus on research and analysis without write operations until plan mode is exited.
+- **Account Creation Pipeline**: `qwen_account_creator.py` orchestrates account creation in five stages: (1) create and log into a temporary mail.tm inbox (with exponential-backoff retry on HTTP 429), (2) register the Qwen account — if a WAF challenge is detected, its tokens are extracted, the challenge page is served on a local HTTP server (default port 8765) for the user to solve the slider captcha in the browser, and signup is resubmitted with the solved tokens, (3) poll the inbox for the activation email from `qwenlm@service.qwenlm.ai` and extract the activation link, (4) visit the link to activate the account, (5) configure account settings and apply the system prompt via `QwenClient`. Run standalone (`python app/agent/qwen_account_creator.py`), credentials are appended to `created_accounts.json`; run via `/register_account`, the session token is appended to `config/cookies.json` (and the client is recreated automatically if it is the first token).
 
 ## License
 
