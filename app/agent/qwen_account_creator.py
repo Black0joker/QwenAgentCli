@@ -36,7 +36,7 @@ import requests
 
 # Import QwenClient for post-creation setup
 try:
-    from module import QwenClient
+    from app.agent.module import QwenClient
 except ImportError:
     QwenClient = None
 

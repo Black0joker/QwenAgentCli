@@ -1492,17 +1492,17 @@ EXPECTED_TOOLS=[
 def execute_tool(name: str, arguments: dict):
     """Executes a tool by name with the provided arguments."""
     # Security: Validate file paths to prevent path traversal
-    if name in ('read_file', 'write_file', 'replace', 'list_directory', 'run_shell_command'):
+    if name in ('read_file', 'write_file', 'replace', 'list_directory', 'run_shell_command', 'glob', 'grep_search'):
         if 'path' in arguments or 'cwd' in arguments:
             # Use cached workspace path to avoid repeated os.path.abspath
             workspace_path = _get_workspace_path()
-            
+
             # Determine the target path to validate
             if name == 'run_shell_command':
                 target_cwd = arguments.get('cwd', '.')
                 target_path = os.path.abspath(os.path.join(CURRENT_PATH, target_cwd))
             else:
-                target_path = os.path.abspath(os.path.join(CURRENT_PATH, arguments['path']))
+                target_path = os.path.abspath(os.path.join(CURRENT_PATH, arguments.get('path', '.')))
             
             # Fast prefix check before expensive commonpath call
             # Normalize both paths with trailing separator for accurate prefix matching
