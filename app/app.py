@@ -181,7 +181,7 @@ class MainApp(App):
 
     def _display_init_success(self, conversation, session_id) -> None:
         """Display successful initialization in UI thread."""
-        conversation.write("Agent initialized successfully. Chat will be created on first prompt.")
+        # conversation.write("Agent initialized successfully. Chat will be created on first prompt.")
         self._reset_loading_status()
         self.query_one("#input_box").focus()
 
@@ -719,16 +719,27 @@ class MainApp(App):
         conversation.write(f"[red]Error: {escape(error)}[/red]")
         self.call_after_refresh(self._scroll_to_bottom)
     def _on_agent_warnning_display(self, error: str) -> None:
-        """Called when agent needs to display a warning via the status bar.
-        
+        """Called when agent needs to display a warning in the conversation.
+
         Used for transient warnings like stream timeouts (where the agent will retry)
-        and other non-fatal notices. The warning is shown in the status bar instead
-        of being written to the conversation.
+        and other non-fatal notices. The warning is written to the conversation
+        without resetting the status bar, so the spinner and elapsed timer keep
+        running while the agent retries.
         """
-        status_bar = self.query_one("#status")
-        # Display the warning in the status bar while preserving the spinner/timer
-        status_bar.set_status(error)
-        self._update_window_title(error)
+        if self.is_canceling:
+            return
+        conversation = self.query_one("#conversation")
+        conversation.write(f"[yellow]Warning: {escape(error)}[/yellow]")
+        self.call_after_refresh(self._scroll_to_bottom)
+        # If the agent already stopped (e.g. missing token), reset the UI so the
+        # input box becomes usable again.
+        if self.agent is None or not self.agent.running:
+            self.waiting_for_agent_response = False
+            self.timer_active = False
+            self.thinking_title = ""
+            self.set_status_with_input("Ready")
+            input_box = self.query_one("#input_box")
+            input_box.focus()
 
     def _on_thinking_title(self, title: str) -> None:
         """Called when thinking title is updated in thinking mode."""

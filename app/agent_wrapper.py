@@ -69,7 +69,8 @@ class AgentWrapper:
             # Step 1: Create client
             Logger.info("Creating agent client...")
             self.client = create_client(mode=self.mode)
-            
+            if self.client._cookies=={}:
+                self._call_callback('on_error_warnning', f"There is no tokens yet. register a new account")
             Logger.success("Agent client initialized successfully")
             return True
             
@@ -153,12 +154,14 @@ class AgentWrapper:
     async def _run_agent_task(self, user_prompt: str):
         """Run the agent as an async task."""
         try:
+            if self.client._cookies=={}:
+                self._call_callback('on_error_warnning', 'There is no token. you should register a new account using `/register_account` command')
+                return
             # Ensure chat session exists before sending first prompt
             if not await asyncio.to_thread(self._ensure_chat_session):
                 Logger.error("Failed to create chat session")
                 self._call_callback('on_error', 'Failed to create chat session')
                 return
-            
             # Run the agent loop
             await self._run_agent_loop(user_prompt)
             

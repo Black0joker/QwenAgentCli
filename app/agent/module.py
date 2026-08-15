@@ -912,6 +912,7 @@ class QwenClient:
         # The on-disk format uses a 'tokens' list (multi-token rotation); the session itself
         # uses a single 'token' field set to the active (first) token in the list.
         self._cookies = build_cookies_with_active_token()
+        
         self.session.cookies.update(self._cookies)
         self.session.headers.update(self.HEADERS)
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"

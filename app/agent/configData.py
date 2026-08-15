@@ -72,6 +72,7 @@ HEADERS = {
 
 def load_cookies() -> dict:
     """Load cookies from JSON file. Returns empty dict if file doesn't exist."""
+    COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
     if COOKIE_FILE.exists():
         with open(COOKIE_FILE, 'r', encoding='utf-8') as f:
             return json.load(f)
