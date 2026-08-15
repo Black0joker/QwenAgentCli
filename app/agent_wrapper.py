@@ -534,7 +534,7 @@ class AgentWrapper:
                     self._call_callback('on_status', 'Uploading the chats to the other account')
                     upload_result = await asyncio.to_thread(self.client.upload_chat, all_chats_data)
                     Logger.info(f"Uploaded chats to new account: {upload_result}")
-                    self._call_callback('on_error_display', f"Migrated {len(all_chats_data)} chat(s) to new account.")
+                    self._call_callback('on_error_display', f"Migrated {len(all_chats_data.get('data', []))} chat(s) to new account.")
                     Logger.info(f"Selected chat index after migration: {chat_index}")
                 except Exception as upload_err:
                     Logger.error(f"Failed to upload chats to new account: {upload_err}")
