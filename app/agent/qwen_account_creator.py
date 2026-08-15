@@ -44,12 +44,9 @@ except ImportError:
 # Logging configuration
 # =============================================================================
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S",
-)
 logger = logging.getLogger("qwen_account_creator")
+logger.addHandler(logging.NullHandler())
+logger.propagate = False
 
 
 # =============================================================================
@@ -974,4 +971,12 @@ def main():
 
 
 if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    logger.removeHandler(logger.handlers[0])  # Remove NullHandler
+    logger.addHandler(logging.StreamHandler())
+    logger.propagate = False
     main()
