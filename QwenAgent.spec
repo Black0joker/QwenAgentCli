@@ -5,7 +5,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[('system_qwen.md', '.')],
+    datas=[],
     hiddenimports=['textual', 'app', 'app.agent', 'app.widgets', 'app.screens', 'app.layouts', 'app.state', 'app.theme', 'app.utils', 'app.animations', 'app.commands'],
     hookspath=[],
     hooksconfig={},
