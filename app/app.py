@@ -89,11 +89,11 @@ class MainApp(App):
     }
     #tool_permission {
         height: auto;
-        max-height: 8;
+        max-height: 6;
         background: #161b22;
-        border: solid #58a6ff;
-        padding: 1;
-        margin: 1 0;
+        border: solid #30363d;
+        padding: 0;
+        margin: 0;
         display: none;
     }
     #tool_permission.visible {
@@ -817,82 +817,37 @@ class MainApp(App):
         """Called when agent needs permission to execute a tool."""
         tool = tool_data.get('tool', 'unknown')
         args = tool_data.get('arguments', {})
-        conversation = self.query_one("#conversation")
-        
-        # Format tool information for display
-        display_names = {
-            "read_file": "ReadFile",
-            "list_directory": "ListDir",
-            "replace": "EditFile",
-            "write_file": "WriteFile",
-            "run_shell_command": "RunCommand",
-            "current_path": "CurrentPath",
-            "glob": "Glob",
-            "grep_search": "GrepSearch",
-            "google_web_search": "WebSearch",
-            "web_fetch": "WebFetch",
-            "enter_plan_mode": "PlanMode",
-            "list_background_processes": "ListBgProcs",
-            "read_background_output": "ReadBgOutput",
-                "kill_process": "KillProcess",
-                "code_interpreter": "CodeInterpreter",
-                "ask_user": "AskUser",
-                "user_response": "UserResponse"
-            }
-        display = display_names.get(tool, tool)
 
-        # Display header for all tools
-        conversation.write(f"[bold yellow]\u26a0 Tool Permission Required[/bold yellow]")
-        conversation.write(f"[bold]Tool:[/bold] [cyan]{display}[/cyan]")
-        
-        # Display arguments for all tools
-        if args:
-            for key, value in args.items():
-                conversation.write(f"  [dim]{key}:[/dim] [white]{escape(str(value))}[/white]")
-        
-        conversation.write("")
-        
-        # Show the permission widget
+        display = self._tool_display(tool)
+        arg_summary = self._tool_arg_summary(tool, args)
+
+        # Show the permission widget with tool info (no conversation writes)
         permission_widget = self.query_one("#tool_permission")
+        permission_widget.set_tool_info(display, arg_summary)
         permission_widget.add_class("visible")
         permission_widget.reset()
-        
+
         # Disable input box so it doesn't capture keyboard events
         input_box = self.query_one("#input_box")
         input_box.disabled = True
-        
+
         # Focus the permission widget
         permission_widget.focus()
-        
+
         self.waiting_for_tool_permission = True
-        self.call_after_refresh(self._scroll_to_bottom)
 
     def on_tool_permission_widget_selected(self, message: ToolPermissionWidget.Selected) -> None:
         """Handle permission option selection."""
-        conversation = self.query_one("#conversation")
-        
-        # Hide the permission widget
+        # Hide the permission widget immediately (no conversation writes)
         permission_widget = self.query_one("#tool_permission")
         permission_widget.remove_class("visible")
-        
-        # Display the choice
-        choice_text = {
-            'allow_once': 'Allow once',
-            'allow_session': 'Allow for this session',
-            'deny': 'Deny'
-        }.get(message.value, message.value)
-        
-        conversation.write(f"> (permission) {choice_text}")
-        
-        # Provide the permission decision to the agent
+
+        # Provide the permission decision to the agent.
+        # Status is already "Thinking..." and input is already disabled from
+        # when the agent started, so skip set_status_with_input to avoid
+        # redundant UI updates (window title, header refresh) that cause jank.
         self.waiting_for_tool_permission = False
-        self.set_status_with_input("Thinking...")
         self.agent.provide_tool_permission(message.value)
-        
-        # Focus back to input box
-        input_box = self.query_one("#input_box")
-        input_box.focus()
-        self.call_after_refresh(self._scroll_to_bottom)
 
     def handle_chats_command(self, conversation) -> None:
         """Handle the /chats command to list all chats."""
