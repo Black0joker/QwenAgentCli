@@ -107,6 +107,70 @@ Install dependencies:
 pip install textual requests pygments
 ```
 
+## Getting Started
+
+This section walks you through running QwenAgent from source, compiling it into a standalone executable, and setting up the correct file layout after compilation.
+
+### Running from Source
+
+1. **Clone or download** the project.
+2. **Install dependencies:**
+   ```bash
+   pip install textual requests pygments
+   ```
+3. **Configure authentication** (optional for first launch — the app boots without tokens):
+   - Create the `config/` directory if it doesn't exist.
+   - Add your token(s) to `config/cookies.json` (see [Configuration](#configuration)), or use `/register_account` / `/add_token <token>` inside the app.
+4. **Run the application:**
+   ```bash
+   python main.py
+   ```
+   The terminal UI will launch. Type a message or use slash commands (`/help` for a list) to interact with the agent.
+
+### Compiling with PyInstaller
+
+To build a standalone executable that doesn't require a Python installation:
+
+1. **Install PyInstaller:**
+   ```bash
+   pip install pyinstaller
+   ```
+2. **Build using the included spec file:**
+   ```bash
+   pyinstaller QwenAgent.spec
+   ```
+3. **Output:** The compiled executable is placed in the `dist/` directory:
+   - **Windows:** `dist/QwenAgent.exe`
+   - **Linux/macOS:** `dist/QwenAgent`
+
+   > `system_qwen.md` is automatically bundled inside the executable — you do **not** need to distribute it separately.
+
+### Post-Compilation: Where to Put the Files
+
+After compilation, the executable resolves its config and log paths **relative to its own location**. Set up the following directory structure next to the executable:
+
+```
+<installation-folder>/
+├── QwenAgent.exe          # (or QwenAgent on Linux/macOS) — from dist/
+├── config/
+│   └── cookies.json       # Authentication tokens (created automatically on first run if missing)
+└── logs/                  # Created automatically at runtime
+    ├── agent.log
+    ├── tool_calls.log
+    └── <chat_id>/         # Per-chat stream logs
+```
+
+**Steps:**
+
+1. Copy `dist/QwenAgent.exe` (or `dist/QwenAgent`) to your desired installation folder.
+2. Create a `config/` subfolder next to the executable.
+3. Place your `cookies.json` inside `config/`. If you skip this step, the app will create an empty one on first launch and prompt you to register or add a token.
+4. Run the executable. The `logs/` directory is created automatically.
+
+> **Note:** You do **not** need to copy `system_qwen.md`, `app/`, `main.py`, or any Python source files — everything is embedded in the single executable. Only `config/cookies.json` needs to be placed manually (or created via in-app commands).
+
+> **Workspace:** When you run the executable, the agent's workspace (the directory it can read/write files in) defaults to the current working directory. `cd` into your project folder before launching, or the agent will operate on the folder containing the executable.
+
 ## Configuration
 
 ### Authentication
