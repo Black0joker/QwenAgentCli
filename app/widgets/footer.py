@@ -13,11 +13,16 @@ class CustomFooter(Static):
         state = self.app.state if hasattr(self.app, 'state') else None
         agent = self.app.agent if hasattr(self.app, 'agent') else None
         
+        # Defaults must match AgentWrapper.__init__ (mode="thinking", permission_mode="auto").
+        # Read from the agent as soon as it exists - do NOT wait for agent.client,
+        # because mode/permission_mode are set in the wrapper constructor before the
+        # client is created asynchronously. Waiting for the client makes the first
+        # render fall back to the wrong hardcoded values until a repaint (e.g. hover).
         permission_mode = "auto"
-        mode = "normal"
-        if agent and agent.client:
-            permission_mode = getattr(agent, 'permission_mode', 'read-only')
-            mode = getattr(agent, 'mode', 'normal')
+        mode = "thinking"
+        if agent:
+            permission_mode = getattr(agent, 'permission_mode', 'auto')
+            mode = getattr(agent, 'mode', 'thinking')
         
         if state:
             parts = [f"[dim]Workspace:[/dim] {state.workspace}"]

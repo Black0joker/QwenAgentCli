@@ -191,6 +191,10 @@ class MainApp(App):
         """Display successful initialization in UI thread."""
         # conversation.write("Agent initialized successfully. Chat will be created on first prompt.")
         self._reset_loading_status()
+        # Refresh the footer so it picks up the initialized agent's mode/permission;
+        # its first render happened before the agent was fully initialized.
+        footer = self.query_one("#footer")
+        footer.update(footer.render())
         self.query_one("#input_box").focus()
 
     def _display_init_failure(self, conversation) -> None:
