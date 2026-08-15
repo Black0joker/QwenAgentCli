@@ -29,6 +29,14 @@ class MainApp(App):
         Binding("ctrl+e", "quit", "Exit App", show=False),
         Binding("escape", "cancel_agent", "Cancel", show=False),
     ]
+
+    # Commands that call the Qwen API through the agent client and therefore
+    # require a loaded token (client._cookies must not be empty).
+    TOKEN_REQUIRED_COMMANDS = {
+        "new", "chats", "change_chat", "me", "update_system_prompt",
+        "remove_chat", "remove_chats", "current_chat", "download_history",
+        "download_all_chats", "upload_chat", "attach",
+    }
     
     CSS = """
     App {
@@ -349,6 +357,20 @@ class MainApp(App):
         if not parts:
             return
         cmd = parts[0].lower()
+
+        # Commands that call the Qwen API need a token loaded in the client.
+        if cmd in self.TOKEN_REQUIRED_COMMANDS:
+            if self.agent is None or self.agent.client is None:
+                conversation.write("Agent not initialized.")
+                self.set_status_with_input("Ready")
+                return
+            if self.agent.client._cookies == {}:
+                conversation.write(
+                    "[yellow]Warning: There is no token. Register a new account using "
+                    "`/register_account` or add a token with `/add_token <token>`.[/yellow]"
+                )
+                self.set_status_with_input("Ready")
+                return
 
         if cmd == "clear":
             conversation.clear()
@@ -1733,6 +1755,14 @@ class MainApp(App):
                     if add_token(token):
                         count = get_token_count()
                         conversation.write(f"  [green]Token appended to cookies.json. Total tokens: {count}[/green]")
+                        if count == 1 and self.agent is not None:
+                            # First token ever: the current client was created without
+                            # cookies, so recreate it to load the new token.
+                            try:
+                                self.agent.client = create_client(mode=self.agent.mode, model=self.agent.model)
+                                conversation.write("  [green]Client recreated to use the new token.[/green]")
+                            except Exception as e:
+                                conversation.write(f"  [red]Failed to recreate client: {e}[/red]")
                     else:
                         conversation.write("  [red]Failed to save token to cookies.json.[/red]")
                 else:
