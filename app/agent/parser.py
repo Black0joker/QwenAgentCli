@@ -4,6 +4,7 @@ import sys
 from typing import Generator
 
 from app.agent.logger import Logger
+from app.agent.jsonrepair import jsonrepair, JSONRepairError
 
 
 if getattr(sys, 'frozen', False):
@@ -433,8 +434,20 @@ def parse_answer(events):
                                     "value": obj,
                                 }
                         except json.JSONDecodeError as e:
-                            # Fallback warning if parsing fails
-                            Logger.error(f"[!] Failed to parse action JSON: {e}")
+                            # Attempt to repair malformed action JSON before giving up
+                            try:
+                                obj = json.loads(jsonrepair(action_buffer))
+                                action_id = obj.get("id")
+
+                                # Yield the repaired action individually right now
+                                if action_id and action_id not in actions_sent:
+                                    actions_sent.add(action_id)
+                                    yield {
+                                        "type": "action",
+                                        "value": obj,
+                                    }
+                            except (JSONRepairError, json.JSONDecodeError) as repair_err:
+                                Logger.error(f"[!] Failed to parse action JSON: {e} (repair failed: {repair_err})")
 
                         # Reset action state for the next action in the array
                         in_action_object = False
