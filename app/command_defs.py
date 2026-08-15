@@ -39,4 +39,5 @@ COMMANDS = [
     Command("/clear_attachments", "Remove all pending image attachments"),
     Command("/tokens", "Display the number of available tokens"),
     Command("/add_token", "Append a token to the tokens list", requires_arguments=True),
+    Command("/register_account", "Create a new Qwen account (temp email + signup + activation)"),
 ]

@@ -16,6 +16,7 @@ from .state import AppState
 from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
 from app.agent.configData import save_cookies, get_token_count, add_token
+from app.agent.qwen_account_creator import QwenAccountCreator
 from app.agent.module import create_client, _BASE
 import json
 import traceback
@@ -467,6 +468,8 @@ class MainApp(App):
                 else:
                     conversation.write("[red]Failed to save token.[/red]")
             self.set_status_with_input("Ready")
+        elif cmd == "register_account":
+            self.handle_register_account_command(conversation)
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -1673,6 +1676,66 @@ class MainApp(App):
         count = len(self.agent.pending_files)
         self.agent.clear_pending_files()
         conversation.write(f"[green]Cleared {count} pending attachment(s).[/green]")
+
+    def handle_register_account_command(self, conversation) -> None:
+        """Handle the /register_account command to create a new Qwen account."""
+        conversation.write("[bold cyan]Starting account registration...[/bold cyan]")
+        conversation.write("[dim]This may take a few minutes (email creation, signup, activation).[/dim]")
+        status_bar = self.query_one("#status")
+        status_bar.start_elapsed_timer("Registering account...")
+        self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+        asyncio.create_task(self._register_account_async(conversation))
+
+    async def _register_account_async(self, conversation) -> None:
+        """Async worker to run QwenAccountCreator in a background thread."""
+        try:
+            def _run_creation():
+                creator = QwenAccountCreator()
+                return creator.create_full_account(
+                    email_activation_wait=240,
+                    email_poll_interval=10,
+                    captcha_port=8765,
+                    interactive_captcha=True,
+                )
+
+            result = await asyncio.to_thread(_run_creation)
+            self._display_register_account_result(conversation, result)
+        except Exception as e:
+            conversation.write(f"[red]Account registration failed: {e}[/red]")
+            self._reset_loading_status()
+            self.query_one("#input_box").focus()
+
+    def _display_register_account_result(self, conversation, result: dict) -> None:
+        """Display the registration result in the conversation."""
+        if result.get("success"):
+            conversation.write("[bold green]Account created and activated successfully![/bold green]")
+            conversation.write(f"  Email:    [yellow]{result.get('email', 'N/A')}[/yellow]")
+            conversation.write(f"  Username: [yellow]{result.get('qwen_username', 'N/A')}[/yellow]")
+            conversation.write(f"  Password: [yellow]{result.get('qwen_password', 'N/A')}[/yellow]")
+            if result.get("cookies"):
+                conversation.write(f"  Cookies:  [dim]{len(result['cookies'])} entries captured[/dim]")
+                # Append the token to cookies.json tokens array
+                token = result["cookies"].get("token")
+                if token:
+                    if add_token(token):
+                        count = get_token_count()
+                        conversation.write(f"  [green]Token appended to cookies.json. Total tokens: {count}[/green]")
+                    else:
+                        conversation.write("  [red]Failed to save token to cookies.json.[/red]")
+                else:
+                    conversation.write("  [yellow]No token found in session cookies.[/yellow]")
+        else:
+            conversation.write("[bold red]Account registration failed.[/bold red]")
+            errors = result.get("errors", [])
+            for err in errors:
+                conversation.write(f"  [red]\u2022 {err}[/red]")
+            stages = result.get("stages", {})
+            conversation.write(f"  [dim]Stages completed: {stages}[/dim]")
+
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
 
     async def _stop_completion_and_reset_canceling(self, client, session_id, prev_msg_id, parent_msg_id) -> None:
         """Run StopSendingPrompt in a background thread, then clear the canceling flag."""
