@@ -44,16 +44,14 @@ def _build_timezone_string() -> str:
     return now.strftime(f"%a %b %d %Y %H:%M:%S {offset_str}")
 
 
-# Headers as constants
-HEADERS = {
+# Static header values that do not change between requests
+_STATIC_HEADERS = {
     'Host': 'chat.qwen.ai',
     'Pragma': 'no-cache',
     'Cache-Control': 'no-cache',
-    'X-Request-Id': str(uuid.uuid4()),
     'sec-ch-ua-platform': '"Windows"',
     'X-Accel-Buffering': 'no',
     'Accept-Language': 'en-US,en;q=0.9',
-    'Timezone': _build_timezone_string(),
     'sec-ch-ua': '"Not;A=Brand";v="8", "Chromium";v="150", "Brave";v="150"',
     'sec-ch-ua-mobile': '?0',
     'source': 'web',
@@ -68,6 +66,18 @@ HEADERS = {
     'Sec-Fetch-Mode': 'cors',
     'Sec-Fetch-Dest': 'empty',
 }
+
+
+def build_headers() -> dict:
+    """Build a fresh headers dict with a unique X-Request-Id and current Timezone.
+
+    Must be called per-request (or per-session) to avoid reusing stale
+    request IDs and outdated timezone strings.
+    """
+    headers = dict(_STATIC_HEADERS)
+    headers['X-Request-Id'] = str(uuid.uuid4())
+    headers['Timezone'] = _build_timezone_string()
+    return headers
 
 
 def load_cookies() -> dict:

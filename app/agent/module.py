@@ -17,7 +17,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Generator, Dict, Any, Optional
 import requests
-from app.agent.configData import HEADERS, load_cookies, save_cookies, build_cookies_with_active_token
+from app.agent.configData import build_headers, load_cookies, save_cookies, build_cookies_with_active_token
 from app.agent.logger import Logger
 from app.agent.edit_file import edit_file as _edit_file
 
@@ -898,23 +898,20 @@ def get_working_directory():
 class QwenClient:
     """Client for interacting with the Qwen chat API."""
     
-    # Headers as class constant
-    HEADERS = HEADERS
-    
     def __init__(self, model="qwen3.8-max", mode="normal"):
         self.session = requests.Session()
-        
+
         # Configure SSL certificate verification using cert.pem for request interception
 
         self.session.verify = _CERT_PATH
-        
+
         # Load cookies from JSON file and build session cookies with the active (first) token.
         # The on-disk format uses a 'tokens' list (multi-token rotation); the session itself
         # uses a single 'token' field set to the active (first) token in the list.
         self._cookies = build_cookies_with_active_token()
-        
+
         self.session.cookies.update(self._cookies)
-        self.session.headers.update(self.HEADERS)
+        self.session.headers.update(build_headers())
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
         self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
         
@@ -925,7 +922,12 @@ class QwenClient:
     
 
     def _request(self, method, url, **kwargs):
-        """Centralized request method with standard error handling."""
+        """Centralized request method with standard error handling.
+
+        Refreshes X-Request-Id and Timezone headers on every request to
+        avoid server-side request deduplication or stale timezone values.
+        """
+        self.session.headers.update(build_headers())
         try:
             response = self.session.request(method, url, **kwargs)
             response.raise_for_status()
@@ -1095,6 +1097,8 @@ class QwenClient:
             owns_file = True
 
         try:
+            # Refresh per-request headers (unique X-Request-Id, current Timezone)
+            self.session.headers.update(build_headers())
             # Set Content-Type to None to override the session-level default
             # and let requests auto-set the multipart/form-data boundary
             headers = {'Content-Type': None}
@@ -1298,6 +1302,7 @@ class QwenClient:
             'timestamp': timestamp+1,
         }
 
+        self.session.headers.update(build_headers())
         stream = self.session.post(
             'https://chat.qwen.ai/api/v2/chat/completions',
             params=params,
