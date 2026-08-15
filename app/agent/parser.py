@@ -22,27 +22,86 @@ def parse_json_block(s: str) -> str:
         return s[content_start:].strip()
     return s[content_start:end].strip()
 
+class _StreamLogBuffer:
+    """Buffered writer for SSE stream logs.
+
+    Opens the log file lazily (on first write) and accumulates lines in an
+    in-memory buffer, flushing only every FLUSH_EVERY lines instead of
+    opening/closing the file on every single SSE chunk. This reduces hundreds
+    of filesystem open/close cycles per response down to a handful.
+    """
+
+    FLUSH_EVERY = 50  # flush buffered lines to disk after this many lines
+
+    def __init__(self):
+        self._file = None
+        self._buffer = []
+        self._log_path = None
+
+    def set_target(self, chat_id, response_id):
+        """Set the target log file once chat_id/response_id are known."""
+        if self._log_path is not None:
+            return
+        self._log_path = _BASE / "logs" / f"{chat_id}/stream_log_{response_id}.log"
+        self._log_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def write(self, line):
+        """Buffer a line; flush to disk when the buffer reaches FLUSH_EVERY."""
+        if self._log_path is None:
+            return
+        if self._file is None:
+            self._file = self._log_path.open('a', encoding="utf-8")
+        self._buffer.append(str(line) + "\n")
+        if len(self._buffer) >= self.FLUSH_EVERY:
+            self.flush()
+
+    def flush(self):
+        """Write buffered lines to disk."""
+        if self._buffer and self._file is not None:
+            self._file.write("".join(self._buffer))
+            self._file.flush()
+            self._buffer.clear()
+
+    def close(self):
+        """Flush remaining lines and close the file handle."""
+        try:
+            self.flush()
+        finally:
+            if self._file is not None:
+                try:
+                    self._file.close()
+                except Exception:
+                    pass
+                self._file = None
+
+    def __del__(self):
+        # Safety net: ensure the handle is released if close() was skipped.
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 def parse_stream(response) -> Generator[dict, None, None]:
     response_id_sent = False
     last_summary_title = None
-    
+
     response_id=None
     errorScanned=False
 
-    
+
     reasoningFound=False
     chat_id=None
     keep_alive_count=0
+
+    log_buffer = _StreamLogBuffer()
 
     for line in response.iter_lines(decode_unicode=True):
         if not line:
             continue
 
         if response_id and chat_id:
-            LOG_FILE = _BASE / "logs" / f"{chat_id}/stream_log_{response_id}.log"
-            LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-            with LOG_FILE.open('a',encoding="utf-8") as file:
-                file.write(str(line)+"\n")
+            log_buffer.write(line)
 
         if errorScanned==False:
             try:
@@ -124,10 +183,8 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 chat_id = resp_created.get("chat_id")
             if response_id and chat_id:
                 response_id_sent = True
-                LOG_FILE = _BASE / "logs" / f"{chat_id}/stream_log_{response_id}.log"
-                LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-                with LOG_FILE.open('a',encoding="utf-8") as file:
-                    file.write(str(line)+"\n")
+                log_buffer.set_target(chat_id, response_id)
+                log_buffer.write(line)
                 yield {
                     "type": "response_id",
                     "value": response_id,
@@ -217,10 +274,11 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 }
         if fExit:
             break
+    log_buffer.close()
     response.close()
     yield {
         "type":"closed",
-        
+
     }
 
 
