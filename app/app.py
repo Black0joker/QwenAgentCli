@@ -15,7 +15,7 @@ from .widgets import Logo
 from .state import AppState
 from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
-from app.agent.configData import save_cookies
+from app.agent.configData import save_cookies, get_token_count
 from app.agent.module import create_client, _BASE
 import json
 import traceback
@@ -451,6 +451,10 @@ class MainApp(App):
             self.set_status_with_input("Ready")
         elif cmd == "clear_attachments":
             self.handle_clear_attachments_command(conversation)
+            self.set_status_with_input("Ready")
+        elif cmd == "tokens":
+            count = get_token_count()
+            conversation.write(f"Available tokens: {count}")
             self.set_status_with_input("Ready")
         else:
             conversation.write(f"Unknown command: {command}")

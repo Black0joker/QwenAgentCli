@@ -37,4 +37,5 @@ COMMANDS = [
     Command("/attach", "Attach an image to the next message (e.g., /attach path/to/image.png)", requires_arguments=True),
     Command("/attachments", "List currently pending image attachments"),
     Command("/clear_attachments", "Remove all pending image attachments"),
+    Command("/tokens", "Display the number of available tokens"),
 ]
