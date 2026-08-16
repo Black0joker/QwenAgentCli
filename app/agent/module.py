@@ -12,6 +12,7 @@ import sys
 import datetime
 import hashlib
 import hmac
+import itertools
 import urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
@@ -1859,19 +1860,25 @@ def execute_tool(name: str, arguments: dict):
                             "message": "start_line must be less than or equal to end_line."
                         }
                     }
+                # Count total lines with chunked reads (memory-safe) instead of
+                # loading the entire file via readlines(). Text mode with universal
+                # newlines keeps line semantics identical to readlines() and
+                # surfaces UnicodeDecodeError the same way.
+                _COUNT_CHUNK = 65536
+                newline_count = 0
+                last_char = ''
                 with open(file_path, encoding="utf-8") as f:
-                    all_lines = f.readlines()
-                total_lines = len(all_lines)
+                    while True:
+                        chunk = f.read(_COUNT_CHUNK)
+                        if not chunk:
+                            break
+                        newline_count += chunk.count('\n')
+                        last_char = chunk[-1]
+                total_lines = newline_count + (1 if last_char and last_char != '\n' else 0)
                 # Determine effective range
                 if start_line is None:
                     start_line = 1
-                if end_line is None:
-                    # No explicit range: return the entire file from start_line to end
-                    effective_end = total_lines
-                    truncated = False
-                else:
-                    effective_end = min(end_line, total_lines)
-                    truncated = (effective_end < total_lines)
+                range_end = min(end_line, total_lines) if end_line is not None else total_lines
                 # Clamp start_line to file bounds
                 if start_line > total_lines:
                     # Requested range is beyond EOF - return empty content
@@ -1887,34 +1894,42 @@ def execute_tool(name: str, arguments: dict):
                             "truncated": False
                         }
                     }
-                # Extract the requested lines (0-indexed)
-                selected_lines = all_lines[start_line - 1:effective_end]
-                content_str = "".join(selected_lines)
-
-                # Build the result object
-                result_obj = {
-                    "path": arguments['path'],
-                    "content": content_str,
-                    "start_line": start_line,
-                    "end_line": effective_end,
-                    "total_lines": total_lines,
-                    "truncated": truncated
-                }
-
-                # Check if the serialized result exceeds 20 KB;
-                # if so, progressively reduce the number of lines returned.
+                # Stream only the requested lines and stop accumulating once the
+                # serialized result would exceed the 20 KB cap. This avoids holding
+                # the whole file in memory and removes the repeated json.dumps
+                # re-serialization halving loop entirely (single pass instead).
                 MAX_RESULT_SIZE_KB = 20
-                while json_size_kb({"status": "success", "tool": "read_file", "result": result_obj}) > MAX_RESULT_SIZE_KB:
-                    current_line_count = effective_end - start_line + 1
-                    if current_line_count <= 1:
-                        break  # Cannot reduce further
-                    # Halve the line range
-                    effective_end = start_line + (current_line_count // 2) - 1
-                    effective_end = max(effective_end, start_line)
-                    selected_lines = all_lines[start_line - 1:effective_end]
-                    content_str = "".join(selected_lines)
-                    truncated = True
-                    result_obj = {
+                max_bytes = MAX_RESULT_SIZE_KB * 1024
+                # Fixed envelope overhead (result object with empty content)
+                base_bytes = len(json.dumps({
+                    "status": "success",
+                    "tool": "read_file",
+                    "result": {
+                        "path": arguments['path'],
+                        "content": "",
+                        "start_line": start_line,
+                        "end_line": range_end,
+                        "total_lines": total_lines,
+                        "truncated": False
+                    }
+                }).encode('utf-8'))
+                selected_lines = []
+                used_bytes = base_bytes
+                with open(file_path, encoding="utf-8") as f:
+                    for line in itertools.islice(f, start_line - 1, range_end):
+                        line_bytes = len(json.dumps(line).encode('utf-8'))
+                        if selected_lines and used_bytes + line_bytes > max_bytes:
+                            break
+                        selected_lines.append(line)
+                        used_bytes += line_bytes
+                effective_end = start_line + len(selected_lines) - 1
+                content_str = "".join(selected_lines)
+                truncated = effective_end < total_lines
+
+                return {
+                    "status": "success",
+                    "tool": "read_file",
+                    "result": {
                         "path": arguments['path'],
                         "content": content_str,
                         "start_line": start_line,
@@ -1922,11 +1937,6 @@ def execute_tool(name: str, arguments: dict):
                         "total_lines": total_lines,
                         "truncated": truncated
                     }
-
-                return {
-                    "status": "success",
-                    "tool": "read_file",
-                    "result": result_obj
                 }
             except FileNotFoundError:
                 Logger.error(f"Tool 'read_file' failed: File not found path={arguments['path']}")
