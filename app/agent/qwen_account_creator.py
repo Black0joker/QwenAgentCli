@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Optional
 
 import requests
-
+from app.agent.module import _BASE
 # Import QwenClient for post-creation setup
 try:
     from app.agent.module import QwenClient
@@ -863,7 +863,7 @@ class QwenAccountCreator:
                     settings_resp = client.update_settings()
                     logger.info("  Settings response: %s", settings_resp)
 
-                    system_prompt_path = Path(__file__).parent / "system_qwen.md"
+                    system_prompt_path = os.path.join(_BASE, "system_qwen.md")
                     if system_prompt_path.exists():
                         system_prompt = system_prompt_path.read_text(encoding="utf-8")
                         logger.info("  Updating system prompt (%d chars)...",
