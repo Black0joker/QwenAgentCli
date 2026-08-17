@@ -90,7 +90,6 @@ Normal project failures (build errors, test failures, missing files, failed edit
 ### Top-level fields
 - `status` (required): `running` | `waiting` | `finished`.
 - `actions` (required for running/waiting/finished): array of **1 to 5** action objects.
-- `reasoning` (optional, any state): a short internal reasoning trace. It never replaces required fields and never excuses a violation.
 
 ### Action objects
 Every action contains EXACTLY these fields — no more, no fewer:
