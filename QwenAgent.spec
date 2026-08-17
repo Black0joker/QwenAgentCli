@@ -6,7 +6,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[],
-    hiddenimports=['textual', 'app', 'app.agent', 'app.widgets', 'app.screens', 'app.layouts', 'app.state', 'app.theme', 'app.utils', 'app.animations', 'app.commands'],
+    hiddenimports=['textual', 'app', 'app.agent', 'app.widgets', 'app.screens', 'app.layouts', 'app.state', 'app.theme', 'app.utils', 'app.animations', 'app.commands', 'selenium', 'selenium.webdriver', 'selenium.webdriver.chrome.options', 'selenium.webdriver.chrome.service', 'selenium.webdriver.chrome.webdriver', 'selenium.webdriver.common.by', 'selenium.webdriver.common.keys', 'selenium.webdriver.common.action_chains', 'selenium.webdriver.support.ui', 'selenium.webdriver.support.expected_conditions', 'selenium.webdriver.remote', 'selenium.webdriver.remote.webdriver', 'selenium.webdriver.remote.remote_connection'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -35,4 +35,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon='images\\app_icon.ico',
 )
