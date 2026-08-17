@@ -215,6 +215,40 @@ class AgentWrapper:
                     self.parent_message_id,
                     files_to_send,
                 )
+                if isinstance(response, dict) and response.get("error") is not None:
+                    if response.get("error") == "captcha":
+                        captcha_url = response.get("url", "")
+                        Logger.warn("Captcha detected, solving automatically...")
+                        captcha_progress = self._make_captcha_progress_callback()
+                        self._call_callback('on_captcha_progress', "Security check detected. Solving the captcha for you...")
+                        self._call_callback('on_status', 'Solving captcha...')
+                        try:
+                            from app.agent.captcha_solver import solve_captcha
+                            x5sec = await asyncio.to_thread(
+                                solve_captcha,
+                                self.client.session,
+                                captcha_url,
+                                captcha_progress,
+                            )
+                            if x5sec:
+                                self.client.session.cookies.set("x5sec", x5sec, domain="chat.qwen.ai")
+                                Logger.success("Captcha solved, x5sec set. Retrying prompt...")
+                                self._call_callback('on_captcha_progress', "Captcha solved. Resuming your request...")
+                                self._call_callback('on_status', 'running')
+                                await asyncio.sleep(1)
+                                continue
+                            else:
+                                Logger.error("Captcha solver failed to obtain x5sec")
+                                self._call_callback('on_error', "Captcha could not be solved automatically. Please try again.")
+                                return
+                        except Exception as captcha_err:
+                            Logger.error(f"Captcha solver error: {captcha_err}")
+                            Logger.error(traceback.format_exc())
+                            self._call_callback('on_error', f"Captcha solver error: {captcha_err}")
+                            return
+                    else:
+                        self._call_callback('on_error', f"Failed to send prompt: {response}")
+                        return
                 files_to_send = None  # Reset after sending
                 # self._call_callback('on_status', 'Sent ......')
             except Exception as e:
@@ -465,26 +499,26 @@ class AgentWrapper:
 
             # Upload all collected tool results as a single file
             if action_received and results:
-                if json_size_kb(results) > 118:
-                    # Results too large for text prompt — upload as file attachment
-                    try:
-                        file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.txt')
-                        # Trigger server-side parsing and wait until status is 'success'
-                        file_id = file_obj.get('id', '')
-                        self._call_callback('on_status', 'Parsing.....')
-                        if file_id:
-                            await asyncio.to_thread(_trigger_file_parse, file_id)
-                            await asyncio.to_thread(_wait_for_file_parse_status, file_id)
-                        self._call_callback('on_status', '')
-                        files_to_send = [file_obj]
-                        last_tool_file = file_obj  # Save for retry scenarios
-                        prompt = "The tools output is in this uploaded file 'tool_output.txt'"
-                        Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment ({json_size_kb(results):.1f}KB)")
-                    except Exception as upload_err:
-                        Logger.warn(f"File upload failed, falling back to text: {upload_err}")
-                        prompt = f"{json.dumps(results)}"
-                else:
-                    prompt = f"{json.dumps(results)}"
+                # if json_size_kb(results) > 118:
+                #     # Results too large for text prompt — upload as file attachment
+                #     try:
+                #         file_obj = await asyncio.to_thread(upload_file_content, json.dumps(results), 'tool_output.txt')
+                #         # Trigger server-side parsing and wait until status is 'success'
+                #         file_id = file_obj.get('id', '')
+                #         self._call_callback('on_status', 'Parsing.....')
+                #         if file_id:
+                #             await asyncio.to_thread(_trigger_file_parse, file_id)
+                #             await asyncio.to_thread(_wait_for_file_parse_status, file_id)
+                #         self._call_callback('on_status', '')
+                #         files_to_send = [file_obj]
+                #         last_tool_file = file_obj  # Save for retry scenarios
+                #         prompt = "The tools output is in this uploaded file 'tool_output.txt'"
+                #         Logger.info(f"Uploaded {len(results)} tool result(s) as file attachment ({json_size_kb(results):.1f}KB)")
+                #     except Exception as upload_err:
+                #         Logger.warn(f"File upload failed, falling back to text: {upload_err}")
+                #         prompt = f"{json.dumps(results)}"
+                # else:
+                prompt = f"{json.dumps(results)}"
 
             if rate_limited_retry:
                 from app.agent.configData import remove_first_token, get_token_count
@@ -661,7 +695,26 @@ class AgentWrapper:
             except Exception as e:
                 Logger.error(f"Callback error '{name}': {e}")
                 Logger.error(traceback.format_exc())
-    
+
+    def _make_captcha_progress_callback(self):
+        """Build a thread-safe progress callback for the captcha solver.
+
+        The solver runs in a worker thread (via asyncio.to_thread), so UI
+        updates are marshalled back onto the app event loop.
+        """
+        def progress(message: str):
+            try:
+                self.app.call_from_thread(self._handle_captcha_progress, message)
+            except Exception:
+                Logger.info(f"Captcha progress: {message}")
+        return progress
+
+    def _handle_captcha_progress(self, message: str):
+        """Write a captcha progress line into the conversation (runs on the event loop)."""
+        callback = self.callbacks.get('on_captcha_progress')
+        if callback:
+            callback(message)
+
     def cancel(self):
         """Cancel the running agent task."""
         if self.running:

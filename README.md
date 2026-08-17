@@ -21,6 +21,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent. The upload endpoint and API key are configurable via the `IMAGE_UPLOAD_URL` and `IMAGE_UPLOAD_API_KEY` environment variables.
 - **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace, with directory-style browsing (selecting a folder appends `/` to navigate into it; hidden entries and `__pycache__` are skipped). The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
 - **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
+- **Automatic Captcha Solving**: When the Qwen API responds with a security challenge instead of a stream, the agent detects it and automatically solves the AWSC "slide to verify" captcha in a headless Chrome browser (Selenium + CDP mouse events with sigmoid easing and anti-detection flags), captures the resulting `x5sec` token, applies it to the session, and transparently retries the prompt. Friendly step-by-step progress is shown in the conversation while it works.
 - **Resilient Streaming**: Automatic detection and recovery from stream timeouts (`keep_alive` watchdog: warning after 5 signals, timeout recovery after 10), quota limits, and transient server errors — the wrapper stops the server-side completion, rolls back to the previous parent message, and retries.
 - **Dynamic Terminal Title**: The terminal window/tab title updates live with the current status (e.g., `QwenAgent - Thinking...`) on Windows.
 - **Path Traversal Protection**: Security validation prevents tool operations outside the workspace directory using a fast prefix check backed by `os.path.commonpath`.
@@ -65,6 +66,7 @@ QwenAgentCli/
     │   ├── image_upload.py # Remote image upload client
     │   ├── logger.py       # Logging utilities (console + file + structured)
     │   ├── parser.py       # Incremental JSON stream parser
+    │   ├── captcha_solver.py  # Automated AWSC slider captcha solver (headless Chrome + CDP)
     │   └── qwen_account_creator.py  # End-to-end Qwen account creation (temp email + signup + activation)
     ├── widgets/
     │   ├── __init__.py
@@ -100,6 +102,7 @@ QwenAgentCli/
 - [Requests](https://github.com/psf/requests)
 - [Rich](https://github.com/Textualize/rich) (installed with Textual; used for rendering and markup)
 - [Pygments](https://pygments.org/) (for syntax highlighting)
+- [Selenium](https://www.selenium.dev/) (optional; only needed for automatic captcha solving, requires Chrome/Chromedriver)
 
 Install dependencies:
 
@@ -351,6 +354,7 @@ The resulting executable will be named `QwenAgent`. Config and logs are stored r
 - **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QwenClient` selects the first token on instantiation. Cookies are never cached at module level to ensure rotation is always reflected.
 - **Automatic Rate-Limit Recovery**: On `RateLimited` errors, the agent wrapper automatically migrates chat history to the next token, re-applies the system prompt and settings, and resumes the session — no user intervention required.
 - **Stream Resilience**: The parser implements a `keep_alive` watchdog (warning after 5 consecutive signals, timeout recovery after 10), handles `quota_limit` with automatic retry after 5 seconds, and recovers from `Timeout`, `internal_error`, and `invalid_input` by rolling back to the previous parent message and retrying.
+- **Automatic Captcha Recovery**: `QwenClient.send_prompt` detects a non-stream JSON response containing a `ret` field and surfaces a captcha error with the punish URL. The wrapper then runs `captcha_solver.solve_captcha` in a background thread: it launches headless Chrome with anti-automation flags, injects the session cookies, drags the AWSC slider via CDP `Input.dispatchMouseEvent` with sigmoid easing and micro-jitter, and extracts the `x5sec` cookie (CDP `getAllCookies` with page-cookie and redirect fallbacks). The token is set on the session and the original prompt is retried, with progress surfaced through a thread-safe `on_captcha_progress` callback.
 - **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Output is streamed line-by-line into a shared buffer as it is produced, allowing `read_background_output` to return partial results while the process is still running. A separate `threading.Timer` watchdog ensures processes are killed on timeout even if they produce no output. Completed processes are automatically cleaned up after their output is read, and their threads are joined with all resources (pipes, process handles) properly released.
 - **File Upload Pipeline**: Generated content can be uploaded to Alibaba Cloud OSS via STS tokens (`file_upload.py` / `upload_file_content`) with OSS V4 HMAC-SHA256 signature computation. Uploaded files can trigger server-side parsing with status polling (`_trigger_file_parse` / `_wait_for_file_parse_status`). Image attachments use a separate external image hosting API (`image_upload.py`).
 - **Performance Optimizations**: Cached workspace path resolution, compiled regex patterns for grep (LRU-style cache with 32-entry cap), cached `shutil.which` lookups, and module-level HTML parser class to avoid repeated allocations.

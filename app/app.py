@@ -166,6 +166,7 @@ class MainApp(App):
             'on_error_warnning': self._on_agent_warnning_display,
             'on_thinking_title': self._on_thinking_title,
             'on_tool_permission': self._on_tool_permission,
+            'on_captcha_progress': self._on_captcha_progress,
         }
         self.agent.register_callbacks(callbacks)
         
@@ -776,6 +777,14 @@ class MainApp(App):
         conversation = self.query_one("#conversation")
         conversation.write(f"[red]Error: {escape(error)}[/red]")
         self.call_after_refresh(self._scroll_to_bottom)
+    def _on_captcha_progress(self, message: str) -> None:
+        """Called while the captcha solver is working; shows friendly progress lines."""
+        if self.is_canceling:
+            return
+        conversation = self.query_one("#conversation")
+        conversation.write(f"[bold #d29922]\u25B8[/bold #d29922] [italic]{escape(message)}[/italic]")
+        self.call_after_refresh(self._scroll_to_bottom)
+
     def _on_agent_warnning_display(self, error: str) -> None:
         """Called when agent needs to display a warning in the conversation.
 

@@ -912,6 +912,7 @@ class QwenClient:
         self._cookies = build_cookies_with_active_token()
 
         self.session.cookies.update(self._cookies)
+        # self.session.cookies['x5sec']="7b22733b32223a2236323462393637646230396538373964222c227466652d636c6f75643b32223a223330633332396465396663313664663865633838363939633731613134336639434f2b656a4e5147454d7a47356563464d4c6670304c6746227d"
         self.session.headers.update(build_headers())
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
         self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
@@ -1314,9 +1315,9 @@ class QwenClient:
 
         if "application/json" in content_type:
             data = stream.json()
+            Logger.error(f"send_prompt error: {json.dumps(data)}")
             if 'ret' in data:
-                raise Exception("The server returned an error: the input is too long" )
-            Logger.error(f"send_prompt error: {data}")
+                return {"error":"captcha","url":data.get("data").get("url")}
         return stream
     
     def Me(self):
@@ -1898,7 +1899,7 @@ def execute_tool(name: str, arguments: dict):
                 # serialized result would exceed the 20 KB cap. This avoids holding
                 # the whole file in memory and removes the repeated json.dumps
                 # re-serialization halving loop entirely (single pass instead).
-                MAX_RESULT_SIZE_KB = 20
+                MAX_RESULT_SIZE_KB = 100
                 max_bytes = MAX_RESULT_SIZE_KB * 1024
                 # Fixed envelope overhead (result object with empty content)
                 base_bytes = len(json.dumps({
