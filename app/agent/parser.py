@@ -97,186 +97,188 @@ def parse_stream(response) -> Generator[dict, None, None]:
 
     log_buffer = _StreamLogBuffer()
 
-    for line in response.iter_lines(decode_unicode=True):
-        if not line:
-            continue
+    try:
+        for line in response.iter_lines(decode_unicode=True):
+            if not line:
+                continue
 
-        if response_id and chat_id:
-            log_buffer.write(line)
+            if response_id and chat_id:
+                log_buffer.write(line)
 
-        if errorScanned==False:
-            try:
-                errorObj = json.loads(line)
-                if errorObj!=None and errorObj.get("success") == False:
-                    data=errorObj.get("data")
-                    if data.get("code")=="RateLimited":
-                        template=str(data.get("template"))
-                        num=str(data.get("num"))
+            if errorScanned==False:
+                try:
+                    errorObj = json.loads(line)
+                    if errorObj!=None and errorObj.get("success") == False:
+                        data=errorObj.get("data")
+                        if data.get("code")=="RateLimited":
+                            template=str(data.get("template"))
+                            num=str(data.get("num"))
 
-                        value=template.replace('''{{num}}''',num)
+                            value=template.replace('''{{num}}''',num)
+
+                            yield {
+                                "type":"error",
+                                "code":data.get("code"),
+                                "value":value
+                            }
 
                         yield {
                             "type":"error",
                             "code":data.get("code"),
-                            "value":value
+                            "value":data.get("details")
                         }
-
-                    yield {
-                        "type":"error",
-                        "code":data.get("code"),
-                        "value":data.get("details")
-                    }
                     
-                    break
+                        break
 
                 
                 
+                except json.JSONDecodeError:
+                    errorScanned=True
+
+            if not line.startswith("data: "):
+                continue
+
+            payload = line[6:].strip()
+
+            if payload == "[DONE]":
+                break
+
+            try:
+                event = json.loads(payload)
             except json.JSONDecodeError:
-                errorScanned=True
+                continue
 
-        if not line.startswith("data: "):
-            continue
-
-        payload = line[6:].strip()
-
-        if payload == "[DONE]":
-            break
-
-        try:
-            event = json.loads(payload)
-        except json.JSONDecodeError:
-            continue
-
-        if event.get("error"):
-            data=event.get("error")
-            yield {
-                "type":"error",
-                "code":data.get("code"),
-                "value":data.get("details")
-            }
-            break
-
-        # Check for keep_alive response.info events and track count
-        resp_info = event.get("response.info")
-        if resp_info and isinstance(resp_info, dict) and resp_info.get("action") == "keep_alive":
-
-            keep_alive_count += 1
-            if keep_alive_count >= 5:
+            if event.get("error"):
+                data=event.get("error")
                 yield {
-                    "type": "warnning",
-                    "code": "Timeout",
-                    "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
-                }
-
-            if keep_alive_count >= 10:
-                yield {
-                    "type": "error",
-                    "code": "Timeout",
-                    "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
+                    "type":"error",
+                    "code":data.get("code"),
+                    "value":data.get("details")
                 }
                 break
-            continue
 
-        if not response_id_sent:
-            resp_created = event.get("response.created")
-            if resp_created and isinstance(resp_created, dict):
-                response_id = resp_created.get("response_id")
-                chat_id = resp_created.get("chat_id")
-            if response_id and chat_id:
-                response_id_sent = True
-                log_buffer.set_target(chat_id, response_id)
-                log_buffer.write(line)
-                yield {
-                    "type": "response_id",
-                    "value": response_id,
-                }
-                
-        if response_id!=event.get('response_id'):
-            continue
+            # Check for keep_alive response.info events and track count
+            resp_info = event.get("response.info")
+            if resp_info and isinstance(resp_info, dict) and resp_info.get("action") == "keep_alive":
 
-        usage=event.get('usage')
-
-        if usage!=None:
-            if usage.get("total_tokens")!=None:
-                yield{
-                    'type':'tokens',
-                    'value':int(usage.get("total_tokens"))
-                }
-
-        cos=event.get("choices", [])
-
-        if reasoningFound==False and len(cos)>0:
-            choc=cos[0]
-            cont=choc['delta']['content']
-
-            if 'reason' in cont:
-                reasoningFound=True
-                yield {
-                    "type": "reasoning",
-                    "value": None,
-                }
-        
-        fExit=False
-        for choice in event.get("choices", []):
-            delta = choice.get("delta", {})
-            phase = delta.get("phase")
-
-            status=delta.get("status")
-            role=delta.get('role')
-
-            if phase=="answer" and status=="finished" and role=="assistant":
-                yield {
-                    "type": "finished",
-                    
-                }
-                fExit=True
-                break
-
-            if delta.get('role')=='function':
-                yield {
-                    "type": "function",
-                    "name": delta.get("name"),
-                }
-                fExit=True
-                break
-                
-
-            if phase == "thinking_summary":
-                titles = (
-                    delta.get("extra", {})
-                    .get("summary_title", {})
-                    .get("content", [])
-                )
-
-                if titles:
-                    title = titles[-1]
-
-                    if title != last_summary_title:
-                        last_summary_title = title
-                        yield {
-                            "type": "summary_title",
-                            "value": title,
-                        }
-
-            elif phase == "answer":
-
-                if delta.get("role") == "function":
+                keep_alive_count += 1
+                if keep_alive_count >= 5:
                     yield {
-                        "type": "function",
-                        "name": delta.get("name", ""),
+                        "type": "warnning",
+                        "code": "Timeout",
+                        "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
+                    }
+
+                if keep_alive_count >= 10:
+                    yield {
+                        "type": "error",
+                        "code": "Timeout",
+                        "value": f"Stream timeout: received {keep_alive_count} keep_alive signals without progress"
+                    }
+                    break
+                continue
+
+            if not response_id_sent:
+                resp_created = event.get("response.created")
+                if resp_created and isinstance(resp_created, dict):
+                    response_id = resp_created.get("response_id")
+                    chat_id = resp_created.get("chat_id")
+                if response_id and chat_id:
+                    response_id_sent = True
+                    log_buffer.set_target(chat_id, response_id)
+                    log_buffer.write(line)
+                    yield {
+                        "type": "response_id",
+                        "value": response_id,
+                    }
+                
+            if response_id!=event.get('response_id'):
+                continue
+
+            usage=event.get('usage')
+
+            if usage!=None:
+                if usage.get("total_tokens")!=None:
+                    yield{
+                        'type':'tokens',
+                        'value':int(usage.get("total_tokens"))
+                    }
+
+            cos=event.get("choices", [])
+
+            if reasoningFound==False and len(cos)>0:
+                choc=cos[0]
+                cont=choc['delta']['content']
+
+                if 'reason' in cont:
+                    reasoningFound=True
+                    yield {
+                        "type": "reasoning",
+                        "value": None,
+                    }
+        
+            fExit=False
+            for choice in event.get("choices", []):
+                delta = choice.get("delta", {})
+                phase = delta.get("phase")
+
+                status=delta.get("status")
+                role=delta.get('role')
+
+                if phase=="answer" and status=="finished" and role=="assistant":
+                    yield {
+                        "type": "finished",
+                    
                     }
                     fExit=True
                     break
+
+                if delta.get('role')=='function':
+                    yield {
+                        "type": "function",
+                        "name": delta.get("name"),
+                    }
+                    fExit=True
+                    break
+                
+
+                if phase == "thinking_summary":
+                    titles = (
+                        delta.get("extra", {})
+                        .get("summary_title", {})
+                        .get("content", [])
+                    )
+
+                    if titles:
+                        title = titles[-1]
+
+                        if title != last_summary_title:
+                            last_summary_title = title
+                            yield {
+                                "type": "summary_title",
+                                "value": title,
+                            }
+
+                elif phase == "answer":
+
+                    if delta.get("role") == "function":
+                        yield {
+                            "type": "function",
+                            "name": delta.get("name", ""),
+                        }
+                        fExit=True
+                        break
                     
 
-                yield {
-                    "type": "answer_chunk",
-                    "value": delta.get("content", ""),
-                }
-        if fExit:
-            break
-    log_buffer.close()
-    response.close()
+                    yield {
+                        "type": "answer_chunk",
+                        "value": delta.get("content", ""),
+                    }
+            if fExit:
+                break
+    finally:
+        log_buffer.close()
+        response.close()
     yield {
         "type":"closed",
 
@@ -315,10 +317,41 @@ def parse_answer(events):
     reasoning_sent=False
     actions_sent = set()
 
+    def _parse_action_buffer(buffer_text):
+        """Parse a completed action object buffer, repairing it if malformed.
+
+        Returns the parsed action dict, or None when it is unrecoverable.
+        """
+        try:
+            obj = json.loads(buffer_text)
+        except json.JSONDecodeError as e:
+            # Attempt to repair malformed action JSON before giving up
+            try:
+                obj = json.loads(jsonrepair(buffer_text))
+            except (JSONRepairError, json.JSONDecodeError) as repair_err:
+                Logger.error(f"[!] Failed to parse action JSON: {e} (repair failed: {repair_err})")
+                return None
+        if not isinstance(obj, dict):
+            Logger.warn(f"[!] Parsed action is not a dict (got {type(obj).__name__}), skipping.")
+            return None
+        return obj
+
+    def _new_action_event(obj):
+        """Build an action event for obj if its id has not been emitted yet."""
+        action_id = obj.get("id")
+        if action_id and action_id not in actions_sent:
+            actions_sent.add(action_id)
+            return {"type": "action", "value": obj}
+        return None
+
     for event in events:
         # Pass through function calls immediately
         if event["type"] == "function" or event['type']=="error" or event['type']=="closed":
             yield event
+            # Release the underlying stream generator so parse_stream's
+            # cleanup (response.close()) runs even on early bailout.
+            if hasattr(events, "close"):
+                events.close()
             return
 
 
@@ -400,6 +433,18 @@ def parse_answer(events):
                     current_key = None
             elif ch == ']':
                 if in_actions_array:
+                    if in_action_object:
+                        # The actions array closed while an action object was
+                        # still open (missing closing brace in the stream).
+                        # Salvage the buffered action before resetting.
+                        obj = _parse_action_buffer(action_buffer[:-1])
+                        if obj is not None:
+                            action_event = _new_action_event(obj)
+                            if action_event is not None:
+                                yield action_event
+                        in_action_object = False
+                        action_buffer = ""
+                        action_brace_depth = 0
                     in_actions_array = False
 
             # 5. Track braces for outer JSON and inner action objects
@@ -422,32 +467,11 @@ def parse_answer(events):
 
                     # Action object is fully complete!
                     if action_brace_depth == 0:
-                        try:
-                            obj = json.loads(action_buffer)
-                            action_id = obj.get("id")
-
-                            # Yield the action individually right now
-                            if action_id and action_id not in actions_sent:
-                                actions_sent.add(action_id)
-                                yield {
-                                    "type": "action",
-                                    "value": obj,
-                                }
-                        except json.JSONDecodeError as e:
-                            # Attempt to repair malformed action JSON before giving up
-                            try:
-                                obj = json.loads(jsonrepair(action_buffer))
-                                action_id = obj.get("id")
-
-                                # Yield the repaired action individually right now
-                                if action_id and action_id not in actions_sent:
-                                    actions_sent.add(action_id)
-                                    yield {
-                                        "type": "action",
-                                        "value": obj,
-                                    }
-                            except (JSONRepairError, json.JSONDecodeError) as repair_err:
-                                Logger.error(f"[!] Failed to parse action JSON: {e} (repair failed: {repair_err})")
+                        obj = _parse_action_buffer(action_buffer)
+                        if obj is not None:
+                            action_event = _new_action_event(obj)
+                            if action_event is not None:
+                                yield action_event
 
                         # Reset action state for the next action in the array
                         in_action_object = False
@@ -460,10 +484,15 @@ def parse_answer(events):
                 try:
                     obj = json.loads(json_buffer)
                 except json.JSONDecodeError as e:
-                    Logger.error(f"[!] Failed to parse final JSON: {e}")
-                    collecting = False
-                    json_buffer = ""
-                    continue
+                    # Attempt to repair malformed final JSON before giving up
+                    try:
+                        obj = json.loads(jsonrepair(json_buffer))
+                        Logger.warn(f"[!] Repaired malformed final JSON ({e})")
+                    except (JSONRepairError, json.JSONDecodeError) as repair_err:
+                        Logger.error(f"[!] Failed to parse final JSON: {e} (repair failed: {repair_err})")
+                        collecting = False
+                        json_buffer = ""
+                        continue
 
                 # Fallback for status if it wasn't caught as a string
                 if not status_sent and "status" in obj:
@@ -482,6 +511,9 @@ def parse_answer(events):
 
                 # Fallback for any actions that might have been missed
                 for action in obj.get("actions", []):
+                    if not isinstance(action, dict):
+                        Logger.warn(f"[!] Action in fallback is not a dict (got {type(action).__name__}), skipping.")
+                        continue
                     action_id = action.get("id")
                     if action_id and action_id not in actions_sent:
                         actions_sent.add(action_id)
