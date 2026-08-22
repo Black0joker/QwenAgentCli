@@ -1754,7 +1754,7 @@ def execute_tool(name: str, arguments: dict):
                     "status": "success",
                     "tool": "web_fetch",
                     "result": {
-                        "content": resp.text[:10000],  # Limit content size
+                        "content": resp.text,  # Limit content size
                         "status_code": resp.status_code
                     }
                 }
