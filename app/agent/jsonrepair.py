@@ -34,6 +34,7 @@ CODE_UPPERCASE_E = ord('E')
 CODE_OPEN_PARENTHESIS = ord('(')
 CODE_CLOSE_PARENTHESIS = ord(')')
 CODE_SEMICOLON = ord(';')
+CODE_BACKTICK = ord('`')
 
 CONTROL_CHARACTERS = {
     '\b': '\\b',
@@ -135,6 +136,10 @@ def remove_at_index(text: str, index: int, count: int) -> str:
     return text[:index] + text[index + count:]
 
 
+def is_markdown_fence_character(code: int) -> bool:
+    return code == CODE_BACKTICK
+
+
 def is_delimiter(char: str) -> bool:
     if not char:
         return True
@@ -159,7 +164,7 @@ def is_control_character(code: int) -> bool:
 
 
 def is_valid_string_character(code: int) -> bool:
-    return code >= 32
+    return code >= 32 and code != CODE_BACKTICK
 
 
 def next_non_whitespace_character(text: str, start: int) -> str:
@@ -178,10 +183,19 @@ def at_end_of_block_comment(text: str, i: int) -> bool:
 def _extract_json_from_markdown(text: str) -> str:
     """Extract JSON content from markdown code fences if present."""
     import re as _re
+    stripped = text.strip()
     # Match ```json ... ``` or ``` ... ``` patterns
-    match = _re.search(r'```(?:json)?\s*\n?(.*?)\n?\s*```', text, _re.DOTALL)
+    match = _re.search(r'```(?:json)?\s*\n(.*?)\n\s*```', stripped, _re.DOTALL)
     if match:
         return match.group(1).strip()
+    # Opening fence with no closing fence (truncated input)
+    match = _re.match(r'```(?:json)?\s*\n(.*)', stripped, _re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    # Closing fence only (no opening fence) - remove trailing fence
+    match = _re.search(r'\n\s*```\s*$', stripped)
+    if match:
+        return stripped[:match.start()]
     return text
 
 
@@ -425,14 +439,11 @@ def jsonrepair(text: str) -> str:
 
         def is_end_of_string(idx: int) -> bool:
             if stop_at_delimiter:
-                # In stop_at_delimiter mode, stop ONLY at JSON structural
-                # delimiters that cannot appear inside a string value.
-                if idx >= length:
-                    return True
-                c = ord(text[idx])
-                return c in (
-                    CODE_COMMA, CODE_CLOSING_BRACE, CODE_CLOSING_BRACKET
-                )
+                # In stop_at_delimiter mode, only stop at EOF.
+                # Structural delimiters like , } ] can appear inside string
+                # content, so we must not stop at them. The quote-handling
+                # logic inside the loop determines the real end of string.
+                return idx >= length
             return is_end_quote_fn(char_code(idx))
 
         while i < length and not is_end_of_string(i):
@@ -473,7 +484,10 @@ def jsonrepair(text: str) -> str:
                     else:
                         throw_invalid_unicode_character()
                 else:
-                    s += ch
+                    if is_quote(ord(ch)) or ch == '\\' or ch in ('b', 'f', 'n', 'r', 't', 'u', '/'):
+                        s += text[i:i+2]
+                    else:
+                        s += '\\\\' + ch
                     i += 2
             else:
                 ch = text[i]
@@ -537,7 +551,7 @@ def jsonrepair(text: str) -> str:
         next_nws = next_non_whitespace_character(text, i + 1) if has_end_quote else ''
         valid = has_end_quote and (
             i + 1 >= length
-            or is_delimiter(next_nws)
+            or next_nws in (',', '}', ']', ':')
             or next_nws == '+'  # string concatenation is valid termination
         )
         if not valid and not stop_at_delimiter:
@@ -699,6 +713,14 @@ def jsonrepair(text: str) -> str:
     if i >= length:
         return output
 
+    # Skip trailing markdown code fence if present
+    parse_whitespace_and_skip_comments()
+    if i + 2 < length and text[i:i+3] == '```':
+        i += 3
+        while i < length:
+            i += 1
+        return output
+
     # Trailing content after valid JSON; skip it gracefully
     while i < length:
         i += 1
@@ -769,5 +791,12 @@ def main() -> None:
         print(repaired)
 
 
-if __name__ == '__main__':
-    main()
+def validate_repair() -> bool:
+    """Validate that jsonrepair produces valid JSON for the test input."""
+    test_text = '{\n  "key": "value with \\"quotes\" and \\n newlines"\n}\n```'
+    try:
+        result = jsonrepair(test_text)
+        json.loads(result)
+        return True
+    except (JSONRepairError, json.JSONDecodeError):
+        return False

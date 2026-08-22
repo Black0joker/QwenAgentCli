@@ -487,9 +487,9 @@ def parse_answer(events):
                     # Attempt to repair malformed final JSON before giving up
                     try:
                         obj = json.loads(jsonrepair(json_buffer))
-                        Logger.warn(f"[!] Repaired malformed final JSON ({e})")
+                        Logger.warn(f"[!] Repaired malformed final JSON ({e}) => {json_buffer}")
                     except (JSONRepairError, json.JSONDecodeError) as repair_err:
-                        Logger.error(f"[!] Failed to parse final JSON: {e} (repair failed: {repair_err})")
+                        Logger.error(f"[!] Failed to parse final JSON: {e} (repair failed: {repair_err}) => {json_buffer}")
                         collecting = False
                         json_buffer = ""
                         continue
@@ -512,7 +512,7 @@ def parse_answer(events):
                 # Fallback for any actions that might have been missed
                 for action in obj.get("actions", []):
                     if not isinstance(action, dict):
-                        Logger.warn(f"[!] Action in fallback is not a dict (got {type(action).__name__}), skipping.")
+                        Logger.warn(f"[!] Action in fallback is not a dict (got {type(action).__name__}), skipping. => {json_buffer}")
                         continue
                     action_id = action.get("id")
                     if action_id and action_id not in actions_sent:
