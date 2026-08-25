@@ -164,7 +164,7 @@ def is_control_character(code: int) -> bool:
 
 
 def is_valid_string_character(code: int) -> bool:
-    return code >= 32 and code != CODE_BACKTICK
+    return code >= 32
 
 
 def next_non_whitespace_character(text: str, start: int) -> str:
@@ -185,7 +185,9 @@ def _extract_json_from_markdown(text: str) -> str:
     import re as _re
     stripped = text.strip()
     # Match ```json ... ``` or ``` ... ``` patterns
-    match = _re.search(r'```(?:json)?\s*\n(.*?)\n\s*```', stripped, _re.DOTALL)
+    # Use greedy (.*) to match the LAST closing fence, avoiding false matches
+    # on ``` sequences that appear inside JSON string values (e.g. markdown code blocks)
+    match = _re.search(r'```(?:json)?\s*\n(.*)\n\s*```', stripped, _re.DOTALL)
     if match:
         return match.group(1).strip()
     # Opening fence with no closing fence (truncated input)
@@ -484,7 +486,14 @@ def jsonrepair(text: str) -> str:
                     else:
                         throw_invalid_unicode_character()
                 else:
-                    if is_quote(ord(ch)) or ch == '\\' or ch in ('b', 'f', 'n', 'r', 't', 'u', '/'):
+                    if is_single_quote(ord(ch)) or is_single_quote_like(ord(ch)):
+                        # Escaped single quote inside single-quoted string:
+                        # output just the quote (no backslash needed in double-quoted JSON)
+                        s += ch
+                    elif is_double_quote_like(ord(ch)):
+                        # Escaped curly double quote: output as regular escaped double quote
+                        s += '\\"'
+                    elif is_quote(ord(ch)) or ch == '\\' or ch in ('b', 'f', 'n', 'r', 't', 'u', '/'):
                         s += text[i:i+2]
                     else:
                         s += '\\\\' + ch
@@ -800,3 +809,4 @@ def validate_repair() -> bool:
         return True
     except (JSONRepairError, json.JSONDecodeError):
         return False
+
