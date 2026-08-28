@@ -2,7 +2,7 @@ import re
 from textual.widgets import Static, LoadingIndicator
 from textual.containers import Container, Horizontal
 from rich.text import Text
-from rich.markup import render as rich_markup_render
+from rich.markup import render as rich_markup_render, escape
 from rich.errors import MarkupError
 
 class ConversationView(Container):
@@ -139,6 +139,24 @@ class ConversationView(Container):
         except Exception:
             for line in markup_lines:
                 self.write(line)
+        self._scroll_to_end()
+
+    def write_stream_start(self) -> "Static":
+        """Create and mount a widget for streaming text output."""
+        widget = Static("", classes="system-message", markup=True)
+        self.mount(widget)
+        self._scroll_to_end()
+        return widget
+
+    def write_stream_update(self, widget, text: str) -> None:
+        """Update the streaming widget with accumulated text."""
+        if widget is not None:
+            widget.update(f"[#88d8b0]\u2726 {escape(text)}[/#88d8b0]")
+
+    def write_stream_end(self, widget, text: str) -> None:
+        """Finalize the streaming widget."""
+        if widget is not None:
+            widget.update(f"[#88d8b0]\u2726 {escape(text)}[/#88d8b0]")
         self._scroll_to_end()
 
     def clear(self) -> None:

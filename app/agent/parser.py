@@ -317,6 +317,10 @@ def parse_answer(events):
     reasoning_sent=False
     actions_sent = set()
 
+    # Tool text streaming state: stream ask_user question / user_response description
+    current_tool = None
+    streaming_tool_text = False
+
     def _parse_action_buffer(buffer_text):
         """Parse a completed action object buffer, repairing it if malformed.
 
@@ -381,6 +385,9 @@ def parse_answer(events):
             # 2. Handle escaping inside strings
             if escape:
                 escape = False
+                if streaming_tool_text:
+                    _esc = {'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f'}
+                    yield {"type": "stream_text", "value": _esc.get(ch, ch)}
                 continue
 
             if ch == "\\":
@@ -411,13 +418,30 @@ def parse_answer(events):
                         }
                         current_key = None
 
+                    # Capture tool name for stream_text detection
+                    elif current_key == "tool":
+                        current_tool = last_string
+                        current_key = None
+
+                    # End streaming when the question/description string closes
+                    if streaming_tool_text:
+                        streaming_tool_text = False
+
                 else:
                     in_string = True
                     current_string = ""
+                    # Start streaming tool text if this is the value for
+                    # ask_user's "question" or user_response's "description"
+                    if current_key == "question" and current_tool == "ask_user":
+                        streaming_tool_text = True
+                    elif current_key == "description" and current_tool == "user_response":
+                        streaming_tool_text = True
                 continue
 
             if in_string:
                 current_string += ch
+                if streaming_tool_text:
+                    yield {"type": "stream_text", "value": ch}
                 continue
 
             # 4. Outside string logic: track keys and arrays
@@ -476,6 +500,8 @@ def parse_answer(events):
                         # Reset action state for the next action in the array
                         in_action_object = False
                         action_buffer = ""
+                        current_tool = None
+                        streaming_tool_text = False
                 else:
                     outer_brace_depth -= 1
 
@@ -544,6 +570,8 @@ def parse_answer(events):
                 status_sent = False
                 reasoning_sent = False
                 actions_sent = set()
+                current_tool = None
+                streaming_tool_text = False
 
 def stream_events(response):
     """

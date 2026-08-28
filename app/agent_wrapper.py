@@ -428,16 +428,17 @@ class AgentWrapper:
                         
                         # Handle user_response tool specially
                         if tool == 'user_response':
-                            user_response = args.get('description', '')
-                            self._call_callback('on_finish', user_response)
+                            # Text was already streamed via stream_text events;
+                            # finalize the streaming widget without duplicating text.
+                            self._call_callback('on_finish', '')
                             self._call_callback('on_status', status)
                             return
-                        
+
                         # Handle ask_user tool
                         if tool == 'ask_user':
-                            
-                            question = args.get('question', '')
-                            self._call_callback('on_finish', question)
+                            # Text was already streamed via stream_text events;
+                            # finalize the streaming widget without duplicating text.
+                            self._call_callback('on_finish', '')
                             self._call_callback('on_status', 'finished')
                             return
                         
@@ -487,6 +488,10 @@ class AgentWrapper:
                     
                     
                     
+                    elif evt_type == 'stream_text':
+                        self._call_callback('on_stream_text', event.get('value'))
+                        continue
+
                     elif evt_type == 'summary_title':
                         self._call_callback('on_thinking_title', event.get('value'))
                         continue

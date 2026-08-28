@@ -128,6 +128,8 @@ class MainApp(App):
         self.waiting_for_tool_permission = False  # Track when waiting for tool permission
         self.is_canceling = False  # Track when ESC cancellation is in progress
         self._active_tool_widget = None  # Running tool card, finalized when the tool completes
+        self._streaming_widget = None  # Widget used for streaming ask_user/user_response text
+        self._stream_buffer = ""  # Accumulated streamed text
 
     def compose(self) -> ComposeResult:
         with Container(id="main_container"):
@@ -164,6 +166,7 @@ class MainApp(App):
             'on_error': self._on_agent_error,
             'on_error_display': self._on_agent_error_display,
             'on_error_warnning': self._on_agent_warnning_display,
+            'on_stream_text': self._on_agent_stream_text,
             'on_thinking_title': self._on_thinking_title,
             'on_tool_permission': self._on_tool_permission,
             'on_captcha_progress': self._on_captcha_progress,
@@ -513,6 +516,19 @@ class MainApp(App):
         conversation.write(f"\u2726 {message}")
         self.call_after_refresh(self._scroll_to_bottom)
 
+    def _on_agent_stream_text(self, char: str) -> None:
+        """Called incrementally as ask_user/user_response text streams in."""
+        if self.is_canceling:
+            return
+        conversation = self.query_one("#conversation")
+        if self._streaming_widget is None:
+            # Start a new streaming widget
+            self._stream_buffer = ""
+            self._streaming_widget = conversation.write_stream_start()
+        self._stream_buffer += char
+        conversation.write_stream_update(self._streaming_widget, self._stream_buffer)
+        self.call_after_refresh(self._scroll_to_bottom)
+
     # Friendly display names for tools in the conversation view.
     _TOOL_DISPLAY_NAMES = {
         "read_file": "ReadFile",
@@ -740,8 +756,13 @@ class MainApp(App):
 
     def _on_agent_finish(self, message: str) -> None:
         """Called when agent finishes."""
-        if message:
-            conversation = self.query_one("#conversation")
+        conversation = self.query_one("#conversation")
+        if self._streaming_widget is not None:
+            # Finalize the streaming widget with the green finish style
+            conversation.write_stream_end(self._streaming_widget, self._stream_buffer)
+            self._streaming_widget = None
+            self._stream_buffer = ""
+        elif message:
             conversation.write(f"[#88d8b0]✦ {escape(message)}[/#88d8b0]")
         # Reset states
         self.waiting_for_agent_response = False
@@ -756,6 +777,10 @@ class MainApp(App):
     def _on_agent_error(self, error: str) -> None:
         """Called when agent encounters an error."""
         conversation = self.query_one("#conversation")
+        if self._streaming_widget is not None:
+            conversation.write_stream_end(self._streaming_widget, self._stream_buffer)
+            self._streaming_widget = None
+            self._stream_buffer = ""
         conversation.write(f"[red]Error: {escape(error)}[/red]")
         if error=='The chat is in progress!':
             return
@@ -1084,6 +1109,11 @@ class MainApp(App):
         self.waiting_for_tool_permission = False
         self.timer_active = False
         self.thinking_title = ""
+        # Clean up any in-progress streaming widget
+        if self._streaming_widget is not None:
+            conversation.write_stream_end(self._streaming_widget, self._stream_buffer)
+            self._streaming_widget = None
+            self._stream_buffer = ""
 
         # 6. Reset status to Ready (is_canceling is cleared by _stop_completion_and_reset_canceling)
         self.set_status_with_input("Ready")
