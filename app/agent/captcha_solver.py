@@ -13,9 +13,11 @@ Flow:
 5. Capture the x5sec cookie from the browser after successful verification
 """
 
+import sys
 import time
 import math
 import random
+from pathlib import Path
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -26,14 +28,59 @@ from selenium.webdriver.support import expected_conditions as EC
 from app.agent.logger import Logger
 
 
+def _base_dir():
+    """Directory that holds runtime assets (exe dir when frozen, project root in dev)."""
+    if getattr(sys, 'frozen', False):
+        return Path(sys.executable).parent
+    return Path(__file__).parent.parent.parent
+
+
+def _find_bundled_chrome():
+    """Locate Chrome for Testing + chromedriver bundled next to the executable.
+
+    Expected layout (created by setup_chrome.py):
+        Windows:
+            <base>/chrome/chrome-win64/chrome.exe
+            <base>/chrome/chromedriver.exe
+        Linux:
+            <base>/chrome/chrome-linux64/chrome
+            <base>/chrome/chromedriver
+
+    Returns (chrome_binary_path, chromedriver_path); either may be None when absent.
+    Using explicit paths bypasses selenium-manager entirely, which is required on
+    hosting servers that have no Chrome installed and no disk space to download one.
+    """
+    base = _base_dir()
+
+    if sys.platform == "win32":
+        chrome_binary = base / "chrome" / "chrome-win64" / "chrome.exe"
+        chromedriver = base / "chrome" / "chromedriver.exe"
+    else:
+        # Linux / macOS
+        chrome_binary = base / "chrome" / "chrome-linux64" / "chrome"
+        chromedriver = base / "chrome" / "chromedriver"
+        # Also check for chromedriver inside the linux64 subdirectory
+        if not chromedriver.exists():
+            chromedriver = base / "chrome" / "chrome-linux64" / "chromedriver"
+
+    return (
+        str(chrome_binary) if chrome_binary.exists() else None,
+        str(chromedriver) if chromedriver.exists() else None,
+    )
+
+
 def _create_driver():
     """Create and configure a headless Chrome WebDriver with anti-detection measures."""
     options = Options()
     options.add_argument("--headless=new")
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-gpu")
     options.add_argument("--disable-blink-features=AutomationControlled")
     options.add_argument("--window-size=1280,900")
+    # Use port 0 to let the OS assign a free port, avoiding collisions
+    # when multiple Chrome instances run concurrently.
+    options.add_argument("--remote-debugging-port=0")
     options.add_argument(
         "user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         "(KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
@@ -41,7 +88,37 @@ def _create_driver():
     options.add_experimental_option("excludeSwitches", ["enable-automation"])
     options.add_experimental_option("useAutomationExtension", False)
 
-    driver = webdriver.Chrome(options=options)
+    chrome_binary, chromedriver_path = _find_bundled_chrome()
+    if chrome_binary:
+        options.binary_location = chrome_binary
+        Logger.info(f"Captcha solver: using bundled Chrome: {chrome_binary}")
+    else:
+        Logger.info("Captcha solver: no bundled Chrome found, falling back to system Chrome")
+
+    try:
+        if chromedriver_path:
+            from selenium.webdriver.chrome.service import Service
+            driver = webdriver.Chrome(service=Service(executable_path=chromedriver_path), options=options)
+        else:
+            driver = webdriver.Chrome(options=options)
+    except Exception as e:
+        error_msg = str(e)
+        if "Status code was: 127" in error_msg:
+            Logger.error(
+                "Captcha solver: chromedriver failed to start (exit code 127). "
+                "This usually means a shared library is missing. "
+                "Install Chrome dependencies with: "
+                "apt-get install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 "
+                "libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 "
+                "libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 "
+                "libxshmfence1 libx11-xcb1"
+            )
+        elif "unexpectedly exited" in error_msg:
+            Logger.error(
+                f"Captcha solver: chromedriver exited unexpectedly: {error_msg}. "
+                "Ensure Chrome/Chromium is installed and compatible with the chromedriver version."
+            )
+        raise
 
     # Hide webdriver fingerprint via CDP
     driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
@@ -223,6 +300,37 @@ def _extract_x5sec(driver):
 def solve_captcha(session, captcha_url: str, on_progress=None) -> str | None:
     """
     Solve the slider captcha and return the x5sec token.
+
+    Attempts the hybrid solver first (HTTP + minimal browser for token generation).
+    Falls back to the full browser-based solver if the hybrid method fails.
+
+    Args:
+        session: The requests.Session whose cookies will be injected into the browser.
+        captcha_url: The punish URL returned by the API on captcha trigger.
+        on_progress: Optional callable receiving human-readable progress strings
+            as the solver works through each stage.
+
+    Returns:
+        The x5sec cookie value on success, or None on failure.
+    """
+    # Try the hybrid solver first (HTTP + minimal browser)
+    try:
+        from app.agent.captcha_solver_hybrid import solve_captcha_hybrid
+        Logger.info("Captcha solver: attempting hybrid HTTP+browser solve...")
+        x5sec = solve_captcha_hybrid(session, captcha_url, on_progress)
+        if x5sec:
+            return x5sec
+        Logger.warn("Captcha solver: hybrid method failed, falling back to full browser...")
+    except Exception as e:
+        Logger.warn(f"Captcha solver: hybrid method error ({e}), falling back to full browser...")
+
+    # Fall back to full browser-based solver
+    return _solve_captcha_browser(session, captcha_url, on_progress)
+
+
+def _solve_captcha_browser(session, captcha_url: str, on_progress=None) -> str | None:
+    """
+    Solve the slider captcha using a headless browser (original method).
 
     Args:
         session: The requests.Session whose cookies will be injected into the browser.
