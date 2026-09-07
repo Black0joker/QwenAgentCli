@@ -26,7 +26,7 @@ COMMANDS = [
     Command("/permission", "Toggle permission mode between auto and read-only"),
     Command("/change_token", "Update authentication token and recreate client", requires_arguments=True),
     Command("/me", "Display current user info (id, name, email)"),
-    Command("/update_system_prompt", "Update system prompt from system_qwen.md"),
+    Command("/update_system_prompt", "Update system prompt (1=software_engineer, 2=cyber_security)", requires_arguments=True),
     Command("/remove_chat", "Remove a specific chat by ID or index", requires_arguments=True),
     Command("/remove_chats", "Remove all chats except the current one"),
     Command("/mode", "Toggle mode between normal and thinking"),

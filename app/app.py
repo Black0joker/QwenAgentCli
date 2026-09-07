@@ -447,7 +447,12 @@ class MainApp(App):
         elif cmd == "me":
             self.handle_me_command(conversation)
         elif cmd == "update_system_prompt":
-            self.handle_update_system_prompt_command(conversation)
+            if len(parts) < 2:
+                conversation.write("Usage: /update_system_prompt <1=software_engineer | 2=cyber_security>")
+                self.set_status_with_input("Ready")
+            else:
+                prompt_choice = parts[1]
+                self.handle_update_system_prompt_command(conversation, prompt_choice)
         elif cmd == "remove_chat":
             if len(parts) < 2:
                 conversation.write("Usage: /remove_chat <chat_id or index>")
@@ -1228,10 +1233,24 @@ class MainApp(App):
             conversation.write(f"Error changing token: {e}")
             self.set_status_with_input("Ready")
 
-    def handle_update_system_prompt_command(self, conversation) -> None:
-        """Handle the /update_system_prompt command to update system prompt from system_qwen.md."""
+    # Mapping of prompt choice numbers/names to their markdown file names
+    SYSTEM_PROMPT_FILES = {
+        "1": "system_software_engineer.md",
+        "2": "system_cyber_security.md",
+        "software_engineer": "system_software_engineer.md",
+        "cyber_security": "system_cyber_security.md",
+    }
+
+    def handle_update_system_prompt_command(self, conversation, prompt_choice: str) -> None:
+        """Handle the /update_system_prompt command to update system prompt from a selected file."""
         if self.agent is None or self.agent.client is None:
             conversation.write("Agent not initialized.")
+            self.set_status_with_input("Ready")
+            return
+
+        prompt_choice = prompt_choice.lower().strip()
+        if prompt_choice not in self.SYSTEM_PROMPT_FILES:
+            conversation.write("[yellow]Unknown choice. Use: 1=software_engineer, 2=cyber_security[/yellow]")
             self.set_status_with_input("Ready")
             return
 
@@ -1243,14 +1262,14 @@ class MainApp(App):
         input_box = self.query_one("#input_box")
         input_box.disabled = True
 
-        asyncio.create_task(self._update_system_prompt_async(conversation))
+        asyncio.create_task(self._update_system_prompt_async(conversation, prompt_choice))
 
-    async def _update_system_prompt_async(self, conversation) -> None:
-        """Async worker to read system_qwen.md and update system prompt."""
+    async def _update_system_prompt_async(self, conversation, prompt_choice: str) -> None:
+        """Async worker to read the selected system prompt file and update the system prompt."""
         try:
-            # Read system_qwen.md content
-            import os
-            system_prompt_path = os.path.join(_BASE, "system_qwen.md")
+            # Resolve the file name from the choice
+            prompt_filename = self.SYSTEM_PROMPT_FILES[prompt_choice]
+            system_prompt_path = os.path.join(_BASE, prompt_filename)
             with open(system_prompt_path, 'r', encoding='utf-8') as f:
                 instruction = f.read()
 
@@ -1262,16 +1281,16 @@ class MainApp(App):
             await asyncio.to_thread(
                 self.agent.client.update_settings
             )
-            self._display_update_system_prompt_result(conversation, result)
+            self._display_update_system_prompt_result(conversation, result, prompt_filename)
         except FileNotFoundError:
-            self._display_update_system_prompt_error(conversation, f"{system_prompt_path} system_qwen.md not found")
+            self._display_update_system_prompt_error(conversation, f"{system_prompt_path} not found")
         except Exception as e:
             self._display_update_system_prompt_error(conversation, str(e))
 
-    def _display_update_system_prompt_result(self, conversation, data) -> None:
+    def _display_update_system_prompt_result(self, conversation, data, prompt_filename: str) -> None:
         """Display update system prompt result in the UI thread."""
         if isinstance(data, dict) and data.get('success', False):
-            conversation.write("[green]System prompt updated successfully.[/green]")
+            conversation.write(f"[green]System prompt updated successfully ({prompt_filename}).[/green]")
         else:
             conversation.write(f"[yellow]System prompt update response: {data}[/yellow]")
         self._reset_loading_status()
