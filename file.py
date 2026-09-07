@@ -19,7 +19,6 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
 from app.agent.module import create_client
-from pp_wasm import PPPowSolver
 
 
 def extract_captcha_values(html_content: str, punish_url: str) -> dict:
@@ -141,18 +140,6 @@ def build_slide_request(client, extracted: dict, punish_url: str, bx_pp: str = "
     resp = client.session.get(slide_url, headers=headers, timeout=30)
     return resp
 
-
-# Global WASM PoW solver (lazy-initialized)
-_pow_solver = None
-
-
-def get_pow_solver() -> PPPowSolver:
-    """Get or create the WASM PoW solver singleton."""
-    global _pow_solver
-    if _pow_solver is None:
-        print("  Initializing WASM PoW solver...")
-        _pow_solver = PPPowSolver("program.wasm")
-    return _pow_solver
 
 
 def detect_gap_position(bg_path: str, slider_path: str) -> int:

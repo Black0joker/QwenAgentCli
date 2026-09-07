@@ -21,7 +21,7 @@ from app.agent.module import create_client, _BASE
 import json
 import traceback
 from app.agent.logger import Logger
-from rich.markup import escape
+from app.utils.markup import safe_escape as escape
 from rich.text import Text
 class MainApp(App):
     BINDINGS = [

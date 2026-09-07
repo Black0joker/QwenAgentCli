@@ -3,7 +3,7 @@ from textual.binding import Binding
 from textual.message import Message
 from textual.containers import Container
 from textual.events import Key
-from rich.markup import escape
+from app.utils.markup import safe_escape as escape
 
 
 class ToolPermissionOption(Static):

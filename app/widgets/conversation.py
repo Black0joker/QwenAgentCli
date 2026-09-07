@@ -2,8 +2,9 @@ import re
 from textual.widgets import Static, LoadingIndicator
 from textual.containers import Container, Horizontal
 from rich.text import Text
-from rich.markup import render as rich_markup_render, escape
+from rich.markup import render as rich_markup_render
 from rich.errors import MarkupError
+from app.utils.markup import safe_escape
 
 class ConversationView(Container):
     """Conversation area that displays messages. It is meant to be placed inside a scrollable container."""
@@ -148,15 +149,27 @@ class ConversationView(Container):
         self._scroll_to_end()
         return widget
 
+    @staticmethod
+    def _safe_escape(text: str) -> str:
+        """Escape text for safe embedding in Rich markup (delegates to shared util)."""
+        return safe_escape(text)
+
     def write_stream_update(self, widget, text: str) -> None:
         """Update the streaming widget with accumulated text."""
         if widget is not None:
-            widget.update(f"[#88d8b0]\u2726 {escape(text)}[/#88d8b0]")
+            try:
+                widget.update(f"[#88d8b0]\u2726 {self._safe_escape(text)}[/#88d8b0]")
+            except MarkupError:
+                # Fallback: render as plain escaped text without color tags
+                widget.update(f"\u2726 {self._safe_escape(text)}")
 
     def write_stream_end(self, widget, text: str) -> None:
         """Finalize the streaming widget."""
         if widget is not None:
-            widget.update(f"[#88d8b0]\u2726 {escape(text)}[/#88d8b0]")
+            try:
+                widget.update(f"[#88d8b0]\u2726 {self._safe_escape(text)}[/#88d8b0]")
+            except MarkupError:
+                widget.update(f"\u2726 {self._safe_escape(text)}")
         self._scroll_to_end()
 
     def clear(self) -> None:
