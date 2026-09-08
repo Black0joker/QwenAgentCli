@@ -17,7 +17,7 @@ from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
 from app.agent.configData import save_cookies, get_token_count, add_token
 from app.agent.qwen_account_creator import QwenAccountCreator
-from app.agent.module import create_client, _BASE
+from app.agent.module import create_client, _BASE, kill_all_background_processes, kill_active_foreground_process
 import json
 import traceback
 from app.agent.logger import Logger
@@ -599,6 +599,8 @@ class MainApp(App):
 
     def _on_agent_tool_start(self, tool_data: dict) -> None:
         """Called when the agent is about to execute a tool (renders a running card)."""
+        if self.is_canceling:
+            return
         tool = tool_data.get('tool', 'unknown')
         args = tool_data.get('arguments', {})
         display = self._tool_display(tool)
@@ -615,6 +617,8 @@ class MainApp(App):
 
     def _on_agent_tool(self, tool_data: dict) -> None:
         """Called when a tool finishes executing; finalizes the running card in place."""
+        if self.is_canceling:
+            return
         tool = tool_data.get('tool', 'unknown')
         args = tool_data.get('arguments', {})
         denied = tool_data.get('denied', False)
@@ -1096,7 +1100,11 @@ class MainApp(App):
             client = self.agent.client
             asyncio.create_task(self._stop_completion_and_reset_canceling(client, session_id, prev_msg_id, parent_msg_id))
 
-        # 2. Cancel the asyncio task (triggers finally block which sets running=False)
+        # 2. Kill any active foreground shell process and all background processes
+        kill_active_foreground_process()
+        kill_all_background_processes()
+
+        # 3. Cancel the asyncio task (triggers finally block which sets running=False)
         self.agent.cancel()
 
         # 3. Hide the tool permission widget if visible
@@ -1106,10 +1114,19 @@ class MainApp(App):
         except Exception:
             pass
 
-        # 4. Write cancellation notice to the conversation
+        # 4. Finalize the active tool card so its spinner stops pulsing
+        if self._active_tool_widget is not None:
+            conversation.finalize_tool(
+                self._active_tool_widget,
+                ["[red]\u2717[/red] [dim]Canceled by user[/dim]"],
+                "error",
+            )
+            self._active_tool_widget = None
+
+        # 5. Write cancellation notice to the conversation
         conversation.write("[bold #ff9966]\u2718 Request canceled by user[/bold #ff9966]")
 
-        # 5. Reset all agent-related state
+        # 6. Reset all agent-related state
         self.waiting_for_agent_response = False
         self.waiting_for_tool_permission = False
         self.timer_active = False
