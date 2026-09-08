@@ -526,7 +526,7 @@ class AgentWrapper:
                 prompt = f"{json.dumps(results)}"
 
             if rate_limited_retry:
-                from app.agent.configData import remove_first_token, get_token_count
+                from app.agent.configData import rotate_first_token, get_token_count
                 current_count = get_token_count()
                 if current_count <= 1:
                     Logger.error("RateLimited but no additional tokens available.")
@@ -545,10 +545,10 @@ class AgentWrapper:
                     self._call_callback('on_error', f"Failed to download chats before token rotation: {fetch_err}")
                     return
 
-                # Step 2: Remove the rate-limited (first) token from cookies.json
-                if not remove_first_token():
-                    Logger.error("Failed to remove first token from cookies.json.")
-                    self._call_callback('on_error', "Failed to remove rate-limited token.")
+                # Step 2: Rotate the rate-limited (first) token to the end of the tokens list
+                if not rotate_first_token():
+                    Logger.error("Failed to rotate first token in cookies.json.")
+                    self._call_callback('on_error', "Failed to rotate rate-limited token.")
                     return
 
                 # Step 3 & 4: Recreate client - this auto-selects the new first token

@@ -117,22 +117,19 @@ def get_active_token() -> Optional[str]:
     return None
 
 
-def remove_first_token() -> bool:
-    """Remove the first (active) token from the tokens list and save cookies.
+def rotate_first_token() -> bool:
+    """Move the first (active) token to the end of the tokens list and save cookies.
 
-    Returns True if a token was removed and saved, False otherwise.
+    Returns True if the token was rotated and saved, False otherwise.
     Also strips any legacy 'token' field to enforce the new structure.
     """
     cookies = load_cookies()
     tokens = cookies.get('tokens', [])
-    if isinstance(tokens, list) and tokens:
-        tokens.pop(0)
+    if isinstance(tokens, list) and len(tokens) > 1:
+        rotated = tokens.pop(0)
+        tokens.append(rotated)
         cookies['tokens'] = tokens
         # Drop legacy 'token' field if present
-        cookies.pop('token', None)
-        return save_cookies(cookies)
-    # Fallback: if legacy 'token' exists, remove it
-    if 'token' in cookies:
         cookies.pop('token', None)
         return save_cookies(cookies)
     return False
