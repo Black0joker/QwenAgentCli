@@ -36,6 +36,7 @@ _CERT_PATH = None
 
 # Background process tracking
 BACKGROUND_PROCESSES = {}
+_ACTIVE_FOREGROUND_PROCESS = None  # Tracks the currently running foreground subprocess
 PLAN_MODE_ENABLED = False
 _plan_mode_lock = threading.Lock()
 
@@ -422,22 +423,49 @@ def _parse_command(command: str):
 
 
 def _execute_subprocess(command: str, parsed_cmd, first_cmd: str, cwd: str, timeout):
-    """Execute via native binary if available, otherwise via PowerShell."""
+    """Execute via native binary if available, otherwise via PowerShell.
+
+    Uses Popen instead of subprocess.run so the process handle is stored
+    in _ACTIVE_FOREGROUND_PROCESS and can be killed externally (e.g. on ESC).
+    """
+    global _ACTIVE_FOREGROUND_PROCESS
     if _which_cached(first_cmd):
-        return subprocess.run(
+        proc = subprocess.Popen(
             parsed_cmd,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
             cwd=cwd,
         )
-    return subprocess.run(
-        ["powershell", "-Command", command],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        cwd=cwd,
-    )
+    else:
+        proc = subprocess.Popen(
+            ["powershell", "-Command", command],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=cwd,
+        )
+
+    _ACTIVE_FOREGROUND_PROCESS = proc
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+        return subprocess.CompletedProcess(
+            args=proc.args,
+            returncode=proc.returncode,
+            stdout=stdout,
+            stderr=stderr,
+        )
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        stdout, stderr = proc.communicate()
+        raise subprocess.TimeoutExpired(
+            cmd=proc.args,
+            timeout=timeout,
+            output=stdout,
+            stderr=stderr,
+        )
+    finally:
+        _ACTIVE_FOREGROUND_PROCESS = None
 
 
 def _run_background_process(proc_id: str, command: str, parsed_cmd, first_cmd: str, cwd: str, timeout):
@@ -879,6 +907,48 @@ def _handle_kill_process(arguments: dict) -> dict:
             "message": f"Process {proc_id} has been killed"
         }
     }
+
+
+def kill_all_background_processes():
+    """Kill all running background processes. Called when the agent is cancelled (ESC)."""
+    killed = []
+    with _state_lock:
+        for proc_id, proc_info in list(BACKGROUND_PROCESSES.items()):
+            process = proc_info.get("process")
+            if process is not None and process.poll() is None:
+                try:
+                    process.kill()
+                    process.wait(timeout=5)
+                    killed.append(proc_id)
+                except Exception:
+                    try:
+                        process.kill()
+                        killed.append(proc_id)
+                    except Exception:
+                        pass
+            proc_info["status"] = "killed"
+    if killed:
+        Logger.info(f"Killed {len(killed)} background process(es) on cancel: {', '.join(killed)}")
+    return killed
+
+
+def kill_active_foreground_process():
+    """Kill the currently running foreground subprocess if any. Called on ESC cancel."""
+    global _ACTIVE_FOREGROUND_PROCESS
+    proc = _ACTIVE_FOREGROUND_PROCESS
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+            Logger.info(f"Killed active foreground process (pid={proc.pid}) on cancel")
+            return True
+        except Exception:
+            try:
+                proc.kill()
+                return True
+            except Exception:
+                pass
+    return False
 
 
 def set_working_directory(path):
