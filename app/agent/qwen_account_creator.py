@@ -34,11 +34,13 @@ from typing import Optional
 
 import requests
 from app.agent.module import _BASE
-# Import QwenClient for post-creation setup
+# Import client helpers for post-creation setup (shared prompt resolution).
 try:
-    from app.agent.module import QwenClient
+    from app.agent.module import QwenClient, create_client, get_system_prompt_path
 except ImportError:
     QwenClient = None
+    create_client = None
+    get_system_prompt_path = None
 
 # =============================================================================
 # Logging configuration
@@ -709,7 +711,8 @@ class QwenAccountCreator:
                            email_activation_wait: int = 240,
                            email_poll_interval: int = 10,
                            captcha_port: int = 8765,
-                           interactive_captcha: bool = True) -> dict:
+                           interactive_captcha: bool = True,
+                           system_prompt_choice: str = "1") -> dict:
         """
         Run the full account creation pipeline.
 
@@ -721,6 +724,9 @@ class QwenAccountCreator:
             email_poll_interval: Inbox polling interval in seconds
             captcha_port: Local port used to solve the WAF captcha
             interactive_captcha: Whether to open a browser for captcha solving
+            system_prompt_choice: Prompt persona to apply ("1"/"2"/names,
+                           defaults to software engineer). Reuses the shared
+                           resolver so new accounts match manual selection.
 
         Returns:
             dict with all relevant state (emails, credentials, links, status)
@@ -857,22 +863,39 @@ class QwenAccountCreator:
             logger.info("=" * 70)
             if QwenClient is not None and result.get("cookies"):
                 try:
-                    client = QwenClient(cookies=result["cookies"])
+                    # QwenClient loads cookies from disk; inject the freshly
+                    # created session cookies instead of passing them to the
+                    # constructor (which takes only model/mode).
+                    if create_client is not None:
+                        client = create_client()
+                    else:
+                        client = QwenClient()
+                    try:
+                        client.session.cookies.update(result["cookies"])
+                    except Exception:
+                        pass
+                    try:
+                        client._cookies.update(result["cookies"])
+                    except Exception:
+                        pass
 
                     logger.info("  Updating account settings...")
                     settings_resp = client.update_settings()
                     logger.info("  Settings response: %s", settings_resp)
 
-                    system_prompt_path = os.path.join(_BASE, "system_qwen.md")
+                    if get_system_prompt_path is not None:
+                        system_prompt_path = get_system_prompt_path(system_prompt_choice)
+                    else:
+                        system_prompt_path = Path(_BASE) / "system_software_engineer.md"
                     if system_prompt_path.exists():
                         system_prompt = system_prompt_path.read_text(encoding="utf-8")
-                        logger.info("  Updating system prompt (%d chars)...",
-                                    len(system_prompt))
+                        logger.info("  Updating system prompt (%d chars, choice=%s)...",
+                                    len(system_prompt), system_prompt_choice)
                         prompt_resp = client.update_system_prompt(system_prompt)
                         logger.info("  System prompt response: %s", prompt_resp)
                         result["stages"]["settings_configured"] = True
                     else:
-                        logger.warning("  system_qwen.md not found at %s",
+                        logger.warning("  system prompt not found at %s",
                                        system_prompt_path)
                 except Exception as e:
                     logger.warning("  Failed to configure settings: %s", e)

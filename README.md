@@ -16,7 +16,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Token Management**: Inspect and grow the token rotation pool at runtime — `/tokens` shows how many tokens are available, and `/add_token <token>` appends a new one.
 - **Tokenless Startup**: The app boots even with no cookies configured. Commands that call the Qwen API are guarded, and a warning suggests `/register_account` or `/add_token <token>` to get started.
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
-- **System Prompt Customization**: Update the agent's system prompt from `system_qwen.md` via `/update_system_prompt`.
+- **System Prompt Customization**: Update the agent's system prompt via `/update_system_prompt 1|2` (`1=software_engineer → system_software_engineer.md`, `2=cyber_security → system_cyber_security.md`). The choice is remembered and reused on token rotation / new accounts.
 - **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Background processes run without a timeout and can be terminated via `kill_process`. A separate watchdog timer ensures processes are killed even if they produce no output. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
 - **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent. The upload endpoint and API key are configurable via the `IMAGE_UPLOAD_URL` and `IMAGE_UPLOAD_API_KEY` environment variables.
 - **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace, with directory-style browsing (selecting a folder appends `/` to navigate into it; hidden entries and `__pycache__` are skipped). The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
@@ -29,7 +29,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Async Architecture**: Agent runs as asyncio tasks with threaded stream workers to keep the UI responsive. Network-bound operations (chat creation, chat switching, completion cancellation, history download, etc.) are offloaded to background threads to keep the UI responsive.
 - **Status Bar**: Live status indicator with animated spinner, elapsed-seconds timer, and a comma-formatted token counter (e.g., `· 179,882 tokens`).
 - **Rich Tool Feedback**: The conversation view shows per-tool execution indicators (✓/✗), file read ranges with truncation notes, and inline diff previews for `replace` edits (color-coded additions/removals).
-- **PyInstaller Bundling**: Build standalone executables. The system prompt (`system_qwen.md`) must be placed in the same directory as the executable.
+- **PyInstaller Bundling**: Build standalone executables. The system prompt files (`system_software_engineer.md`, `system_cyber_security.md`) must be placed in the same directory as the executable.
 
 ## Project Structure
 
@@ -37,7 +37,8 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 QwenAgentCli/
 ├── main.py                 # Application entry point
 ├── README.md               # Project documentation
-├── system_qwen.md          # System prompt for the agent
+├── system_software_engineer.md  # System prompt: software engineer persona
+├── system_cyber_security.md     # System prompt: cyber security persona
 ├── QwenAgent.spec          # PyInstaller spec for building executable
 ├── file.py                 # Scratch/development artifact (agent action log)
 ├── cert.pem                # SSL certificate (optional, e.g. Charles Proxy; gitignored)
@@ -146,7 +147,7 @@ To build a standalone executable that doesn't require a Python installation:
    - **Windows:** `dist/QwenAgent.exe`
    - **Linux/macOS:** `dist/QwenAgent`
 
-   > **Important:** `system_qwen.md` is **not** embedded in the executable. You **must** place it in the same directory as the executable for the agent to load the system prompt.
+    > **Important:** `system_software_engineer.md` and `system_cyber_security.md` are **not** embedded in the executable. You **must** place them in the same directory as the executable for the agent to load the system prompt.
 
 ### Post-Compilation: Where to Put the Files
 
@@ -155,7 +156,8 @@ After compilation, the executable resolves its config and log paths **relative t
 ```
 <installation-folder>/
 ├── QwenAgent.exe          # (or QwenAgent on Linux/macOS) — from dist/
-├── system_qwen.md         # System prompt — MUST be in the same directory as the executable
+├── system_software_engineer.md  # System prompt — MUST be in the same directory as the executable
+├── system_cyber_security.md     # System prompt — MUST be in the same directory as the executable
 ├── config/
 │   └── cookies.json       # Authentication tokens (created automatically on first run if missing)
 └── logs/                  # Created automatically at runtime
@@ -166,12 +168,12 @@ After compilation, the executable resolves its config and log paths **relative t
 
 **Steps:**
 
-1. Copy `dist/QwenAgent.exe` (or `dist/QwenAgent`) **and** `system_qwen.md` to your desired installation folder. The system prompt file must reside in the same directory as the executable.
+1. Copy `dist/QwenAgent.exe` (or `dist/QwenAgent`) **and** `system_software_engineer.md` + `system_cyber_security.md` to your desired installation folder. The system prompt files must reside in the same directory as the executable.
 2. Create a `config/` subfolder next to the executable.
 3. Place your `cookies.json` inside `config/`. If you skip this step, the app will create an empty one on first launch and prompt you to register or add a token.
 4. Run the executable. The `logs/` directory is created automatically.
 
-> **Note:** You do **not** need to copy `app/`, `main.py`, or any Python source files — everything is embedded in the single executable. However, you **must** place `system_qwen.md` in the same directory as the executable. Additionally, `config/cookies.json` needs to be placed manually (or created via in-app commands).
+> **Note:** You do **not** need to copy `app/`, `main.py`, or any Python source files — everything is embedded in the single executable. However, you **must** place the system prompt files in the same directory as the executable. Additionally, `config/cookies.json` needs to be placed manually (or created via in-app commands).
 
 > **Workspace:** When you run the executable, the agent's workspace (the directory it can read/write files in) defaults to the current working directory. `cd` into your project folder before launching, or the agent will operate on the folder containing the executable.
 
@@ -198,7 +200,7 @@ The application authenticates with Qwen chat cookies stored in `config/cookies.j
   2. Removes the rate-limited token from `cookies.json`.
   3. Recreates the client with the next token in the list.
   4. Uploads the downloaded chats to the new account (in-memory, no filesystem I/O).
-  5. Re-applies the system prompt (`system_qwen.md`) and user settings on the new account.
+  5. Re-applies the remembered system prompt choice (`system_software_engineer.md` / `system_cyber_security.md`) and user settings on the new account.
   6. Fetches chats on the new account, selects the migrated chat corresponding to the previous session, and resumes with its parent message ID.
   7. Retries the last prompt on the new account.
 
@@ -212,7 +214,7 @@ You can manage tokens at runtime:
 
 ### System Prompt
 
-Edit `system_qwen.md` to customize the agent's behavior, then apply it with `/update_system_prompt`. The file must be located in the same directory as the executable (or the project root when running from source). This updates both the personalization instruction and disables built-in server-side tools to avoid conflicts.
+Edit `system_software_engineer.md` or `system_cyber_security.md` to customize the agent's behavior, then apply it with `/update_system_prompt 1|2`. The files must be located in the same directory as the executable (or the project root when running from source). This updates both the personalization instruction and disables built-in server-side tools to avoid conflicts.
 
 ### Image Upload Endpoint
 
@@ -278,7 +280,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/permission` | Toggle permission mode between auto and read-only |
 | `/change_token <token>` | Update authentication token and recreate client |
 | `/me` | Display current user info (id, name, email) |
-| `/update_system_prompt` | Update system prompt from `system_qwen.md` |
+| `/update_system_prompt 1\|2` | Update system prompt (`1=software_engineer`, `2=cyber_security`) |
 | `/remove_chat <id\|number>` | Remove a specific chat by ID or index |
 | `/remove_chats` | Remove all chats except the current one |
 | `/mode` | Toggle mode between normal and thinking |
@@ -311,10 +313,10 @@ The agent can invoke the following tools during conversations:
 
 Tool limits:
 - `run_shell_command` defaults to a 1800-second timeout when none is specified (supports `background: true` for async execution; timeout is ignored for background processes).
-- `web_fetch` truncates responses to 10,000 characters.
+- `web_fetch` returns the response body untruncated (30s timeout); prefer specific doc pages and keep queries narrow.
 - `grep_search` returns at most 500 matches.
-- `read_file` results are capped at 20 KB; when exceeded, the returned line range is progressively halved and marked as truncated.
-- Collected tool results are trimmed to fit within 118 KB before being sent back to the model.
+- `read_file` results are capped at ~100 KB single-pass; when exceeded, content stops early with `truncated: true` (request the next range from `end_line+1`).
+- Tool results are sent back inline (no automatic file-upload trimming); keep queries narrow.
 
 ### Permission Modes
 
@@ -334,7 +336,7 @@ A PyInstaller spec file (`QwenAgent.spec`) is included for building a standalone
 pyinstaller QwenAgent.spec
 ```
 
-The resulting executable will be named `QwenAgent`. Config and logs are stored relative to the executable location when running as a bundle. **The system prompt (`system_qwen.md`) must be placed in the same directory as the executable** — it is loaded from disk at runtime, not embedded in the binary.
+The resulting executable will be named `QwenAgent`. Config and logs are stored relative to the executable location when running as a bundle. **The system prompt files (`system_software_engineer.md`, `system_cyber_security.md`) must be placed in the same directory as the executable** — they are loaded from disk at runtime, not embedded in the binary.
 
 ## Security
 

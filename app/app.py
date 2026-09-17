@@ -17,7 +17,7 @@ from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
 from app.agent.configData import save_cookies, get_token_count, add_token
 from app.agent.qwen_account_creator import QwenAccountCreator
-from app.agent.module import create_client, _BASE, kill_all_background_processes, kill_active_foreground_process
+from app.agent.module import create_client, _BASE, kill_all_background_processes, kill_active_foreground_process, SYSTEM_PROMPT_FILES as _MODULE_PROMPT_FILES, get_system_prompt_path
 import json
 import traceback
 from app.agent.logger import Logger
@@ -1250,13 +1250,10 @@ class MainApp(App):
             conversation.write(f"Error changing token: {e}")
             self.set_status_with_input("Ready")
 
-    # Mapping of prompt choice numbers/names to their markdown file names
-    SYSTEM_PROMPT_FILES = {
-        "1": "system_software_engineer.md",
-        "2": "system_cyber_security.md",
-        "software_engineer": "system_software_engineer.md",
-        "cyber_security": "system_cyber_security.md",
-    }
+    # Mapping of prompt choice numbers/names to their markdown file names.
+    # Single source of truth lives in app.agent.module; kept here as an alias
+    # for backward compatibility with existing callers/tests.
+    SYSTEM_PROMPT_FILES = _MODULE_PROMPT_FILES
 
     def handle_update_system_prompt_command(self, conversation, prompt_choice: str) -> None:
         """Handle the /update_system_prompt command to update system prompt from a selected file."""
@@ -1284,9 +1281,9 @@ class MainApp(App):
     async def _update_system_prompt_async(self, conversation, prompt_choice: str) -> None:
         """Async worker to read the selected system prompt file and update the system prompt."""
         try:
-            # Resolve the file name from the choice
-            prompt_filename = self.SYSTEM_PROMPT_FILES[prompt_choice]
-            system_prompt_path = os.path.join(_BASE, prompt_filename)
+            # Resolve through the shared helper so manual + auto paths agree.
+            system_prompt_path = get_system_prompt_path(prompt_choice)
+            prompt_filename = system_prompt_path.name
             with open(system_prompt_path, 'r', encoding='utf-8') as f:
                 instruction = f.read()
 
@@ -1298,6 +1295,16 @@ class MainApp(App):
             await asyncio.to_thread(
                 self.agent.client.update_settings
             )
+            # Remember the choice so token rotation reuses the same persona.
+            try:
+                if self.agent is not None:
+                    if hasattr(self.agent, "set_system_prompt_choice"):
+                        self.agent.set_system_prompt_choice(prompt_choice)
+                    else:
+                        self.agent.system_prompt_choice = prompt_choice
+                    self.agent.system_prompt = instruction
+            except Exception:
+                pass
             self._display_update_system_prompt_result(conversation, result, prompt_filename)
         except FileNotFoundError:
             self._display_update_system_prompt_error(conversation, f"{system_prompt_path} not found")
@@ -1790,13 +1797,20 @@ class MainApp(App):
     async def _register_account_async(self, conversation) -> None:
         """Async worker to run QwenAccountCreator in a background thread."""
         try:
-            def _run_creation():
+            # Reuse the remembered persona so new accounts match manual choice.
+            try:
+                remembered_choice = getattr(self.agent, "system_prompt_choice", "1") or "1"
+            except Exception:
+                remembered_choice = "1"
+
+            def _run_creation(choice=remembered_choice):
                 creator = QwenAccountCreator()
                 return creator.create_full_account(
                     email_activation_wait=240,
                     email_poll_interval=10,
                     captcha_port=8765,
                     interactive_captcha=True,
+                    system_prompt_choice=choice,
                 )
 
             result = await asyncio.to_thread(_run_creation)

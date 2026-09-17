@@ -665,6 +665,7 @@ def _handle_shell_command(arguments: dict):
         return {
             "status": "success",
             "tool": "run_shell_command",
+            "command": command,
             "result": {
                 "stdout": stdout,
                 "stderr": stderr,
@@ -1437,10 +1438,59 @@ class QwenClient:
         
 
 
-def load_system_prompt(path: str = "system_qwen.md") -> str:
-    """Loads the system prompt from the specified file."""
+# ---------------------------------------------------------------------------
+# System prompt resolution (single source of truth)
+# ---------------------------------------------------------------------------
+# Canonical mapping of user choices (from /update_system_prompt) to files.
+# UI (app/app.py), rotation (agent_wrapper.py) and account creation
+# (qwen_account_creator.py) must all resolve through these helpers so the
+# remembered choice survives token rotation and new accounts.
+SYSTEM_PROMPT_FILES = {
+    "1": "system_software_engineer.md",
+    "2": "system_cyber_security.md",
+    "software_engineer": "system_software_engineer.md",
+    "cyber_security": "system_cyber_security.md",
+}
+
+DEFAULT_SYSTEM_PROMPT_CHOICE = "1"
+
+
+def get_system_prompt_filename(choice=None) -> str:
+    """Return the prompt filename for a user choice, falling back to default."""
+    if choice is None:
+        return SYSTEM_PROMPT_FILES[DEFAULT_SYSTEM_PROMPT_CHOICE]
+    key = str(choice).lower().strip()
+    return SYSTEM_PROMPT_FILES.get(key, SYSTEM_PROMPT_FILES[DEFAULT_SYSTEM_PROMPT_CHOICE])
+
+
+def get_system_prompt_path(choice=None) -> Path:
+    """Return the absolute prompt path under _BASE for a user choice."""
+    return Path(_BASE) / get_system_prompt_filename(choice)
+
+
+def load_system_prompt_by_choice(choice=None) -> str:
+    """Load the system prompt for a user choice. Raises FileNotFoundError if missing."""
+    path = get_system_prompt_path(choice)
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
+
+
+def load_system_prompt(path: str = "system_qwen.md") -> str:
+    """Loads the system prompt from the specified file.
+
+    Kept for backward compatibility. The legacy default ``system_qwen.md``
+    no longer exists on disk; when requested (or when the path does not
+    exist), fall back to the default choice file so auto-paths keep working.
+    """
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        # Resolve legacy relative paths against _BASE for determinism.
+        candidate = Path(_BASE) / path
+    if candidate.exists():
+        with open(candidate, "r", encoding="utf-8") as f:
+            return f.read()
+    # Legacy/fallback: use the default choice file.
+    return load_system_prompt_by_choice()
 
 
 def create_client(mode="normal", model="qwen3.8-max") -> QwenClient:
@@ -1502,13 +1552,15 @@ EXPECTED_TOOLS=[
   "arguments": {
   "command": "string",
   "cwd": "string (optional)",
-  "timeout": "integer (optional)"
+  "timeout": "integer (optional)",
+  "background": "boolean (optional)"
   }
   },
   {
   "tool": "code_interpreter",
   "arguments": {
-  "code": "string"
+  "code": "string",
+  "timeout": "integer (optional)"
   }
   },
   {
@@ -1593,6 +1645,15 @@ def execute_tool(name: str, arguments: dict):
                     if common != workspace_path:
                         error_msg = "Path traversal detected: path must be within workspace directory"
                         Logger.error(f"Tool '{name}' blocked: {error_msg} (path={arguments.get('path', arguments.get('cwd', ''))})")
+                        if name == "read_file":
+                            return {
+                                "status": "error",
+                                "tool": name,
+                                "error": {
+                                    "code": "PATH_TRAVERSAL",
+                                    "message": error_msg
+                                }
+                            }
                         return {
                             "status": "error",
                             "tool": name,
@@ -1604,6 +1665,15 @@ def execute_tool(name: str, arguments: dict):
                 except ValueError:
                     error_msg = "Path traversal detected: path must be within workspace directory"
                     Logger.error(f"Tool '{name}' blocked: {error_msg} (path={arguments.get('path', arguments.get('cwd', ''))})")
+                    if name == "read_file":
+                        return {
+                            "status": "error",
+                            "tool": name,
+                            "error": {
+                                "code": "PATH_TRAVERSAL",
+                                "message": error_msg
+                            }
+                        }
                     return {
                         "status": "error",
                         "tool": name,
@@ -1683,6 +1753,7 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": name,
+                    "path": arguments.get('path', '.'),
                     "result": {
                         "path": arguments.get('path', '.'),
                         "error_msg": f"Permission denied: {e}"
@@ -1693,6 +1764,7 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "error",
                     "tool": name,
+                    "path": arguments.get('path', '.'),
                     "result": {
                         "path": arguments.get('path', '.'),
                         "error_msg": f"Directory not found: {e}"
@@ -1824,7 +1896,8 @@ def execute_tool(name: str, arguments: dict):
                     "status": "success",
                     "tool": "web_fetch",
                     "result": {
-                        "content": resp.text,  # Limit content size
+                        # NOTE: returned untruncated; callers must handle large pages.
+                        "content": resp.text,
                         "status_code": resp.status_code
                     }
                 }
@@ -1849,6 +1922,7 @@ def execute_tool(name: str, arguments: dict):
                 return {
                     "status": "success",
                     "tool": "write_file",
+                    "path": arguments['path'],
                     "result": {
                         "path": arguments['path']
                     }
@@ -1966,9 +2040,9 @@ def execute_tool(name: str, arguments: dict):
                         }
                     }
                 # Stream only the requested lines and stop accumulating once the
-                # serialized result would exceed the 20 KB cap. This avoids holding
-                # the whole file in memory and removes the repeated json.dumps
-                # re-serialization halving loop entirely (single pass instead).
+                # serialized result would exceed the 100 KB cap. This avoids holding
+                # the whole file in memory in a single pass (the old 20 KB
+                # halving loop was removed).
                 MAX_RESULT_SIZE_KB = 100
                 max_bytes = MAX_RESULT_SIZE_KB * 1024
                 # Fixed envelope overhead (result object with empty content)

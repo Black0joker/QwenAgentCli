@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE, _trigger_file_parse, _wait_for_file_parse_status,json_size_kb
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE, _trigger_file_parse, _wait_for_file_parse_status,json_size_kb, get_system_prompt_path, load_system_prompt_by_choice, DEFAULT_SYSTEM_PROMPT_CHOICE
 from app.agent.logger import Logger
 from app.agent.parser import stream_events
 
@@ -28,6 +28,9 @@ class AgentWrapper:
         self._running = False
         self._task: Optional[asyncio.Task] = None
         self.system_prompt = None
+        # Remembered /update_system_prompt choice ("1"/"2"/names). Reused on
+        # token rotation so the new account keeps the user's selected persona.
+        self.system_prompt_choice = DEFAULT_SYSTEM_PROMPT_CHOICE
         self.callbacks = {}
         self.pending_response = None
         self.response_event = asyncio.Event()
@@ -54,6 +57,21 @@ class AgentWrapper:
     def _add_allowed_tool(self, tool: str):
         """Adder for allowed_tools_session."""
         self.allowed_tools_session.add(tool)
+
+    def set_system_prompt_choice(self, choice: str) -> str:
+        """Remember the user's system-prompt choice (\"1\"/\"2\"/names).
+
+        Returns the normalized filename for observability. Never raises for
+        unknown choices — resolution falls back to the default file.
+        """
+        normalized = str(choice).lower().strip() if choice else DEFAULT_SYSTEM_PROMPT_CHOICE
+        self.system_prompt_choice = normalized
+        # Keep the raw instruction in sync when possible (best-effort).
+        try:
+            self.system_prompt = load_system_prompt_by_choice(normalized)
+        except (FileNotFoundError, OSError):
+            pass
+        return self.system_prompt_choice
     
     @property
     def running(self):
@@ -582,14 +600,19 @@ class AgentWrapper:
 
 
                 # Step 5.5: Update system prompt on the new account after migration
+                # Reuse the remembered choice so rotation preserves the persona.
                 try:
                     self._call_callback('on_status', 'Uploading the system prompt.')
-                    system_prompt_path = os.path.join(_BASE, "system_qwen.md")
-                    with open(system_prompt_path, 'r', encoding='utf-8') as f:
-                        instruction = f.read()
+                    instruction = await asyncio.to_thread(
+                        load_system_prompt_by_choice, self.system_prompt_choice
+                    )
                     await asyncio.to_thread(self.client.update_system_prompt, instruction)
                     await asyncio.to_thread(self.client.update_settings)
-                    Logger.info("System prompt updated on new account after token rotation.")
+                    self.system_prompt = instruction
+                    Logger.info(
+                        "System prompt updated on new account after token rotation "
+                        f"(choice={self.system_prompt_choice})."
+                    )
                 except Exception as prompt_err:
                     Logger.warn(f"Failed to update system prompt on new account: {prompt_err}")
                     # Step 6: Fetch chats from the new account and select the first one

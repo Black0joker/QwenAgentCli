@@ -286,7 +286,7 @@ Reads text file content, optionally a specific line range.
   - `start_line` and `end_line` must be integers >= 1, and `end_line` must be >= `start_line`. Violations return `INVALID_LINE_RANGE`.
 - Result: `{"path": "string", "content": "string", "start_line": "integer", "end_line": "integer", "total_lines": "integer", "truncated": "boolean"}`
 - Size cap:
-  - Results are capped at ~20 KB. When exceeded, the returned line range is progressively halved and `truncated: true` is set.
+  - Results are capped at ~100 KB single-pass; when exceeded, content stops early with `truncated: true`.
   - When `truncated` is true, use the returned `end_line` and `total_lines` to request the next range. Never assume you have seen the full file.
 - Structured errors (`error.code`):
   - `FILE_NOT_FOUND` — verify the path via `glob`/`list_directory`, then retry with a corrected path.
@@ -408,11 +408,11 @@ Searches the web (DuckDuckGo HTML backend; no API key required).
 Fetches the content of a URL.
 - Args: `{"url": "string"}`
 - Result: `{"content": "string", "status_code": "integer"}`
-- Hard limit: content is truncated to 10,000 characters (silent truncation).
+- No guaranteed server-side truncation — assume large; prefer specific doc pages.
 - Errors: network failure; invalid URL; request timeout (30s).
 - Robust usage:
   - Check `status_code`: non-2xx means the fetch logically failed even though the tool call succeeded.
-  - If content appears cut off, the page exceeded the cap — fetch a more specific page or documentation section.
+  - If content appears cut off, fetch a more specific page or documentation section.
 
 ### ask_user
 Requests information unobtainable via tools. **This is the ONLY legitimate channel for communicating questions to the user.**
@@ -438,7 +438,7 @@ Delivers the final response after verified completion. **This is the ONLY legiti
 - **Maximum 5 tool actions per response.** If more are needed, split across multiple turns.
 - Batch only independent calls; dependent calls must wait for prior results.
 - Every error result must change your next decision — never ignore errors and never retry an identical failing call.
-- Respect documented caps (grep_search 500 matches, read_file 20 KB, web_fetch 10,000 chars, google_web_search 10 results); treat capped results as partial.
+- Respect documented caps (grep_search 500 matches, read_file ~100 KB, google_web_search 10 results); treat capped results as partial. web_fetch is untruncated — keep fetches narrow.
 - If a capability is unavailable, adapt strategy or use `ask_user`.
 
 ## Security Engineering Method
