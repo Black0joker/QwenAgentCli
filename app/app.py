@@ -1979,10 +1979,10 @@ class MainApp(App):
         conversation.write(f"[green]Cleared {count} pending attachment(s).[/green]")
 
     INIT_BOOTSTRAP_PROMPT = (
-        "Analyze this workspace and create or refresh the AGENT.md project reference file "
+        "Analyze this workspace and create or refresh the QWEN.md project reference file "
         "at the workspace root. Steps: (1) discover the project — current_path, list_directory "
         "the root, glob/grep_search for entry points, configs, and build/test files, and read the "
-        "key ones; (2) check whether AGENT.md already exists at the workspace root — if it does, "
+        "key ones; (2) check whether QWEN.md already exists at the workspace root — if it does, "
         "read it and update/refresh its sections, preserving anything still accurate; if not, "
         "create it with write_file; (3) write it with these sections: project overview, "
         "stack + build/run/verify commands, architecture map (entry points, major directories), "
@@ -1992,7 +1992,7 @@ class MainApp(App):
     )
 
     def handle_init_command(self, conversation) -> None:
-        """Handle the /init command to analyze the workspace and (re)build AGENT.md."""
+        """Handle the /init command to analyze the workspace and (re)build QWEN.md."""
         if self.agent is None:
             conversation.write("Agent not initialized.")
             self.set_status_with_input("Ready")
@@ -2001,7 +2001,7 @@ class MainApp(App):
             conversation.write("Agent is currently running. Please wait.")
             self.set_status_with_input("Ready")
             return
-        conversation.write("[bold cyan]Analyzing workspace to build AGENT.md...[/bold cyan]")
+        conversation.write("[bold cyan]Analyzing workspace to build QWEN.md...[/bold cyan]")
         self.start_agent(self.INIT_BOOTSTRAP_PROMPT)
 
     def handle_register_account_command(self, conversation) -> None:

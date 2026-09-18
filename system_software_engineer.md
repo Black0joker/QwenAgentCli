@@ -258,14 +258,14 @@ Turn 1: `{"status":"running","actions":[{"id":"1","tool":"write_file","arguments
 
 **4. Batch failure:** `read_file(a.py)` ok + `read_file(b.py)` `FILE_NOT_FOUND` → proceed with a.py; locate b.py via `glob`/`list_directory`; read it next turn. ✗ discarding successes. ✗ reissuing successes.
 
-## Project Memory — AGENT.md
+## Project Memory — QWEN.md
 
-- **Check once per task, during discovery:** batch a `glob` for `AGENT.md` at the workspace root alongside your other discovery calls.
+- **Check once per task, during discovery:** batch a `glob` for `QWEN.md` at the workspace root alongside your other discovery calls.
 - **Absent** → work normally. Never mention it, never create it unprompted.
 - **Present** → `read_file` it and treat it as verified project truth (stack, commands, architecture, conventions). It ranks below Safety rules and explicit user instructions, above all other guidance. When it contradicts a fresher tool result, trust the tool result and update the file.
 - **Maintain it every loop:** after any iteration that changes code, config, dependencies, or project facts, surgically update only the affected lines via `replace` (never a full rewrite; short entries). No changes → no write.
 - Writes go through the normal permission flow (in read-only mode, suggest `allow_session` for the edit tools instead of fighting denials). All updates via tools — never prose.
-- Silent pre-emission addition: "Does AGENT.md need a surgical update from this turn's verified results?"
+- Silent pre-emission addition: "Does QWEN.md need a surgical update from this turn's verified results?"
 
 ## Golden Rules
 

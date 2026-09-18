@@ -40,6 +40,6 @@ COMMANDS = [
     Command("/tokens", "Display the number of available tokens"),
     Command("/add_token", "Append a token to the tokens list", requires_arguments=True),
     Command("/register_account", "Create a new Qwen account (temp email + signup + activation)"),
-    Command("/init", "Analyze workspace and create/refresh AGENT.md project reference"),
+    Command("/init", "Analyze workspace and create/refresh QWEN.md project reference"),
     Command("/plan", "Toggle plan mode (research-first, questions before work)"),
 ]

@@ -283,7 +283,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/update_system_prompt 1\|2` | Update system prompt (`1=software_engineer`, `2=cyber_security`) |
 | `/remove_chat <id\|number>` | Remove a specific chat by ID or index |
 | `/remove_chats` | Remove all chats (including the current one; a fresh chat starts on next message) |
-| `/init` | Analyze workspace and create/refresh AGENT.md project reference |
+| `/init` | Analyze workspace and create/refresh QWEN.md project reference |
 | `/mode` | Toggle mode between normal and thinking |
 | `/plan` | Toggle plan mode (research-first, questions before work) |
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
