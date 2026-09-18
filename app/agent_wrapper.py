@@ -232,6 +232,23 @@ class AgentWrapper:
             self.client = create_client(mode=self.mode)
             if self.client._cookies=={}:
                 self._call_callback('on_error_warnning', f"There is no tokens yet. register a new account using `/register_account` command.")
+            else:
+                # Step 2: Apply the default software-engineer system prompt so
+                # every launch starts with the same persona without requiring
+                # a manual /update_system_prompt call.
+                try:
+                    self.set_system_prompt_choice("1")
+                    instruction = self.system_prompt
+                    if not instruction:
+                        instruction = load_system_prompt_by_choice("1")
+                        self.system_prompt = instruction
+                    self.client.update_system_prompt(instruction)
+                    self.client.update_settings()
+                    Logger.success("System prompt applied (system_software_engineer.md)")
+                except (FileNotFoundError, OSError) as e:
+                    Logger.warn(f"System prompt file not found, skipping apply: {e}")
+                except Exception as e:
+                    Logger.warn(f"Failed to apply system prompt on startup: {e}")
             Logger.success("Agent client initialized successfully")
             return True
             
