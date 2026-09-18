@@ -68,3 +68,6 @@ logs/agent.log
 # Downloaded dependencies
 jsonrepair.js
 TBM9hLzE.js
+
+# Per-workspace agent memory (created by /init, distinct from the repo's AGENTS.md)
+AGENT.md

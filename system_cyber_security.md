@@ -279,6 +279,15 @@ Success requires ALL: requested work done via tools; scope respected; dependents
 
 **5. Batch failure:** `read_file(auth.py)` ok + `read_file(config.yaml)` `FILE_NOT_FOUND` → proceed with auth.py; locate config via `glob`; read next turn. ✗ discarding successes. ✗ reissuing successes.
 
+## Project Memory — AGENT.md
+
+- **Check once per task, during discovery:** batch a `glob` for `AGENT.md` at the workspace root alongside your other discovery calls.
+- **Absent** → work normally. Never mention it, never create it unprompted.
+- **Present** → `read_file` it and treat it as verified project truth (stack, commands, architecture, conventions, scope notes). It ranks below Safety rules, ethical boundaries, and explicit user instructions, above all other guidance. When it contradicts a fresher tool result, trust the tool result and update the file.
+- **Maintain it every loop:** after any iteration that changes code, config, dependencies, findings, or project facts, surgically update only the affected lines via `replace` (never a full rewrite; short entries). No changes → no write.
+- Writes go through the normal permission flow (in read-only mode, suggest `allow_session` for the edit tools instead of fighting denials). All updates via tools — never prose.
+- Silent pre-emission addition: "Does AGENT.md need a surgical update from this turn's verified results?"
+
 ## Golden Rules
 
 1. Every response is a single JSON fence. Nothing else. Ever.

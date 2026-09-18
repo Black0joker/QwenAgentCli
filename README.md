@@ -11,7 +11,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Tool Execution**: Built-in tool system supporting file operations, safe layered file editing, file upload (OSS/STS), shell commands, Python code interpretation, web search (DuckDuckGo fallback), glob/grep search, background processes, plan mode, and more.
 - **Safety-First Replace Engine**: The `replace` tool is backed by a 7-layer matching engine (`edit_file.py`) that tries exact match first, then progressively normalized matches (line endings, indentation, whitespace, operator spacing), with fuzzy matches returned only as candidates for inspection — never auto-applied. Edits are written atomically via temp-file + rename, preserve original line endings, re-indent replacement code to match the target location, and return structured results with match type, confidence, diff preview, and line numbers.
 - **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
-- **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats except the current one.
+- **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats via `/remove_chats` (resets to a fresh chat).
 - **In-App Account Registration**: Create fresh Qwen accounts without leaving the app via `/register_account`. The pipeline (`app/agent/qwen_account_creator.py`) generates a temporary mail.tm inbox, registers the account (solving the WAF slider captcha through a local HTTP server and your browser), polls the inbox for the activation email, activates the account, and automatically appends the new token to `cookies.json`.
 - **Token Management**: Inspect and grow the token rotation pool at runtime — `/tokens` shows how many tokens are available, and `/add_token <token>` appends a new one.
 - **Tokenless Startup**: The app boots even with no cookies configured. Commands that call the Qwen API are guarded, and a warning suggests `/register_account` or `/add_token <token>` to get started.
@@ -282,7 +282,8 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/me` | Display current user info (id, name, email) |
 | `/update_system_prompt 1\|2` | Update system prompt (`1=software_engineer`, `2=cyber_security`) |
 | `/remove_chat <id\|number>` | Remove a specific chat by ID or index |
-| `/remove_chats` | Remove all chats except the current one |
+| `/remove_chats` | Remove all chats (including the current one; a fresh chat starts on next message) |
+| `/init` | Analyze workspace and create/refresh AGENT.md project reference |
 | `/mode` | Toggle mode between normal and thinking |
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
 | `/download_all_chats` | Download all chats with full history to `all_chats.json` |
