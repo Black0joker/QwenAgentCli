@@ -37,8 +37,24 @@ _CERT_PATH = None
 # Background process tracking
 BACKGROUND_PROCESSES = {}
 _ACTIVE_FOREGROUND_PROCESS = None  # Tracks the currently running foreground subprocess
+# Plan mode is user-owned: toggled only via the /plan command (set_plan_mode).
+# The model has no tool for it and must never change it by itself.
 PLAN_MODE_ENABLED = False
 _plan_mode_lock = threading.Lock()
+
+
+def set_plan_mode(enabled: bool) -> bool:
+    """Enable/disable plan mode (thread-safe). Returns the new state."""
+    global PLAN_MODE_ENABLED
+    with _plan_mode_lock:
+        PLAN_MODE_ENABLED = bool(enabled)
+        return PLAN_MODE_ENABLED
+
+
+def is_plan_mode() -> bool:
+    """Return the current plan-mode state (thread-safe)."""
+    with _plan_mode_lock:
+        return PLAN_MODE_ENABLED
 
 # Cached workspace path to avoid repeated os.path.abspath calls
 _CACHED_WORKSPACE_PATH = None
@@ -1607,12 +1623,6 @@ EXPECTED_TOOLS=[
     }
   },
   {
-    "tool": "enter_plan_mode",
-    "arguments": {
-      "plan": "boolean (true to enter plan mode, false to exit plan mode)"
-    }
-  },
-  {
     "tool": "google_web_search",
     "arguments": {
       "query": "string"
@@ -1625,9 +1635,15 @@ EXPECTED_TOOLS=[
     }
   },
   {
-    "tool": "ask_user",
+    "tool": "ask_questions",
     "arguments": {
-      "question": "string"
+      "questions": "array of {question: string, options: string[]} (1+ questions, 1+ options each)"
+    }
+  },
+  {
+    "tool": "todos",
+    "arguments": {
+      "todos": "array of {content: string, status: pending|in_progress|completed, verification?: string} (full list replacement per call; verification required on newly completed items)"
     }
   },
   {
@@ -1870,23 +1886,6 @@ def execute_tool(name: str, arguments: dict):
 
         elif name=="kill_process":
             return _handle_kill_process(arguments)
-
-        elif name=="enter_plan_mode":
-            global PLAN_MODE_ENABLED
-            plan_value = arguments.get('plan', True)
-            # Accept both bool and string representations
-            if isinstance(plan_value, str):
-                plan_value = plan_value.lower() in ('true', '1', 'yes')
-            with _plan_mode_lock:
-                PLAN_MODE_ENABLED = bool(plan_value)
-            return {
-                "status": "success",
-                "tool": "enter_plan_mode",
-                "result": {
-                    "mode": "plan" if PLAN_MODE_ENABLED else "normal",
-                    "plan_enabled": PLAN_MODE_ENABLED
-                }
-            }
 
         elif name=="google_web_search":
             try:

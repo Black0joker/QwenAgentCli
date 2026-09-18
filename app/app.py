@@ -11,13 +11,14 @@ from .widgets.footer import CustomFooter
 from .widgets.status import StatusBar
 from .widgets.suggestions import SuggestionsList
 from .widgets.tool_permission import ToolPermissionWidget
+from .widgets.questions import QuestionsWidget
 from .widgets import Logo
 from .state import AppState
 from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
 from app.agent.configData import save_cookies, get_token_count, add_token
 from app.agent.qwen_account_creator import QwenAccountCreator
-from app.agent.module import create_client, _BASE, kill_all_background_processes, kill_active_foreground_process, SYSTEM_PROMPT_FILES as _MODULE_PROMPT_FILES, get_system_prompt_path
+from app.agent.module import create_client, _BASE, kill_all_background_processes, kill_active_foreground_process, SYSTEM_PROMPT_FILES as _MODULE_PROMPT_FILES, get_system_prompt_path, set_plan_mode, is_plan_mode
 import json
 import traceback
 from app.agent.logger import Logger
@@ -99,6 +100,22 @@ class MainApp(App):
     #tool_permission.visible {
         display: block;
     }
+    #questions {
+        height: auto;
+        max-height: 14;
+        background: #161b22;
+        border: solid #30363d;
+        padding: 0;
+        margin: 0;
+        display: none;
+    }
+    #questions.visible {
+        display: block;
+    }
+    .questions-option {
+        height: 1;
+        padding: 0 1;
+    }
     .permission-option {
         height: 1;
         padding: 0 1;
@@ -126,9 +143,11 @@ class MainApp(App):
         self.thinking_title = ""
         self.last_chats = []  # Store the last fetched chat list for number-based selection
         self.waiting_for_tool_permission = False  # Track when waiting for tool permission
+        self.waiting_for_questions = False  # Track when the questions widget is open
+        self.answering_question = None  # Question index awaiting free-text answer, or None
         self.is_canceling = False  # Track when ESC cancellation is in progress
         self._active_tool_widget = None  # Running tool card, finalized when the tool completes
-        self._streaming_widget = None  # Widget used for streaming ask_user/user_response text
+        self._streaming_widget = None  # Widget used for streaming user_response text
         self._stream_buffer = ""  # Accumulated streamed text
 
     def compose(self) -> ComposeResult:
@@ -141,6 +160,7 @@ class MainApp(App):
             with Container(id="input_area"):
                 yield self.suggestions
                 yield ToolPermissionWidget(id="tool_permission")
+                yield QuestionsWidget(id="questions")
                 yield InputBox(id="input_box")
             yield CustomFooter(id="footer")
 
@@ -169,6 +189,7 @@ class MainApp(App):
             'on_stream_text': self._on_agent_stream_text,
             'on_thinking_title': self._on_thinking_title,
             'on_tool_permission': self._on_tool_permission,
+            'on_questions': self._on_questions,
             'on_captcha_progress': self._on_captcha_progress,
         }
         self.agent.register_callbacks(callbacks)
@@ -218,6 +239,12 @@ class MainApp(App):
 
     def on_input_box_text_changed(self, event: InputBox.TextChanged) -> None:
         text = event.text
+        if self.answering_question is not None:
+            # Free-text question answer: never show command/file suggestions,
+            # so Enter always submits the answer (even with "@" or "/" in it).
+            self.suggestions.hide()
+            self.suggestions.refresh()
+            return
         if text.startswith("/"):
             # Don't show suggestions if command is fully typed (exact match) or has args being typed
             parts = text.split()
@@ -247,9 +274,39 @@ class MainApp(App):
     def on_input_box_message_sent(self, event: InputBox.MessageSent) -> None:
         text = event.text
         if not text.strip():
+            # Empty text during free-text question answering returns to options.
+            if self.answering_question is not None:
+                self._cancel_custom_answer_entry()
             return
         conversation = self.query_one("#conversation")
         status = self.query_one("#status")
+
+        # If the user is typing a free-text answer to a widget question,
+        # record it and return focus to the questions widget.
+        if self.answering_question is not None:
+            try:
+                questions_widget = self.query_one("#questions")
+            except Exception:
+                self.answering_question = None
+                return
+            # Collect silently: no per-answer echo. All answers are shown once
+            # in the final answers block when the last question is answered.
+            self.answering_question = None
+            input_box = self.query_one("#input_box")
+            input_box.disabled = True
+            try:
+                questions_widget.submit_custom(text)
+            except Exception:
+                pass
+            # submit_custom posts Answered when the last question is done;
+            # otherwise keep the widget focused for the next question.
+            if self.waiting_for_questions:
+                try:
+                    questions_widget.focus()
+                except Exception:
+                    pass
+            self.call_after_refresh(self._scroll_to_bottom)
+            return
 
         # If we are waiting for a response to an agent question, handle it specially
         if self.waiting_for_agent_response and self.agent and self.agent.running:
@@ -464,6 +521,8 @@ class MainApp(App):
             self.handle_remove_chats_command(conversation)
         elif cmd == "mode":
             self.handle_mode_command(conversation)
+        elif cmd == "plan":
+            self.handle_plan_command(conversation)
         elif cmd == "download_history":
             self.handle_download_history_command(conversation)
         elif cmd == "download_all_chats":
@@ -524,7 +583,7 @@ class MainApp(App):
         self.call_after_refresh(self._scroll_to_bottom)
 
     def _on_agent_stream_text(self, char: str) -> None:
-        """Called incrementally as ask_user/user_response text streams in."""
+        """Called incrementally as user_response text streams in."""
         if self.is_canceling:
             return
         conversation = self.query_one("#conversation")
@@ -548,12 +607,12 @@ class MainApp(App):
         "grep_search": "GrepSearch",
         "google_web_search": "WebSearch",
         "web_fetch": "WebFetch",
-        "enter_plan_mode": "PlanMode",
         "list_background_processes": "ListBgProcs",
         "read_background_output": "ReadBgOutput",
         "kill_process": "KillProcess",
         "code_interpreter": "CodeInterpreter",
-        "ask_user": "AskUser",
+        "ask_questions": "AskQuestions",
+        "todos": "Todos",
         "user_response": "UserResponse",
     }
 
@@ -584,8 +643,17 @@ class MainApp(App):
             return args.get('url', '')
         if tool in ("read_background_output", "kill_process"):
             return f"id={args.get('id', '')}"
-        if tool == "enter_plan_mode":
-            return f"plan={args.get('plan', True)}"
+        if tool == "ask_questions":
+            questions = args.get('questions', [])
+            if isinstance(questions, list) and questions:
+                return f"{len(questions)} question(s)"
+            return "questions"
+        if tool == "todos":
+            items = args.get('todos', [])
+            if isinstance(items, list) and items:
+                done = sum(1 for t in items if isinstance(t, dict) and t.get('status') == 'completed')
+                return f"{done}/{len(items)} done"
+            return "todos"
         if tool == "read_file":
             path = args.get('path', '')
             start_line = args.get('start_line')
@@ -651,7 +719,16 @@ class MainApp(App):
         # Display result details for read_file and edit operations
         result_data = tool_data.get('result', {})
         if status == 'success' and result_data:
-            if tool == 'read_file':
+            if tool == 'todos':
+                items = result_data.get('todos', [])
+                if isinstance(items, list):
+                    glyphs = {'completed': '[green]\u2713[/green]', 'in_progress': '[yellow]\u25d0[/yellow]', 'pending': '[dim]\u25cb[/dim]'}
+                    for i, item in enumerate(items, 1):
+                        if not isinstance(item, dict):
+                            continue
+                        glyph = glyphs.get(item.get('status'), '[dim]?[/dim]')
+                        lines.append(f"  {glyph} [dim]{i}.[/dim] {escape(str(item.get('content', '')))}")
+            elif tool == 'read_file':
                 start_line = result_data.get('start_line', 1)
                 end_line = result_data.get('end_line', 0)
                 total_lines = result_data.get('total_lines', 0)
@@ -755,15 +832,98 @@ class MainApp(App):
         elif status:
             status_bar.set_status(status)
 
-    # def _on_agent_question(self, question: str) -> None:
-    #     """Called when agent asks a question."""
-    #     conversation = self.query_one("#conversation")
-    #     conversation.write(f"[white]Agent asks: {question}[/white]")
-    #     self.waiting_for_agent_response = True
-    #     input_box = self.query_one("#input_box")
-    #     input_box.disabled = False
-    #     input_box.focus()
-    #     self.call_after_refresh(self._scroll_to_bottom)
+    def _on_questions(self, tool_data: dict) -> None:
+        """Called when the agent asks questions via the ask_questions tool."""
+        if self.is_canceling:
+            return
+        args = tool_data.get('arguments', {}) if isinstance(tool_data, dict) else {}
+        questions = QuestionsWidget.validate_questions(args)
+        conversation = self.query_one("#conversation")
+        if not questions:
+            conversation.write("[red]Error: agent sent invalid questions payload.[/red]")
+            self.call_after_refresh(self._scroll_to_bottom)
+            return
+
+        # Show the questions widget (no conversation writes for the questions themselves)
+        questions_widget = self.query_one("#questions")
+        questions_widget.set_questions(questions)
+        questions_widget.add_class("visible")
+
+        # Disable input box so it doesn't capture keyboard events
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        # Focus the questions widget
+        questions_widget.focus()
+
+        self.waiting_for_questions = True
+        self.answering_question = None
+
+    def on_questions_widget_answered(self, message: QuestionsWidget.Answered) -> None:
+        """Handle completed question answering: submit answers as a new run."""
+        questions_widget = self.query_one("#questions")
+        # Guard: ignore partial submissions (widget must send the full set).
+        expected = len(getattr(questions_widget, 'questions', []) or [])
+        received = len(message.answers or [])
+        if expected and received != expected:
+            Logger.warn(
+                f"Ignoring partial answers submission ({received}/{expected}); "
+                f"keeping questions widget open."
+            )
+            return
+        questions_widget.remove_class("visible")
+        questions_widget.reset()
+        self.waiting_for_questions = False
+        self.answering_question = None
+
+        conversation = self.query_one("#conversation")
+        lines = ["User answers:"]
+        for i, item in enumerate(message.answers, 1):
+            lines.append(f"{i}. {item.get('question', '')}")
+            lines.append(f"   Answer: {item.get('answer', '')}")
+        conversation.write(f"> (answers) {lines[0]}")
+        for ln in lines[1:]:
+            conversation.write(f"> {ln}")
+
+        # Continue with a fresh run carrying the answers (terminal tool pattern).
+        prompt = "\n".join(lines) + "\nContinue the previous task using these answers."
+        self.start_agent(prompt)
+        self.call_after_refresh(self._scroll_to_bottom)
+
+    def on_questions_widget_custom_requested(self, message: QuestionsWidget.CustomRequested) -> None:
+        """Handle custom-answer row: hand text input to the input box."""
+        conversation = self.query_one("#conversation")
+        conversation.write("[dim]Type your answer and press Enter (empty text returns to the options).[/dim]")
+        self.answering_question = message.question_index
+        input_box = self.query_one("#input_box")
+        input_box.disabled = False
+        input_box.focus()
+        self.call_after_refresh(self._scroll_to_bottom)
+
+    def on_questions_widget_cancelled(self, message: QuestionsWidget.Cancelled) -> None:
+        """Handle escape in the questions widget: dismiss without a new run."""
+        questions_widget = self.query_one("#questions")
+        questions_widget.remove_class("visible")
+        questions_widget.reset()
+        self.waiting_for_questions = False
+        self.answering_question = None
+        conversation = self.query_one("#conversation")
+        conversation.write("[bold #ff9966]\u2718 Question answering canceled by user[/bold #ff9966]")
+        self.set_status_with_input("Ready")
+        input_box = self.query_one("#input_box")
+        input_box.focus()
+        self.call_after_refresh(self._scroll_to_bottom)
+
+    def _cancel_custom_answer_entry(self) -> None:
+        """Return from free-text entry to the questions widget options."""
+        self.answering_question = None
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+        try:
+            questions_widget = self.query_one("#questions")
+            questions_widget.focus()
+        except Exception:
+            pass
 
     def _on_agent_finish(self, message: str) -> None:
         """Called when agent finishes."""
@@ -1064,9 +1224,27 @@ class MainApp(App):
           reset status to Ready, and enable the input box.
         - If agent is not running: no-op.
         - If suggestions are visible, do nothing (let InputBox handle ESC for those).
+        - If free-text question answering is active, ESC returns to the options.
+        - If the questions widget is open, ESC dismisses it without a new run.
         """
+        # If entering a free-text answer, ESC returns to the question options.
+        if self.answering_question is not None:
+            self._cancel_custom_answer_entry()
+            return
+
         # If suggestions are visible, don't cancel agent - let InputBox handle ESC
         if self.suggestions.is_visible:
+            return
+
+        # If the questions widget somehow still has app-level ESC reach it,
+        # dismiss it the same way as its own cancel path.
+        if self.waiting_for_questions:
+            try:
+                questions_widget = self.query_one("#questions")
+                self.on_questions_widget_cancelled(QuestionsWidget.Cancelled())
+            except Exception:
+                self.waiting_for_questions = False
+                self.set_status_with_input("Ready")
             return
 
         if self.agent is None or not self.agent.running:
@@ -1131,6 +1309,8 @@ class MainApp(App):
         # 6. Reset all agent-related state
         self.waiting_for_agent_response = False
         self.waiting_for_tool_permission = False
+        self.waiting_for_questions = False
+        self.answering_question = None
         self.timer_active = False
         self.thinking_title = ""
         # Clean up any in-progress streaming widget
@@ -1455,6 +1635,26 @@ class MainApp(App):
 
         new_mode = self.agent.toggle_mode()
         conversation.write(f"Mode changed to: '{new_mode}'. New client created with updated mode.")
+        footer = self.query_one("#footer")
+        footer.update(footer.render())
+        self.set_status_with_input("Ready")
+
+    def handle_plan_command(self, conversation) -> None:
+        """Handle the /plan command to toggle user-owned plan mode.
+
+        Plan mode is toggled ONLY here (and only while the agent is idle).
+        The model has no tool for it and must never change it by itself.
+        """
+        if self.agent is not None and self.agent.running:
+            conversation.write("Agent is currently running. Please wait.")
+            self.set_status_with_input("Ready")
+            return
+
+        new_state = set_plan_mode(not is_plan_mode())
+        conversation.write(
+            f"Plan mode: {'ON' if new_state else 'OFF'}."
+            + (" Research first: the agent will ask all clarification questions at once, then plan without writing." if new_state else "")
+        )
         footer = self.query_one("#footer")
         footer.update(footer.render())
         self.set_status_with_input("Ready")

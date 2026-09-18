@@ -302,11 +302,15 @@ def parse_answer(events):
 
     json_buffer = ""
 
-    # State machine for tracking keys and arrays
+    # State machine for tracking keys and arrays. Array NESTING depth is
+    # tracked (not a boolean) so nested arrays inside action arguments
+    # (questions[], options[], todos[]) are never mistaken for the close
+    # of the "actions" array itself.
     current_string = ""
     last_string = None
     current_key = None
-    in_actions_array = False
+    array_depth = 0
+    actions_array_depth = None
 
     # State machine for tracking individual action objects
     in_action_object = False
@@ -317,7 +321,9 @@ def parse_answer(events):
     reasoning_sent=False
     actions_sent = set()
 
-    # Tool text streaming state: stream ask_user question / user_response description
+    # Tool text streaming state: stream user_response description.
+    # (ask_questions renders its own widget from the full action payload,
+    # so its text is never streamed into the conversation.)
     current_tool = None
     streaming_tool_text = False
 
@@ -346,6 +352,11 @@ def parse_answer(events):
         if action_id and action_id not in actions_sent:
             actions_sent.add(action_id)
             return {"type": "action", "value": obj}
+        # TEMP-DIAG(ask-debug): distinguish missing vs duplicate ids.
+        if not action_id:
+            Logger.warn(f"[diag] parser dropping action without id (tool={obj.get('tool')})")
+        else:
+            Logger.warn(f"[diag] parser dropping duplicate action id={action_id!r} (tool={obj.get('tool')})")
         return None
 
     for event in events:
@@ -431,10 +442,8 @@ def parse_answer(events):
                     in_string = True
                     current_string = ""
                     # Start streaming tool text if this is the value for
-                    # ask_user's "question" or user_response's "description"
-                    if current_key == "question" and current_tool == "ask_user":
-                        streaming_tool_text = True
-                    elif current_key == "description" and current_tool == "user_response":
+                    # user_response's "description"
+                    if current_key == "description" and current_tool == "user_response":
                         streaming_tool_text = True
                 continue
 
@@ -452,11 +461,14 @@ def parse_answer(events):
                 last_string = None
 
             if ch == '[':
-                if current_key == "actions":
-                    in_actions_array = True
+                if current_key == "actions" and actions_array_depth is None:
+                    actions_array_depth = array_depth
                     current_key = None
+                array_depth += 1
             elif ch == ']':
-                if in_actions_array:
+                if actions_array_depth is not None and array_depth == actions_array_depth + 1:
+                    # This closes the actions array itself (nested arrays
+                    # only decremented the depth above).
                     if in_action_object:
                         # The actions array closed while an action object was
                         # still open (missing closing brace in the stream).
@@ -469,11 +481,13 @@ def parse_answer(events):
                         in_action_object = False
                         action_buffer = ""
                         action_brace_depth = 0
-                    in_actions_array = False
+                    actions_array_depth = None
+                if array_depth > 0:
+                    array_depth -= 1
 
             # 5. Track braces for outer JSON and inner action objects
             if ch == '{':
-                if in_actions_array and not in_action_object:
+                if actions_array_depth is not None and array_depth == actions_array_depth + 1 and not in_action_object:
                     # Starting a new action object
                     in_action_object = True
                     action_brace_depth = 1
@@ -547,6 +561,10 @@ def parse_answer(events):
                             "type": "action",
                             "value": action,
                         }
+                    # TEMP-DIAG(ask-debug): missing ids were silently skipped.
+                    # (Already-emitted ids re-seen here are normal; skip quietly.)
+                    elif not action_id:
+                        Logger.warn(f"[diag] fallback dropping action without id (tool={action.get('tool')})")
 
                 # Yield the final complete object
                 yield {
@@ -563,7 +581,8 @@ def parse_answer(events):
                 current_string = ""
                 last_string = None
                 current_key = None
-                in_actions_array = False
+                array_depth = 0
+                actions_array_depth = None
                 in_action_object = False
                 action_brace_depth = 0
                 action_buffer = ""

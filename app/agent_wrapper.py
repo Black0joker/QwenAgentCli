@@ -11,6 +11,120 @@ from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenCl
 from app.agent.logger import Logger
 from app.agent.parser import stream_events
 
+# ---------------------------------------------------------------------------
+# Todos tool (wrapper-managed sequential task list)
+# ---------------------------------------------------------------------------
+# The model divides multi-step work via `todos` (full-list replacement per
+# call). The wrapper owns sequencing: exactly one item is in_progress at a
+# time, each pending item is sent as its own sub-prompt turn, and a
+# `completed` status is only accepted with `verification` evidence text.
+
+TODO_STATUSES = ('pending', 'in_progress', 'completed')
+
+# Hard cap on merged questions per turn (pathological-payload guard).
+MAX_QUESTIONS_PER_TURN = 20
+
+
+def accumulate_ask_questions(collected, arguments):
+    """Merge one ask_questions payload into the turn accumulator (pure).
+
+    Keeps items that are dicts with a non-empty 'question' string and a
+    non-empty 'options' list of non-empty strings, preserving order and
+    stripping whitespace. Malformed items are dropped with a warning.
+    Returns the extended list (capped at MAX_QUESTIONS_PER_TURN).
+    """
+    if not isinstance(collected, list):
+        collected = []
+    else:
+        collected = list(collected)
+    items = arguments.get('questions') if isinstance(arguments, dict) else None
+    if not isinstance(items, list):
+        return collected
+    for item in items:
+        if len(collected) >= MAX_QUESTIONS_PER_TURN:
+            Logger.warn(
+                f"ask_questions merge capped at {MAX_QUESTIONS_PER_TURN}; "
+                f"dropping the rest."
+            )
+            break
+        if not isinstance(item, dict):
+            Logger.warn("ask_questions: dropping non-object question item.")
+            continue
+        question = item.get('question')
+        options = item.get('options')
+        if not isinstance(question, str) or not question.strip():
+            Logger.warn("ask_questions: dropping item with empty question.")
+            continue
+        if (
+            not isinstance(options, list) or not options
+            or not all(isinstance(o, str) and o.strip() for o in options)
+        ):
+            Logger.warn("ask_questions: dropping item with invalid options.")
+            continue
+        collected.append({
+            'question': question.strip(),
+            'options': [o.strip() for o in options],
+        })
+    return collected
+
+
+def validate_todos_payload(arguments):
+    """Validate a todos tool arguments payload (pure, testable).
+
+    Returns (error, normalized). On success error is None and normalized is
+    a list of {"content": str, "status": str, "verification": str}.
+    `in_progress` is wrapper-managed and coerced to `pending` (reported via
+    the coerced flag). Lists are full replacements: keep order stable across
+    updates so completion tracking stays aligned.
+    """
+    if not isinstance(arguments, dict):
+        return ("todos arguments must be an object with a 'todos' list.", None)
+    items = arguments.get('todos')
+    if not isinstance(items, list) or not items:
+        return ("'todos' must be a non-empty list.", None)
+    normalized = []
+    coerced = False
+    for i, item in enumerate(items, 1):
+        if not isinstance(item, dict):
+            return (f"todos[{i}] must be an object.", None)
+        content = item.get('content')
+        if not isinstance(content, str) or not content.strip():
+            return (f"todos[{i}] needs a non-empty 'content' string.", None)
+        status = item.get('status')
+        if status not in TODO_STATUSES:
+            return (f"todos[{i}] needs 'status' one of {list(TODO_STATUSES)}.", None)
+        if status == 'in_progress':
+            # Only the wrapper moves items into in_progress (sequencing).
+            status = 'pending'
+            coerced = True
+        verification = item.get('verification', '')
+        if verification is None:
+            verification = ''
+        if not isinstance(verification, str):
+            return (f"todos[{i}] 'verification' must be a string.", None)
+        normalized.append({
+            'content': content.strip(),
+            'status': status,
+            'verification': verification.strip(),
+        })
+    return (None, (normalized, coerced))
+
+
+def todos_evidence_gaps(previous, updated):
+    """Return contents newly marked completed without verification (pure).
+
+    Compares by index (lists are full replacements with stable order).
+    """
+    previous = previous if isinstance(previous, list) else []
+    gaps = []
+    for i, item in enumerate(updated):
+        prev = previous[i] if i < len(previous) and isinstance(previous[i], dict) else None
+        was_done = bool(prev) and prev.get('status') == 'completed'
+        if item.get('status') == 'completed' and not was_done and not item.get('verification'):
+            gaps.append(item.get('content', f'item {i + 1}'))
+    return gaps
+
+
 class AgentWrapper:
     """
     Wraps the autonomous agent for integration with the Textual UI.
@@ -36,10 +150,13 @@ class AgentWrapper:
         self.response_event = asyncio.Event()
         self.response_timeout = response_timeout
         # Tool permission tracking
-        # Pre-allowed tools that don't require permission (read-only operations)
-        self.allowed_tools_session = {'current_path', 'list_directory', 'read_file', 'enter_plan_mode'}
+        # Pre-allowed tools that don't require permission (read-only operations
+        # plus wrapper-managed bookkeeping with no side effects)
+        self.allowed_tools_session = {'current_path', 'list_directory', 'read_file', 'todos'}
         self.pending_tool_permission = None
         self.tool_permission_event = asyncio.Event()
+        # Wrapper-managed sequential task list (see TODOS tool). Reset per run.
+        self.todos = []
         # Permission mode: "auto" (all tools allowed) or "read-only" (only read-only tools allowed, others ask permission)
         self.permission_mode = "auto"
         # Token tracking: accumulated total across all loop iterations
@@ -57,6 +174,32 @@ class AgentWrapper:
     def _add_allowed_tool(self, tool: str):
         """Adder for allowed_tools_session."""
         self.allowed_tools_session.add(tool)
+
+    def _next_todo_subprompt(self):
+        """Advance sequencing: mark first pending todo in_progress, build its sub-prompt.
+
+        Returns the sub-prompt string, or None when there is nothing to
+        sequence (no pending items, or one already in_progress this turn).
+        Mutates self.todos.
+        """
+        if not isinstance(self.todos, list) or not self.todos:
+            return None
+        if any(isinstance(t, dict) and t.get('status') == 'in_progress' for t in self.todos):
+            return None
+        total = len(self.todos)
+        for i, item in enumerate(self.todos, 1):
+            if isinstance(item, dict) and item.get('status') == 'pending':
+                item['status'] = 'in_progress'
+                Logger.info(f"Todo {i}/{total} in progress: {item.get('content', '')}")
+                return (
+                    f"Task {i}/{total}: {item.get('content', '')}\n"
+                    f"Complete ONLY this task now (do not start other todos). "
+                    f"Verify with the smallest real check (targeted test, build, or run) "
+                    f"and report the evidence, then update todos marking this item "
+                    f"completed WITH 'verification' text (what check ran + result). "
+                    f"Do not mark completed without verification evidence."
+                )
+        return None
 
     def set_system_prompt_choice(self, choice: str) -> str:
         """Remember the user's system-prompt choice (\"1\"/\"2\"/names).
@@ -129,7 +272,7 @@ class AgentWrapper:
         - on_message: Called when agent sends a message
         - on_tool: Called when agent executes a tool
         - on_status: Called when agent status changes
-        - on_question: Called when agent asks a question
+        - on_questions: Called when agent asks questions (payload: {'tool', 'arguments'})
         - on_finish: Called when agent finishes
         - on_error: Called on error
         - on_thinking_title: Called when thinking title is updated (in thinking mode)
@@ -200,6 +343,7 @@ class AgentWrapper:
         prompt = initial_prompt
         files_to_send = None
         last_tool_file = None  # Track the last uploaded tool output file for retries
+        self.todos = []  # Fresh task list per run; never leaks across runs
         while True:
             try:
 
@@ -214,7 +358,7 @@ class AgentWrapper:
                 # Check if plan mode is enabled and prepend a reminder to the prompt
                 from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE
                 if _PLAN_MODE:
-                    plan_mode_prefix = "[PLAN MODE ACTIVE] You are currently in read-only plan mode. Focus on research, analysis, and planning. Do not request write operations (write_file, replace, run_shell_command that modifies state) until you exit plan mode by calling enter_plan_mode with plan=false.\n"
+                    plan_mode_prefix = "[PLAN MODE ACTIVE] You are in plan mode. Plan mode is user-controlled: only the user toggles it with /plan, and you can NEVER enter or exit it yourself (no tool exists for it). For each new task: your FIRST turn must emit exactly one ask_questions action containing ALL clarification questions at once — never drip-feed questions across turns. The user's answers return as ONE message. Then research and analyze using read-only tools only (current_path, list_directory, read_file, glob, grep_search, web tools): do NOT request write operations (write_file, replace, run_shell_command that modifies state). Present the finished plan via user_response and stop.\n"
                     prompt_to_send = plan_mode_prefix + prompt
                 else:
                     prompt_to_send = prompt
@@ -306,6 +450,8 @@ class AgentWrapper:
             timeout_retry = False
             quota_retry = False
             rate_limited_retry = False
+            todos_next_prompt = None  # Sub-prompt / bounce override from todos sequencing
+            pending_questions = []  # ask_questions payloads merged at stream end
             while True:
                 event = await queue.get()
                 if event is None:
@@ -403,9 +549,13 @@ class AgentWrapper:
                             self._call_callback('on_error_warnning', f"{event.get('value')}")
                             continue
                     elif evt_type == 'function':
-                        # self._call_callback('on_error', f"The Model Is hallucinating => {event.get('name')}")
+                        # Hallucinated server-side function ad: stop any
+                        # server-side execution but KEEP consuming the stream so
+                        # later actions in this turn still process (breaking
+                        # here used to truncate turns, e.g. to 1 question).
+                        Logger.warn(f"Ignoring hallucinated server function '{event.get('name')}'; continuing stream.")
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
-                        break
+                        continue
                     
                     elif evt_type == 'tokens':
                         self.total_tokens = event['value']
@@ -432,7 +582,9 @@ class AgentWrapper:
                         action_data = event['value']
                         tool = action_data.get('tool')
                         args = action_data.get('arguments', {})
-                        
+                        # TEMP-DIAG(ask-debug): trace every action event this turn.
+                        Logger.info(f"[diag] action event: tool={tool} id={action_data.get('id')!r}")
+
                         if not tool:
                             continue
 
@@ -452,13 +604,58 @@ class AgentWrapper:
                             self._call_callback('on_status', status)
                             return
 
-                        # Handle ask_user tool
-                        if tool == 'ask_user':
-                            # Text was already streamed via stream_text events;
-                            # finalize the streaming widget without duplicating text.
-                            self._call_callback('on_finish', '')
-                            self._call_callback('on_status', 'finished')
-                            return
+                        # Handle ask_questions tool (terminal: collect answers via
+                        # the questions widget, then continue with a new run).
+                        # Accumulate across the whole stream turn: a turn may
+                        # carry several ask_questions actions (one question
+                        # each); they are merged in order and the widget opens
+                        # once at stream end with the full set.
+                        if tool == 'ask_questions':
+                            pending_questions = accumulate_ask_questions(pending_questions, args)
+                            continue
+
+                        # Handle todos tool (wrapper-managed sequential task list).
+                        # Intercepted here so it never reaches execute_tool: the
+                        # wrapper owns statuses, sequencing, and the evidence gate.
+                        if tool == 'todos':
+                            err, validated = validate_todos_payload(args)
+                            if err:
+                                result = {'status': 'error', 'tool': 'todos', 'result': {'error_msg': err}}
+                                Logger.tool_result(tool, result)
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': 'error', 'result': result['result']})
+                                results.append(result)
+                                continue
+                            normalized, coerced = validated
+                            gaps = todos_evidence_gaps(self.todos, normalized)
+                            if gaps:
+                                # Bounce: keep the stored list, demand verification evidence.
+                                names = '; '.join(gaps)
+                                todos_next_prompt = (
+                                    f"Todo completion NOT accepted for: {names}. "
+                                    f"Re-verify each with the smallest real check (targeted test, "
+                                    f"build, or run) and resubmit the todos update with "
+                                    f"'verification' evidence text (what check ran + result) on "
+                                    f"every completed item."
+                                )
+                                Logger.warn(f"Todos evidence gate bounced: {names}")
+                                result = {'status': 'success', 'tool': 'todos', 'result': {'todos': self.todos, 'note': 'completion NOT accepted without verification evidence'}}
+                                self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': 'success', 'result': result['result']})
+                                results.append(result)
+                                continue
+                            self.todos = normalized
+                            Logger.tool(tool, args)
+                            result_payload = {'todos': list(normalized)}
+                            if coerced:
+                                result_payload['note'] = "'in_progress' is wrapper-managed; coerced to 'pending'"
+                            result = {'status': 'success', 'tool': 'todos', 'result': result_payload}
+                            Logger.tool_result(tool, result)
+                            self._call_callback('on_tool_start', {'tool': tool, 'arguments': args})
+                            self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': 'success', 'result': result_payload})
+                            results.append(result)
+                            subprompt = self._next_todo_subprompt()
+                            if subprompt is not None:
+                                todos_next_prompt = subprompt
+                            continue
                         
                         # Notify the UI that a tool call is about to run (renders a "running" card)
                         self._call_callback('on_tool_start', {'tool': tool, 'arguments': args})
@@ -520,6 +717,16 @@ class AgentWrapper:
                 except Exception as ex:
                     Logger.error(traceback.format_exc())
 
+            # Stream-end flush for ask_questions: open the widget once with
+            # the merged set from the whole turn (terminal — same as before,
+            # same-turn tool results are not fed back on this path).
+            if pending_questions:
+                # Finalize the streaming widget without duplicating text.
+                self._call_callback('on_finish', '')
+                self._call_callback('on_questions', {'tool': 'ask_questions', 'arguments': {'questions': pending_questions}})
+                self._call_callback('on_status', 'finished')
+                return
+
             # Upload all collected tool results as a single file
             if action_received and results:
                 # if json_size_kb(results) > 118:
@@ -542,6 +749,13 @@ class AgentWrapper:
                 #         prompt = f"{json.dumps(results)}"
                 # else:
                 prompt = f"{json.dumps(results)}"
+
+            # Todos sequencing overrides the results-feedback prompt: each
+            # pending todo is sent as its own sub-prompt turn (or a bounce
+            # demanding verification evidence). Retry paths above `continue`
+            # past this point with their own prompts.
+            if todos_next_prompt is not None:
+                prompt = todos_next_prompt
 
             if rate_limited_retry:
                 from app.agent.configData import remove_first_token, get_token_count

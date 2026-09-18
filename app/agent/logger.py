@@ -85,12 +85,12 @@ class Logger:
             "search_file": "SearchFile",
             "glob": "Glob",
             "grep_search": "GrepSearch",
-            "ask_user": "AskUser",
+            "ask_questions": "AskQuestions",
+            "todos": "Todos",
             "user_response": "UserResponse",
             "list_background_processes": "ListBgProcs",
             "read_background_output": "ReadBgOutput",
             "kill_process": "KillProcess",
-            "enter_plan_mode": "EnterPlanMode",
             "google_web_search": "WebSearch",
             "web_fetch": "WebFetch",
             "code_interpreter": "CodeInterpreter",
@@ -136,19 +136,26 @@ class Logger:
             msg = f"query='{args.get('query', '<no query>')}'"
         elif tool_name == "web_fetch":
             msg = args.get("url", "<no url>")
-        elif tool_name == "ask_user":
-            question = args.get("question", "")
-            msg = (question[:80] + "...") if len(question) > 80 else question
+        elif tool_name == "ask_questions":
+            questions = args.get("questions", [])
+            if isinstance(questions, list) and questions:
+                first = questions[0].get("question", "") if isinstance(questions[0], dict) else ""
+                preview = (first[:80] + "...") if len(first) > 80 else first
+                msg = f"{len(questions)} question(s): {preview}"
+            else:
+                msg = "<no questions>"
+        elif tool_name == "todos":
+            items = args.get("todos", [])
+            if isinstance(items, list) and items:
+                done = sum(1 for t in items if isinstance(t, dict) and t.get("status") == "completed")
+                msg = f"{done}/{len(items)} done"
+            else:
+                msg = "<no todos>"
         elif tool_name == "user_response":
             desc = args.get("description", "")
             msg = (desc[:80] + "...") if len(desc) > 80 else desc
         elif tool_name == "list_background_processes":
             msg = "(list all)"
-        elif tool_name == "enter_plan_mode":
-            plan_value = args.get('plan', True)
-            if isinstance(plan_value, str):
-                plan_value = plan_value.lower() in ('true', '1', 'yes')
-            msg = "(enter read-only mode)" if plan_value else "(exit read-only mode)"
         else:
             msg = json.dumps(args, ensure_ascii=False)
 

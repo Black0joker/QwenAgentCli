@@ -23,6 +23,14 @@ class CustomFooter(Static):
         if agent:
             permission_mode = getattr(agent, 'permission_mode', 'auto')
             mode = getattr(agent, 'mode', 'thinking')
+
+        # Plan mode lives in module state (user-toggled via /plan); read it
+        # live on every render like the wrapper does.
+        try:
+            from app.agent.module import is_plan_mode
+            plan_state = "on" if is_plan_mode() else "off"
+        except Exception:
+            plan_state = "off"
         
         if state:
             parts = [f"[dim]Workspace:[/dim] {state.workspace}"]
@@ -32,6 +40,7 @@ class CustomFooter(Static):
             parts.append(f"[dim]Model:[/dim] {state.model}")
             parts.append(f"[dim]Mode:[/dim] {mode}")
             parts.append(f"[dim]Permission:[/dim] {permission_mode}")
+            parts.append(f"[dim]Plan:[/dim] {plan_state}")
             return "  ".join(parts)
-        parts = ["[dim]Workspace:[/dim] .", "[dim]Model:[/dim] Qwen3.8-Max", f"[dim]Mode:[/dim] {mode}", f"[dim]Permission:[/dim] {permission_mode}"]
+        parts = ["[dim]Workspace:[/dim] .", "[dim]Model:[/dim] Qwen3.8-Max", f"[dim]Mode:[/dim] {mode}", f"[dim]Permission:[/dim] {permission_mode}", f"[dim]Plan:[/dim] {plan_state}"]
         return "  ".join(parts)

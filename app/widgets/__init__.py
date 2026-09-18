@@ -5,3 +5,4 @@ from .footer import CustomFooter
 from .status import StatusBar
 from .suggestions import SuggestionsList
 from .logo import Logo
+from .questions import QuestionsWidget
