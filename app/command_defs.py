@@ -21,7 +21,7 @@ COMMANDS = [
     Command("/settings", "Display current settings"),
     Command("/model", "Toggle active model (qwen3.8-max -> qwen3.7-max -> qwen3.7-plus) or set with /model <name>"),
     Command("/quit", "Exit the application"),
-    Command("/chats", "List all chats"),
+    Command("/chats", "Open interactive chat selector (arrows/click select, Ctrl+D delete)"),
     Command("/change_chat", "Change to a different chat (use number or ID)", requires_arguments=True),
     Command("/permission", "Toggle permission mode between auto and read-only"),
     Command("/change_token", "Update authentication token and recreate client", requires_arguments=True),

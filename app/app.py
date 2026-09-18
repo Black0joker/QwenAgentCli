@@ -12,6 +12,7 @@ from .widgets.status import StatusBar
 from .widgets.suggestions import SuggestionsList
 from .widgets.tool_permission import ToolPermissionWidget
 from .widgets.questions import QuestionsWidget
+from .screens.chats import ChatsScreen
 from .widgets import Logo
 from .state import AppState
 from app.command_defs import COMMANDS, AVAILABLE_MODELS
@@ -144,6 +145,7 @@ class MainApp(App):
         self.last_chats = []  # Store the last fetched chat list for number-based selection
         self.waiting_for_tool_permission = False  # Track when waiting for tool permission
         self.waiting_for_questions = False  # Track when the questions widget is open
+        self.waiting_for_chats = False  # Track when the chats selector window is open
         self.answering_question = None  # Question index awaiting free-text answer, or None
         self.is_canceling = False  # Track when ESC cancellation is in progress
         self._active_tool_widget = None  # Running tool card, finalized when the tool completes
@@ -1081,25 +1083,74 @@ class MainApp(App):
             self._display_chats_error(conversation, str(e))
 
     def _display_chats_result(self, conversation, chats) -> None:
-        """Display chat results in the UI thread."""
+        """Open the chats selector window (Ctrl+P-style modal) in the UI thread."""
         if not chats:
             conversation.write("No chats found.")
             self.last_chats = []
-        else:
-            # Store the chat list for number-based selection
-            self.last_chats = chats
-            conversation.write(f"Found {len(chats)} chat(s):")
-            conversation.write("")
-            for i, chat in enumerate(chats, 1):
-                chat_id = chat.get('id', 'N/A')
-                title = chat.get('title', 'Untitled')
-                conversation.write(f"[bold cyan]{i}.[/bold cyan] [yellow]ID:[/yellow] [bold white]{chat_id}[/bold white]")
-                conversation.write(f"   [dim]Title:[/dim] {title}")
-                conversation.write("")
-            conversation.write("[dim]Use /change_chat <number or ID> to switch to a chat[/dim]")
+            self._reset_loading_status()
+            self.query_one("#input_box").focus()
+            return
+        # Store the chat list for number-based selection
+        self.last_chats = chats
         self._reset_loading_status()
-        # Focus the input box after completion
-        self.query_one("#input_box").focus()
+        active_id = self.agent.session_id if self.agent is not None else None
+        self.waiting_for_chats = True
+        # The modal takes focus; no input-disable juggling needed.
+        self.push_screen(ChatsScreen(chats, active_id), self._on_chats_screen_dismissed)
+
+    def _on_chats_screen_dismissed(self, chat_id) -> None:
+        """Handle the selector window closing: switch chat or do nothing."""
+        self.waiting_for_chats = False
+        if not chat_id:
+            self.set_status_with_input("Ready")
+            self.query_one("#input_box").focus()
+            return
+        conversation = self.query_one("#conversation")
+        self.handle_change_chat_command(conversation, chat_id)
+
+    def on_chats_screen_delete_requested(self, message: ChatsScreen.DeleteRequested) -> None:
+        """Handle ctrl+d in the selector window: delete in background, keep it open."""
+        asyncio.create_task(self._delete_chat_from_selector_async(message.chat_id))
+
+    async def _delete_chat_from_selector_async(self, chat_id: str) -> None:
+        """Delete one chat and refresh the selector rows."""
+        conversation = self.query_one("#conversation")
+        try:
+            await asyncio.to_thread(self.agent.client.delete_chat, chat_id)
+        except Exception as e:
+            conversation.write(f"[red]Error removing chat: {e}[/red]")
+            return
+        # If the deleted chat was active, reset the local session so the
+        # next prompt starts a fresh chat (same as /remove_chats).
+        if self.agent is not None and chat_id == self.agent.session_id:
+            self.agent.session_id = None
+            self.agent.parent_message_id = None
+            self.agent.previous_message_id = None
+            try:
+                self.agent.total_tokens = 0
+            except Exception:
+                pass
+            conversation.write("[yellow]Active chat deleted — next message starts a fresh chat.[/yellow]")
+        else:
+            conversation.write(f"[green]Chat removed: {chat_id}[/green]")
+        try:
+            self.last_chats = [c for c in self.last_chats if c.get('id') != chat_id]
+            screen = self.screen
+            if isinstance(screen, ChatsScreen):
+                remaining = await screen.remove_chat_row(chat_id)
+            else:
+                remaining = bool(self.last_chats)
+        except Exception:
+            remaining = bool(self.last_chats)
+        if not remaining:
+            try:
+                self.pop_screen()
+            except Exception:
+                pass
+            self.waiting_for_chats = False
+            self.set_status_with_input("Ready")
+            self.query_one("#input_box").focus()
+        self.call_after_refresh(self._scroll_to_bottom)
 
     def _display_chats_error(self, conversation, error_msg) -> None:
         """Display error in the UI thread."""
@@ -1247,6 +1298,17 @@ class MainApp(App):
                 self.set_status_with_input("Ready")
             return
 
+        # Same dismissal for the chats selector window if app-level ESC reaches it.
+        if self.waiting_for_chats:
+            try:
+                if isinstance(self.screen, ChatsScreen):
+                    self.pop_screen()
+            except Exception:
+                pass
+            self.waiting_for_chats = False
+            self.set_status_with_input("Ready")
+            return
+
         if self.agent is None or not self.agent.running:
             return
 
@@ -1310,6 +1372,7 @@ class MainApp(App):
         self.waiting_for_agent_response = False
         self.waiting_for_tool_permission = False
         self.waiting_for_questions = False
+        self.waiting_for_chats = False
         self.answering_question = None
         self.timer_active = False
         self.thinking_title = ""

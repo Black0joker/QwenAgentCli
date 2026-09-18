@@ -275,7 +275,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/settings` | Display current settings |
 | `/model` | Cycle active model (qwen3.8-max -> qwen3.7-max -> qwen3.7-plus) or set with `/model <name>` |
 | `/quit` | Exit the application |
-| `/chats` | List all chats |
+| `/chats` | Open interactive chat selector (↑/↓ navigate, Enter/click select, Ctrl+D delete, ESC close) |
 | `/change_chat <id\|number>` | Change to a different chat (use number or ID) |
 | `/permission` | Toggle permission mode between auto and read-only |
 | `/change_token <token>` | Update authentication token and recreate client |
