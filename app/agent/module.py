@@ -1139,6 +1139,33 @@ class QwenClient:
         Logger.success(f"Deleted chat session: {chat_session_id}")
         return data
 
+    def delete_all_chats(self) -> dict:
+        """Delete all chats belonging to the authenticated user.
+
+        Calls ``DELETE https://chat.qwen.ai/api/v2/chats/`` with no body.
+        Expected success response::
+
+            {
+              "success": True,
+              "request_id": "<uuid>",
+              "data": {"status": True},
+            }
+
+        Returns:
+            dict: The full JSON response payload from the server.
+
+        Raises:
+            requests.exceptions.RequestException: On network or HTTP errors.
+        """
+        Logger.info("Deleting all chat sessions...")
+        response = self._request(
+            "DELETE",
+            "https://chat.qwen.ai/api/v2/chats/",
+        )
+        data = response.json()
+        Logger.success(f"Deleted all chat sessions: {data}")
+        return data
+
     def upload_chat(self, file_or_data) -> dict:
         """Upload a chat to the server.
 

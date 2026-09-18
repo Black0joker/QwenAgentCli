@@ -1390,7 +1390,7 @@ class MainApp(App):
         self.query_one("#input_box").focus()
 
     def handle_remove_chats_command(self, conversation) -> None:
-        """Handle the /remove_chats command to delete all chats except the current one."""
+        """Handle the /remove_chats command to delete all chats."""
         if self.agent is None or self.agent.client is None:
             conversation.write("Agent not initialized.")
             self.set_status_with_input("Ready")
@@ -1407,39 +1407,32 @@ class MainApp(App):
         asyncio.create_task(self._remove_all_chats_async(conversation))
 
     async def _remove_all_chats_async(self, conversation) -> None:
-        """Async worker to fetch and delete all chats except the current one."""
+        """Async worker to delete all chats via DELETE /api/v2/chats/."""
         try:
-            chats = await asyncio.to_thread(self.agent.client.fetch_chats)
-            current_id = self.agent.session_id
-            removed_count = 0
-            errors = []
-            index = 0
-            for chat in chats:
-                cid = chat.get('id')
-                if not cid:
-                    continue
-                if current_id and cid == current_id:
-                    continue
-                index += 1
-                try:
-                    await asyncio.to_thread(self.agent.client.delete_chat, cid)
-                    removed_count += 1
-                    conversation.write(f"[green]{index}. Removed chat: {cid}[/green]")
-                    self._scroll_to_bottom()
-                except Exception as e:
-                    errors.append(f"{cid}: {e}")
-                    conversation.write(f"[red]{index}. Failed to remove chat {cid}: {e}[/red]")
-                    self._scroll_to_bottom()
-            self._display_remove_chats_result(conversation, removed_count, errors)
+            data = await asyncio.to_thread(self.agent.client.delete_all_chats)
+            self._display_remove_chats_result(conversation, data)
         except Exception as e:
             self._display_remove_chats_error(conversation, str(e))
 
-    def _display_remove_chats_result(self, conversation, removed_count: int, errors: list) -> None:
-        """Display bulk chat removal result."""
-        conversation.write(f"[green]Removed {removed_count} chat(s). Current chat preserved.[/green]")
-        if errors:
-            for err in errors:
-                conversation.write(f"[yellow]Failed: {err}[/yellow]")
+    def _display_remove_chats_result(self, conversation, data) -> None:
+        """Display bulk chat removal result and reset local session state."""
+        success = False
+        if isinstance(data, dict):
+            success = bool(data.get('success', False) or data.get('data', {}).get('status', False))
+        if success:
+            conversation.write("[green]All chats removed successfully.[/green]")
+        else:
+            conversation.write(f"[yellow]Delete-all response: {data}[/yellow]")
+        # All server-side chats are gone, including the active one, so reset
+        # the local session. A fresh chat will be created on the next message.
+        if self.agent is not None:
+            self.agent.session_id = None
+            self.agent.parent_message_id = None
+            self.agent.previous_message_id = None
+            try:
+                self.agent.total_tokens = 0
+            except Exception:
+                pass
         # Invalidate cached list
         self.last_chats = []
         self._reset_loading_status()

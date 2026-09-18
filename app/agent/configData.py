@@ -117,22 +117,37 @@ def get_active_token() -> Optional[str]:
     return None
 
 
-def rotate_first_token() -> bool:
-    """Move the first (active) token to the end of the tokens list and save cookies.
+def remove_first_token() -> bool:
+    """Remove (delete) the first (active) token from the tokens list and save cookies.
 
-    Returns True if the token was rotated and saved, False otherwise.
+    The rate-limited/exhausted token is discarded, not moved to the end
+    of the list.
+
+    Returns True if a token was removed and saved, False otherwise.
     Also strips any legacy 'token' field to enforce the new structure.
     """
     cookies = load_cookies()
     tokens = cookies.get('tokens', [])
-    if isinstance(tokens, list) and len(tokens) > 1:
-        rotated = tokens.pop(0)
-        tokens.append(rotated)
+    if isinstance(tokens, list) and len(tokens) >= 1:
+        tokens.pop(0)
         cookies['tokens'] = tokens
         # Drop legacy 'token' field if present
         cookies.pop('token', None)
         return save_cookies(cookies)
+    # Fallback: legacy single-token format with no list
+    if cookies.pop('token', None) is not None:
+        return save_cookies(cookies)
     return False
+
+
+def rotate_first_token() -> bool:
+    """Deprecated alias for :func:`remove_first_token`.
+
+    Previously moved the first token to the end of the list; now removes
+    (deletes) it so rate-limited tokens are discarded. Kept for backward
+    compatibility with existing callers.
+    """
+    return remove_first_token()
 
 
 def get_token_count() -> int:
