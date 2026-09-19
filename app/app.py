@@ -1707,12 +1707,13 @@ class MainApp(App):
         footer.update(footer.render())
         self.set_status_with_input("Ready")
 
-    def handle_plan_command(self, conversation) -> None:
-        """Handle the /plan command to toggle user-owned plan mode.
+    def toggle_plan_mode(self) -> None:
+        """Toggle user-owned plan mode (shared by /plan and the TAB key).
 
         Plan mode is toggled ONLY here (and only while the agent is idle).
         The model has no tool for it and must never change it by itself.
         """
+        conversation = self.query_one("#conversation")
         if self.agent is not None and self.agent.running:
             conversation.write("Agent is currently running. Please wait.")
             self.set_status_with_input("Ready")
@@ -1726,6 +1727,18 @@ class MainApp(App):
         footer = self.query_one("#footer")
         footer.update(footer.render())
         self.set_status_with_input("Ready")
+
+    def on_input_box_toggle_plan_requested(self, event: InputBox.TogglePlanRequested) -> None:
+        """Handle the TAB key in the input box: toggle plan mode."""
+        self.toggle_plan_mode()
+        try:
+            self.query_one("#input_box").focus()
+        except Exception:
+            pass
+
+    def handle_plan_command(self, conversation) -> None:
+        """Handle the /plan command to toggle user-owned plan mode."""
+        self.toggle_plan_mode()
 
     def handle_current_chat_command(self, conversation) -> None:
         """Handle the /current_chat command to display current chat ID, parent message ID, and title."""

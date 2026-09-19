@@ -375,7 +375,7 @@ class AgentWrapper:
                 # Check if plan mode is enabled and prepend a reminder to the prompt
                 from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE
                 if _PLAN_MODE:
-                    plan_mode_prefix = "[PLAN MODE ACTIVE] You are in plan mode. Plan mode is user-controlled: only the user toggles it with /plan, and you can NEVER enter or exit it yourself (no tool exists for it). For each new task: your FIRST turn must emit exactly one ask_questions action containing ALL clarification questions at once — never drip-feed questions across turns. The user's answers return as ONE message. Then research and analyze using read-only tools only (current_path, list_directory, read_file, glob, grep_search, web tools): do NOT request write operations (write_file, replace, run_shell_command that modifies state). Present the finished plan via user_response and stop.\n"
+                    plan_mode_prefix = "[PLAN MODE ACTIVE] You are in plan mode. Plan mode is user-controlled: only the user toggles it (TAB key or /plan command), and you can NEVER enter or exit it yourself (no tool exists for it). For each new task: your FIRST turn must emit exactly one ask_questions action containing ALL clarification questions at once — never drip-feed questions across turns. The user's answers return as ONE message. Then research and analyze using read-only tools only (current_path, list_directory, read_file, glob, grep_search, web tools): do NOT request write operations (write_file, replace, run_shell_command that modifies state). Present the finished plan via user_response and stop.\n"
                     prompt_to_send = plan_mode_prefix + prompt
                 else:
                     prompt_to_send = prompt

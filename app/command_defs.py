@@ -41,5 +41,5 @@ COMMANDS = [
     Command("/add_token", "Append a token to the tokens list", requires_arguments=True),
     Command("/register_account", "Create a new Qwen account (temp email + signup + activation)"),
     Command("/init", "Analyze workspace and create/refresh QWEN.md project reference"),
-    Command("/plan", "Toggle plan mode (research-first, questions before work)"),
+    Command("/plan", "Toggle plan mode (research-first, questions before work) — same as TAB"),
 ]

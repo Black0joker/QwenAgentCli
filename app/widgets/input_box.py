@@ -67,6 +67,11 @@ class InputBox(TextArea):
             self.text = text
             super().__init__()
 
+    class TogglePlanRequested(Message):
+        """Posted when TAB is pressed with no suggestions visible."""
+        def __init__(self):
+            super().__init__()
+
     class AttachRequested(Message):
         """Posted when a dropped/pasted quoted image path is detected."""
         def __init__(self, path: str):
@@ -80,7 +85,7 @@ class InputBox(TextArea):
         self._extracting_drops = False
 
     def on_mount(self) -> None:
-        self.placeholder = "Type your message or @path/to/file (Ctrl+J for new line)"
+        self.placeholder = "Type your message or @path/to/file (Ctrl+J new line, TAB plan mode)"
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         """Called whenever the TextArea content changes."""
@@ -241,6 +246,13 @@ class InputBox(TextArea):
                     event.prevent_default()
                     event.stop()
                     return
+        elif event.key == "tab":
+            # No suggestions: TAB toggles plan mode. Claim the key so it
+            # doesn't fall through to default focus-chaining.
+            event.prevent_default()
+            event.stop()
+            self.post_message(self.TogglePlanRequested())
+            return
 
         if event.key == "escape":
             if suggestions:

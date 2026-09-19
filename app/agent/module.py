@@ -37,7 +37,7 @@ _CERT_PATH = None
 # Background process tracking
 BACKGROUND_PROCESSES = {}
 _ACTIVE_FOREGROUND_PROCESS = None  # Tracks the currently running foreground subprocess
-# Plan mode is user-owned: toggled only via the /plan command (set_plan_mode).
+# Plan mode is user-owned: toggled via the TAB key or the /plan command (set_plan_mode).
 # The model has no tool for it and must never change it by itself.
 PLAN_MODE_ENABLED = False
 _plan_mode_lock = threading.Lock()

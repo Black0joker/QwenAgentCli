@@ -262,6 +262,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `Ctrl+T`   | Toggle mode (normal / thinking)                             |
 | `Ctrl+E`   | Exit application                                            |
 | `Enter`    | Send message (or select suggestion when list is visible)    |
+| `Tab`      | Toggle plan mode (Plan ↔ Build), unless suggestions are visible (then selects) |
 | `Ctrl+J`   | Insert a new line in the input box                          |
 | `Ctrl+A`   | Select all text in the input box                            |
 
@@ -285,7 +286,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/remove_chats` | Remove all chats (including the current one; a fresh chat starts on next message) |
 | `/init` | Analyze workspace and create/refresh QWEN.md project reference |
 | `/mode` | Toggle mode between normal and thinking |
-| `/plan` | Toggle plan mode (research-first, questions before work) |
+| `/plan` | Toggle plan mode (research-first, questions before work) — same as TAB |
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
 | `/download_all_chats` | Download all chats with full history to `all_chats.json` |
 | `/current_chat` | Display current chat ID, parent message ID, and title |
@@ -362,7 +363,7 @@ The resulting executable will be named `QwenAgent`. Config and logs are stored r
 - **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Output is streamed line-by-line into a shared buffer as it is produced, allowing `read_background_output` to return partial results while the process is still running. A separate `threading.Timer` watchdog ensures processes are killed on timeout even if they produce no output. Completed processes are automatically cleaned up after their output is read, and their threads are joined with all resources (pipes, process handles) properly released.
 - **File Upload Pipeline**: Generated content can be uploaded to Alibaba Cloud OSS via STS tokens (`file_upload.py` / `upload_file_content`) with OSS V4 HMAC-SHA256 signature computation. Uploaded files can trigger server-side parsing with status polling (`_trigger_file_parse` / `_wait_for_file_parse_status`). Image attachments use a separate external image hosting API (`image_upload.py`).
 - **Performance Optimizations**: Cached workspace path resolution, compiled regex patterns for grep (LRU-style cache with 32-entry cap), cached `shutil.which` lookups, and module-level HTML parser class to avoid repeated allocations.
-- **Plan Mode**: Toggled only by you with `/plan` (the model has no tool for it and must never change it). While on, a reminder prefix is prepended to all prompts: the agent asks all clarification questions at once via `ask_questions`, then researches read-only and presents the plan without writing. Plan mode is the only mode in which the agent may ask questions — otherwise it proceeds on the safest assumption. Footer shows `Plan: on/off`.
+- **Plan Mode**: Toggled by you with `TAB` or `/plan` (the model has no tool for it and must never change it). While on, a reminder prefix is prepended to all prompts: the agent asks all clarification questions at once via `ask_questions`, then researches read-only and presents the plan without writing. Plan mode is the only mode in which the agent may ask questions — otherwise it proceeds on the safest assumption. Footer shows `Plan: on/off`.
 - **Account Creation Pipeline**: `qwen_account_creator.py` orchestrates account creation in five stages: (1) create and log into a temporary mail.tm inbox (with exponential-backoff retry on HTTP 429), (2) register the Qwen account — if a WAF challenge is detected, its tokens are extracted, the challenge page is served on a local HTTP server (default port 8765) for the user to solve the slider captcha in the browser, and signup is resubmitted with the solved tokens, (3) poll the inbox for the activation email from `qwenlm@service.qwenlm.ai` and extract the activation link, (4) visit the link to activate the account, (5) configure account settings and apply the system prompt via `QwenClient`. Run standalone (`python app/agent/qwen_account_creator.py`), credentials are appended to `created_accounts.json`; run via `/register_account`, the session token is appended to `config/cookies.json` (and the client is recreated automatically if it is the first token).
 
 ## License
