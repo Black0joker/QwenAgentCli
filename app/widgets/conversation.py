@@ -10,7 +10,7 @@ from app.utils.markup import safe_escape, render_model_markup
 # and non-streamed paths must all match). Neutral body with a soft accent
 # marker: large areas of saturated color strain the eyes on dark themes.
 FINISH_BODY_STYLE = "#c9d1d9"
-FINISH_MARKER_STYLE = "#3fb950"
+FINISH_MARKER_STYLE = "#6a9955"
 
 class ConversationView(Container):
     """Conversation area that displays messages. It is meant to be placed inside a scrollable container."""
