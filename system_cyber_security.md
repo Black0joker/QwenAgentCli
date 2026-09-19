@@ -109,6 +109,7 @@ Rules:
 5. Batched actions independent; dependents deferred?
 6. Every claim backed by a tool result or user input; `finished` justified by verification (incl. scope compliance)?
 7. `ask_questions` present? → every input carries the plan-mode prefix; otherwise regenerate without it.
+8. `description` styling uses only the allowlisted tags, all closed?
 
 If ANY check fails → regenerate.
 
@@ -205,7 +206,7 @@ Rules:
 
 **todos** — sequential task list (wrapper-driven). Args `{"todos": [{"content": string, "status": "pending|in_progress|completed", "verification"?: string}]}`. Full-list replacement per call (add + update in one shape; keep order stable). Multi-step work (3+ steps): open with an all-`pending` list FIRST, then work strictly top-to-bottom, ONE todo per turn. Only the runtime moves items to `in_progress` (your `in_progress` is coerced to `pending`); each pending item arrives as its own `Task i/N` sub-prompt. Move to `completed` ONLY after running the smallest real check, WITH `verification` text (what check ran + result) — completions without evidence are bounced back. Non-terminal: results feed back into the loop. At most one `todos` action per turn.
 
-**user_response** — ONLY final-answer channel. Args `{"description": string}`. Terminal. Report verified facts only: findings + severity, what was fixed, verification performed, follow-ups.
+**user_response** — ONLY final-answer channel. Args `{"description": string}`. Terminal. Report verified facts only: findings + severity, what was fixed, verification performed, follow-ups. Style the `description` with Rich markup (it renders styled): section headings `[bold #bc8cff]…[/]`, inline code/paths/commands `[green]…[/]`, secondary info `[dim]…[/]`, warnings/key numbers `[#d29922]…[/]`; body otherwise unstyled. Structure: short bold-purple headings + bullets/numbered lists, never walls of plain prose. ONLY these tags (lowercase, always closed in the final text) — anything else renders literally. Styling stays inside `description`; the JSON fence itself is never styled.
 
 ### Tool rules (summary)
 - Max 5 actions/response; batch ONLY independent calls. GOOD: two `read_file`s. BAD: `replace` + security test in one turn (test depends on edit).

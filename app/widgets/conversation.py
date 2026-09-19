@@ -4,7 +4,13 @@ from textual.containers import Container, Horizontal
 from rich.text import Text
 from rich.markup import render as rich_markup_render
 from rich.errors import MarkupError
-from app.utils.markup import safe_escape
+from app.utils.markup import safe_escape, render_model_markup
+
+# Finished-answer styling (single source of truth — streaming, finalized,
+# and non-streamed paths must all match). Neutral body with a soft accent
+# marker: large areas of saturated color strain the eyes on dark themes.
+FINISH_BODY_STYLE = "#c9d1d9"
+FINISH_MARKER_STYLE = "#3fb950"
 
 class ConversationView(Container):
     """Conversation area that displays messages. It is meant to be placed inside a scrollable container."""
@@ -89,7 +95,7 @@ class ConversationView(Container):
         else:
             # Other messages (system, agent asks, tool info)
             # Detect Rich markup tags anywhere in the text (not just at the start).
-            # Matches patterns like [dim], [bold cyan], [#88d8b0], [/dim], [bold #ff9966], etc.
+            # Matches patterns like [dim], [bold cyan], [#c9d1d9], [/dim], [bold #ff9966], etc.
             if re.search(r'\[/?\s*(?:bold|dim|italic|underline|strike|blink|blink2|reverse|conceal|overline|red|green|blue|cyan|magenta|yellow|white|black|bright_\w+|#[0-9a-fA-F]{3,8}|on\s+\S+|link\s*=)(?:\s+(?:\w+|#[0-9a-fA-F]{3,8}))*\s*\]', text):
                 # Contains intentional Rich markup from our own code - validate and render it
                 try:
@@ -158,7 +164,7 @@ class ConversationView(Container):
         """Update the streaming widget with accumulated text."""
         if widget is not None:
             try:
-                widget.update(f"[#88d8b0]\u2726 {self._safe_escape(text)}[/#88d8b0]")
+                widget.update(f"[{FINISH_MARKER_STYLE}]\u2726[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(text)}[/{FINISH_BODY_STYLE}]")
             except MarkupError:
                 # Fallback: render as plain escaped text without color tags
                 widget.update(f"\u2726 {self._safe_escape(text)}")
@@ -167,7 +173,7 @@ class ConversationView(Container):
         """Finalize the streaming widget."""
         if widget is not None:
             try:
-                widget.update(f"[#88d8b0]\u2726 {self._safe_escape(text)}[/#88d8b0]")
+                widget.update(f"[{FINISH_MARKER_STYLE}]\u2726[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(text)}[/{FINISH_BODY_STYLE}]")
             except MarkupError:
                 widget.update(f"\u2726 {self._safe_escape(text)}")
         self._scroll_to_end()

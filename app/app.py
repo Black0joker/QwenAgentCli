@@ -5,7 +5,7 @@ from textual.app import App, ComposeResult
 from textual.containers import Container, VerticalScroll
 from textual.binding import Binding
 from .widgets.header import CustomHeader
-from .widgets.conversation import ConversationView
+from .widgets.conversation import ConversationView, FINISH_BODY_STYLE, FINISH_MARKER_STYLE
 from .widgets.input_box import InputBox
 from .widgets.footer import CustomFooter
 from .widgets.status import StatusBar
@@ -23,7 +23,7 @@ from app.agent.module import create_client, _BASE, kill_all_background_processes
 import json
 import traceback
 from app.agent.logger import Logger
-from app.utils.markup import safe_escape as escape
+from app.utils.markup import safe_escape as escape, render_model_markup
 from rich.text import Text
 class MainApp(App):
     BINDINGS = [
@@ -936,12 +936,12 @@ class MainApp(App):
         """Called when agent finishes."""
         conversation = self.query_one("#conversation")
         if self._streaming_widget is not None:
-            # Finalize the streaming widget with the green finish style
+            # Finalize the streaming widget with the shared finish style
             conversation.write_stream_end(self._streaming_widget, self._stream_buffer)
             self._streaming_widget = None
             self._stream_buffer = ""
         elif message:
-            conversation.write(f"[#88d8b0]✦ {escape(message)}[/#88d8b0]")
+            conversation.write(f"[{FINISH_MARKER_STYLE}]✦[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(message)}[/{FINISH_BODY_STYLE}]")
         # Reset states
         self.waiting_for_agent_response = False
         self.timer_active = False
