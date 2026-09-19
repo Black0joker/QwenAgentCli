@@ -34,7 +34,7 @@ COMMANDS = [
     Command("/download_all_chats", "Download all chats with full history to all_chats.json"),
     Command("/current_chat", "Display current chat ID, parent message ID, and title"),
     Command("/upload_chat", "Upload a chat from a JSON file (e.g., /upload_chat path/to/file.json)", requires_arguments=True),
-    Command("/attach", "Attach an image to the next message (e.g., /attach path/to/image.png)", requires_arguments=True),
+    Command("/attach", "Attach an image to the next message (/attach path/to/image.png, or drag-and-drop / paste a quoted image path)", requires_arguments=True),
     Command("/attachments", "List currently pending image attachments"),
     Command("/clear_attachments", "Remove all pending image attachments"),
     Command("/tokens", "Display the number of available tokens"),

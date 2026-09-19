@@ -290,7 +290,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/download_all_chats` | Download all chats with full history to `all_chats.json` |
 | `/current_chat` | Display current chat ID, parent message ID, and title |
 | `/upload_chat <path>` | Upload a chat from a JSON file (e.g., `/upload_chat path/to/file.json`) |
-| `/attach <path>` | Attach an image to the next message (e.g., `/attach path/to/image.png`) |
+| `/attach <path>` | Attach an image to the next message (e.g., `/attach path/to/image.png`) — or drag-and-drop / paste a quoted image path into the input box |
 | `/attachments` | List currently pending image attachments |
 | `/clear_attachments` | Remove all pending image attachments |
 | `/tokens` | Display the number of available tokens |

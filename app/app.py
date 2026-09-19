@@ -345,6 +345,11 @@ class MainApp(App):
         self.suggestions.refresh()
         input_box.focus()
 
+    def on_input_box_attach_requested(self, event: InputBox.AttachRequested) -> None:
+        """Handle a dropped/pasted image path: reuse the /attach upload flow."""
+        conversation = self.query_one("#conversation")
+        self.handle_attach_command(conversation, event.path)
+
     def on_suggestions_list_selected(self, event: SuggestionsList.Selected) -> None:
         value = event.value
         input_box = self.query_one("#input_box")

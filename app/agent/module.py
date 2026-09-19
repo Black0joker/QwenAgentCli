@@ -983,9 +983,26 @@ def get_working_directory():
     """Get the current working directory for tool operations."""
     return CURRENT_PATH
 
+# Image extensions recognized for vision attachments (single source of truth;
+# reused by the input-box drop/paste detector). Keys must stay lowercase.
+IMAGE_CONTENT_TYPES = {
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.ico': 'image/x-icon',
+    '.tiff': 'image/tiff',
+    '.tif': 'image/tiff',
+}
+
+IMAGE_EXTENSIONS = frozenset(IMAGE_CONTENT_TYPES)
+
+
 class QwenClient:
     """Client for interacting with the Qwen chat API."""
-    
     def __init__(self, model="qwen3.8-max", mode="normal"):
         self.session = requests.Session()
 
@@ -1253,20 +1270,8 @@ class QwenClient:
             file_data = f.read()
 
         # Determine MIME type from file extension
-        _IMAGE_CONTENT_TYPES = {
-            '.jpg': 'image/jpeg',
-            '.jpeg': 'image/jpeg',
-            '.png': 'image/png',
-            '.gif': 'image/gif',
-            '.bmp': 'image/bmp',
-            '.webp': 'image/webp',
-            '.svg': 'image/svg+xml',
-            '.ico': 'image/x-icon',
-            '.tiff': 'image/tiff',
-            '.tif': 'image/tiff',
-        }
         ext = os.path.splitext(filename)[1].lower()
-        content_type = _IMAGE_CONTENT_TYPES.get(ext, 'image/jpeg')
+        content_type = IMAGE_CONTENT_TYPES.get(ext, 'image/jpeg')
 
         Logger.info(f"Uploading image for chat: {file_path} ({filesize} bytes, {content_type})")
 

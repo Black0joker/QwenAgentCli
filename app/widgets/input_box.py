@@ -1,10 +1,21 @@
 import os
+import re
 from textual.widgets import TextArea
 from textual import events
 from textual.message import Message
 from textual.binding import Binding
 from typing import Any, cast
 from app.widgets.suggestions import SuggestionsList
+
+try:
+    from app.agent.module import IMAGE_EXTENSIONS
+except Exception:
+    IMAGE_EXTENSIONS = frozenset(
+        {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg', '.ico', '.tiff', '.tif'}
+    )
+
+# Quoted path token (how terminals insert drag-dropped / pasted file paths).
+_QUOTED_PATH_RE = re.compile(r'"([^"\n]+)"')
 
 
 def _list_directory(dir_path: str, workspace: str) -> list[dict]:
@@ -56,16 +67,24 @@ class InputBox(TextArea):
             self.text = text
             super().__init__()
 
+    class AttachRequested(Message):
+        """Posted when a dropped/pasted quoted image path is detected."""
+        def __init__(self, path: str):
+            self.path = path
+            super().__init__()
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.show_line_numbers = False
         self.language = None
+        self._extracting_drops = False
 
     def on_mount(self) -> None:
         self.placeholder = "Type your message or @path/to/file (Ctrl+J for new line)"
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         """Called whenever the TextArea content changes."""
+        self._extract_dropped_images()
         text = self.text
         if "@" in text:
             self._check_at_mention(text)
@@ -76,6 +95,61 @@ class InputBox(TextArea):
             except Exception:
                 pass
         self._emit_text_changed()
+
+    def _workspace_root(self) -> str:
+        """Workspace root for resolving relative dropped paths."""
+        try:
+            workspace = getattr(self.app.state, 'workspace', os.getcwd()) if hasattr(self.app, 'state') else os.getcwd()
+        except Exception:
+            workspace = os.getcwd()
+        return os.path.abspath(workspace)
+
+    def _extract_dropped_images(self) -> None:
+        """Detect quoted image paths (drag-drop / paste) and convert to attaches.
+
+        Terminals insert a dropped file as quoted path text. For each quoted
+        token that resolves to an existing image file: strip it from the
+        input (right-to-left so offsets stay valid) and post AttachRequested.
+        Anything else is left untouched.
+        """
+        if self._extracting_drops:
+            return
+        text = self.text
+        matches = list(_QUOTED_PATH_RE.finditer(text))
+        if not matches:
+            return
+        workspace = self._workspace_root()
+        hits = []  # (start, end, resolved_path)
+        for match in matches:
+            raw = match.group(1)
+            if os.path.splitext(raw)[1].lower() not in IMAGE_EXTENSIONS:
+                continue
+            candidate = raw if os.path.isabs(raw) else os.path.join(workspace, raw)
+            if os.path.isfile(candidate):
+                hits.append((match.start(), match.end(), candidate))
+        if not hits:
+            return
+        self._extracting_drops = True
+        try:
+            for start, end, _path in reversed(hits):
+                try:
+                    self.delete(self._offset_to_location(text, start), self._offset_to_location(text, end))
+                except Exception:
+                    return
+                # Recompute against the mutated document for the next (earlier) hit.
+                text = self.text
+        finally:
+            self._extracting_drops = False
+        for _start, _end, path in hits:
+            self.post_message(self.AttachRequested(path))
+
+    @staticmethod
+    def _offset_to_location(text: str, offset: int) -> tuple:
+        """Convert an absolute string offset to a TextArea (row, col) location."""
+        offset = max(0, min(offset, len(text)))
+        row = text.count("\n", 0, offset)
+        line_start = text.rfind("\n", 0, offset) + 1
+        return (row, offset - line_start)
 
     def action_send_or_select(self) -> None:
         """Handle Enter key: select suggestion if visible, otherwise send message."""
