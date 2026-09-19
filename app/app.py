@@ -1187,7 +1187,15 @@ class MainApp(App):
                 conversation.write("Invalid chat data.")
                 self.set_status_with_input("Ready")
                 return
-        
+
+        # No-op when the requested chat is already the current one: avoids a
+        # redundant get_chat_parent_Id call and the "Changed to chat" block.
+        if self.agent is not None and chat_id == self.agent.session_id:
+            conversation.write("Already on this chat.")
+            self.set_status_with_input("Ready")
+            self.query_one("#input_box").focus()
+            return
+
         # Set status to Loading with timer while changing chat (like Thinking)
         if not self.timer_active:
             status_bar = self.query_one("#status")
