@@ -44,6 +44,53 @@ def _list_directory(dir_path: str, workspace: str) -> list[dict]:
         return []
 
 
+def _search_workspace_recursive(
+    workspace: str, query: str, exclude: set[str] | None = None, limit: int = 50
+) -> list[dict]:
+    """Recursively find files/dirs under workspace whose basename contains query.
+
+    Case-insensitive substring match so `@mod` finds `app/agent/module.py`.
+    Skips hidden entries (starting with '.') and `__pycache__`, mirroring
+    `_list_directory`. Returns at most `limit` dicts with 'name'/'is_dir',
+    sorted by relative path (case-insensitive). Entries in `exclude` are skipped
+    so direct prefix matches shown first are not duplicated.
+    """
+    excluded = exclude or set()
+    needle = (query or "").lower()
+    if not needle:
+        return []
+    hits: list[dict] = []
+    try:
+        for root, dirs, files in os.walk(workspace, topdown=True, followlinks=False):
+            # Prune noise dirs in-place so os.walk does not descend into them.
+            dirs[:] = [d for d in dirs if not d.startswith('.') and d != '__pycache__']
+            # Check dirs first so matching folders stay navigable.
+            for name in dirs:
+                if needle in name.lower():
+                    rel = os.path.relpath(os.path.join(root, name), workspace)
+                    if rel not in excluded:
+                        hits.append({'name': rel, 'is_dir': True})
+                        if len(hits) >= limit:
+                            break
+            if len(hits) >= limit:
+                break
+            for name in files:
+                if name.startswith('.'):
+                    continue
+                if needle in name.lower():
+                    rel = os.path.relpath(os.path.join(root, name), workspace)
+                    if rel not in excluded:
+                        hits.append({'name': rel, 'is_dir': False})
+                        if len(hits) >= limit:
+                            break
+            if len(hits) >= limit:
+                break
+    except (OSError, PermissionError):
+        return sorted(hits, key=lambda x: x['name'].lower())[:limit]
+    hits.sort(key=lambda x: x['name'].lower())
+    return hits[:limit]
+
+
 class InputBox(TextArea):
 
     BINDINGS = [
@@ -272,7 +319,9 @@ class InputBox(TextArea):
         of the workspace (current path). When a partial path ending with '/'
         is provided, lists the direct children of that subdirectory. When a
         partial path without trailing '/' is provided, lists siblings of the
-        partial's parent directory filtered by the partial's basename prefix.
+        partial's parent directory filtered by the partial's basename prefix,
+        followed by workspace-wide recursive substring matches so nested files
+        (e.g. `@module.py` -> `app/agent/module.py`) are also selectable.
         This enables directory-style browsing via successive selections.
         """
         suggestions = None
@@ -313,7 +362,9 @@ class InputBox(TextArea):
                 else:
                     entries = []
             else:
-                # Partial path with a basename prefix to filter by
+                # Partial path with a basename prefix to filter by. Direct
+                # prefix matches come first, then recursive substring matches
+                # from anywhere under the workspace (deduped).
                 parent_rel = os.path.dirname(partial)
                 prefix = os.path.basename(partial).lower()
                 parent_abs = os.path.join(workspace, parent_rel) if parent_rel else workspace
@@ -326,6 +377,11 @@ class InputBox(TextArea):
                     ]
                 else:
                     entries = []
+                if prefix:
+                    excluded = {e['name'] for e in entries}
+                    entries = entries + _search_workspace_recursive(
+                        workspace, prefix, exclude=excluded, limit=50
+                    )
 
             if entries:
                 suggestions.update_items(entries)
