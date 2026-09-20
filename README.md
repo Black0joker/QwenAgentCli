@@ -2,6 +2,8 @@
 
 QwenAgent is a terminal-based UI application for interacting with the Qwen AI chat API. Built with [Textual](https://github.com/Textualize/textual), it provides an autonomous software engineering agent interface directly in your terminal, supporting streaming responses, tool execution, chat management, permission controls, and dual operating modes.
 
+![QwenAgent Screenshot](images/Screenshot%202026-09-20%20221552.png)
+
 ## Features
 
 - **Terminal UI**: Rich terminal interface powered by Textual with custom widgets (header, footer, conversation view, input box, status bar, suggestions, tool permission dialog, gradient logo).
