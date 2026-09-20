@@ -24,6 +24,7 @@ import json
 import traceback
 from app.agent.logger import Logger
 from app.utils.markup import safe_escape as escape, render_model_markup
+from app.utils.mentions import build_augmented_prompt
 from rich.text import Text
 class MainApp(App):
     BINDINGS = [
@@ -335,8 +336,22 @@ class MainApp(App):
         if text.startswith("/"):
             self.handle_command(text, conversation, status)
         else:
+            # Expand `@file` mentions: read referenced workspace files and
+            # prepend their contents so the model sees them with the prompt.
+            prompt_to_send = text
+            try:
+                workspace = getattr(self.state, 'workspace', os.getcwd())
+                expanded = build_augmented_prompt(text, workspace)
+                if expanded["attached"]:
+                    prompt_to_send = expanded["prompt"]
+                    names = ", ".join(expanded["attached"])
+                    conversation.write(f"[dim]Attached {len(expanded['attached'])} file(s): {escape(names)}[/dim]")
+                for warning in expanded["warnings"]:
+                    conversation.write(f"[yellow]Warning: {escape(warning)}[/yellow]")
+            except Exception:
+                prompt_to_send = text
             # Start the agent with the user's prompt
-            self.start_agent(text)
+            self.start_agent(prompt_to_send)
 
     def on_input_box_suggestion_selected(self, event: InputBox.SuggestionSelected) -> None:
         input_box = self.query_one("#input_box")
