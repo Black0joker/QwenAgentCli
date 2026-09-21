@@ -31,7 +31,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Async Architecture**: Agent runs as asyncio tasks with threaded stream workers to keep the UI responsive. Network-bound operations (chat creation, chat switching, completion cancellation, history download, etc.) are offloaded to background threads to keep the UI responsive.
 - **Status Bar**: Live status indicator with animated spinner, elapsed-seconds timer, and a comma-formatted token counter (e.g., `· 179,882 tokens`).
 - **Rich Tool Feedback**: The conversation view shows per-tool execution indicators (✓/✗), file read ranges with truncation notes, and inline diff previews for `replace` edits (color-coded additions/removals).
-- **PyInstaller Bundling**: Build standalone executables. The system prompt files (`system_software_engineer.md`, `system_cyber_security.md`) must be placed in the same directory as the executable.
+- **PyInstaller Bundling**: Build standalone executables via `builder.py` (auto-installs deps, selects the right spec per OS, and builds with `--noconfirm --clean`). The system prompt files (`system_software_engineer.md`, `system_cyber_security.md`) must be placed in the same directory as the executable.
 
 ## Project Structure
 
@@ -41,7 +41,10 @@ QwenAgentCli/
 ├── README.md               # Project documentation
 ├── system_software_engineer.md  # System prompt: software engineer persona
 ├── system_cyber_security.md     # System prompt: cyber security persona
-├── QwenAgent.spec          # PyInstaller spec for building executable
+├── QwenAgent.spec          # PyInstaller spec for Windows builds
+├── QwenAgent_linux.spec    # PyInstaller spec for Linux builds
+├── builder.py              # Automated build script (installs deps + builds)
+├── requirements.txt        # Python dependencies
 ├── file.py                 # Scratch/development artifact (agent action log)
 ├── cert.pem                # SSL certificate (optional, e.g. Charles Proxy; gitignored)
 ├── images/                 # Image assets (app icon, screenshots)
@@ -110,7 +113,7 @@ QwenAgentCli/
 Install dependencies:
 
 ```bash
-pip install textual requests pygments
+pip install -r requirements.txt
 ```
 
 ## Getting Started
@@ -122,7 +125,7 @@ This section walks you through running QwenAgent from source, compiling it into 
 1. **Clone or download** the project.
 2. **Install dependencies:**
    ```bash
-   pip install textual requests pygments
+   pip install -r requirements.txt
    ```
 3. **Configure authentication** (optional for first launch — the app boots without tokens):
    - Create the `config/` directory if it doesn't exist.
@@ -133,23 +136,36 @@ This section walks you through running QwenAgent from source, compiling it into 
    ```
    The terminal UI will launch. Type a message or use slash commands (`/help` for a list) to interact with the agent.
 
-### Compiling with PyInstaller
+### Building the Executable (Recommended: `builder.py`)
 
-To build a standalone executable that doesn't require a Python installation:
+The easiest way to build a standalone executable is with the included `builder.py` script. It handles everything automatically:
 
-1. **Install PyInstaller:**
-   ```bash
-   pip install pyinstaller
-   ```
-2. **Build using the included spec file:**
-   ```bash
-   pyinstaller QwenAgent.spec
-   ```
-3. **Output:** The compiled executable is placed in the `dist/` directory:
-   - **Windows:** `dist/QwenAgent.exe`
-   - **Linux/macOS:** `dist/QwenAgent`
+```bash
+python builder.py
+```
 
-    > **Important:** `system_software_engineer.md` and `system_cyber_security.md` are **not** embedded in the executable. You **must** place them in the same directory as the executable for the agent to load the system prompt.
+The script will:
+1. Detect your OS and select the correct spec file (`QwenAgent.spec` for Windows, `QwenAgent_linux.spec` for Linux).
+2. Install all dependencies from `requirements.txt`.
+3. Install PyInstaller if it's not already present.
+4. Check for an existing build in `dist/` and ask before overwriting.
+5. Build the executable with `--noconfirm --clean`.
+
+**Output:** The compiled executable is placed in the `dist/` directory:
+- **Windows:** `dist/QwenAgent/QwenAgent.exe`
+- **Linux:** `dist/QwenAgent`
+
+> **Important:** `system_software_engineer.md` and `system_cyber_security.md` are **not** embedded in the executable. You **must** place them in the same directory as the executable for the agent to load the system prompt.
+
+#### Manual Build (Alternative)
+
+If you prefer to build manually:
+
+```bash
+pip install pyinstaller
+pyinstaller QwenAgent.spec --noconfirm --clean        # Windows
+pyinstaller QwenAgent_linux.spec --noconfirm --clean  # Linux
+```
 
 ### Post-Compilation: Where to Put the Files
 
@@ -335,11 +351,13 @@ Toggle with `Ctrl+Q` or `/permission`.
 
 ## Building
 
-A PyInstaller spec file (`QwenAgent.spec`) is included for building a standalone executable:
+Use the included `builder.py` script for a fully automated build:
 
 ```bash
-pyinstaller QwenAgent.spec
+python builder.py
 ```
+
+The script installs dependencies from `requirements.txt`, ensures PyInstaller is available, selects the correct `.spec` file for your OS (`QwenAgent.spec` on Windows, `QwenAgent_linux.spec` on Linux), prompts before overwriting an existing build, and runs PyInstaller with `--noconfirm --clean`.
 
 The resulting executable will be named `QwenAgent`. Config and logs are stored relative to the executable location when running as a bundle. **The system prompt files (`system_software_engineer.md`, `system_cyber_security.md`) must be placed in the same directory as the executable** — they are loaded from disk at runtime, not embedded in the binary.
 

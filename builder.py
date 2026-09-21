@@ -1,0 +1,331 @@
+"""QwenAgent Builder.
+
+Installs the project libraries, then builds the executable with PyInstaller
+using the correct .spec file for the current OS.
+
+All console styling uses ANSI escape codes (no external dependencies) so the
+builder works even before the project requirements are installed.
+"""
+
+import os
+import sys
+import platform
+import shutil
+import subprocess
+import importlib.util
+from pathlib import Path
+
+
+# ---------------------------------------------------------------------------
+# Styling helpers (ANSI escape codes)
+# ---------------------------------------------------------------------------
+
+class C:
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    DIM = "\033[2m"
+    RED = "\033[91m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    BLUE = "\033[94m"
+    MAGENTA = "\033[95m"
+    CYAN = "\033[96m"
+
+
+def setup_console():
+    """Prepare the console for colored / unicode output."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            kernel32.SetConsoleMode(kernel32.GetStdHandle(-11), 7)
+        except Exception:
+            os.system("")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+def banner():
+    line = "=" * 50
+    print(f"\n{C.CYAN}{C.BOLD}{line}{C.RESET}")
+    print(f"{C.CYAN}{C.BOLD}   ⚡  QwenAgent Builder{C.RESET}")
+    print(f"{C.CYAN}{C.BOLD}{line}{C.RESET}\n")
+
+
+def step(num, total, msg):
+    print(f"\n{C.MAGENTA}{C.BOLD}  [{num}/{total}]{C.RESET} {C.BOLD}{msg}{C.RESET}")
+    print(f"  {C.DIM}{'-' * 44}{C.RESET}")
+
+
+def info(msg):
+    print(f"  {C.BLUE}ℹ{C.RESET} {msg}")
+
+
+def success(msg):
+    print(f"  {C.GREEN}✔{C.RESET} {C.GREEN}{msg}{C.RESET}")
+
+
+def warn(msg):
+    print(f"  {C.YELLOW}⚠{C.RESET} {C.YELLOW}{msg}{C.RESET}")
+
+
+def error(msg):
+    print(f"  {C.RED}✖{C.RESET} {C.RED}{msg}{C.RESET}")
+
+
+def run_command(args):
+    """Run a command, streaming its output, and return its exit code."""
+    print(f"  {C.DIM}$ {' '.join(args)}{C.RESET}")
+    return subprocess.run(args).returncode
+
+
+# ---------------------------------------------------------------------------
+# Build steps
+# ---------------------------------------------------------------------------
+
+def select_spec():
+    """Return the correct .spec file for the current OS, or exit if unsupported."""
+    system = platform.system()
+    if system == "Windows":
+        return "QwenAgent.spec"
+    if system == "Linux":
+        return "QwenAgent_linux.spec"
+
+    error(f"Unsupported OS: {system}. Only Windows and Linux are supported.")
+    sys.exit(1)
+
+
+def install_requirements():
+    """Install the project libraries listed in requirements.txt."""
+    if not os.path.isfile("requirements.txt"):
+        error("requirements.txt not found. Cannot install libraries.")
+        sys.exit(1)
+
+    rc = run_command([sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
+    if rc != 0:
+        error("Failed to install requirements.")
+        sys.exit(rc)
+    success("Libraries installed successfully.")
+
+
+def ensure_pyinstaller():
+    """Ensure PyInstaller is available, installing it if missing."""
+    if importlib.util.find_spec("PyInstaller") is not None:
+        success("PyInstaller is already installed.")
+        return
+
+    warn("PyInstaller not found. Installing...")
+    rc = run_command([sys.executable, "-m", "pip", "install", "pyinstaller"])
+    if rc != 0:
+        error("Failed to install PyInstaller.")
+        sys.exit(rc)
+    success("PyInstaller installed.")
+
+
+def dist_has_build():
+    """Return True if the dist directory exists and contains any entry."""
+    if not os.path.isdir("dist"):
+        return False
+    try:
+        with os.scandir("dist") as entries:
+            return any(True for _ in entries)
+    except OSError:
+        return False
+
+
+def confirm_rebuild():
+    """Ask whether to rebuild over an existing build. Returns True for yes."""
+    prompt = f"{C.YELLOW}{C.BOLD}there is an executable . do you want to build again ? {C.RESET}"
+    answer = input(prompt).strip().lower()
+    return answer in ("y", "yes")
+
+
+def build(spec_file):
+    """Run PyInstaller with the selected spec file."""
+    if not os.path.isfile(spec_file):
+        error(f"Spec file not found: {spec_file}")
+        sys.exit(1)
+
+    rc = run_command([sys.executable, "-m", "PyInstaller", spec_file, "--noconfirm", "--clean"])
+    if rc != 0:
+        error(f"Build failed (exit code {rc}).")
+        sys.exit(rc)
+    success("PyInstaller finished.")
+
+
+def get_install_dir():
+    """Return the ~/.qwenagent install directory for the current OS user."""
+    return Path.home() / ".qwenagent"
+
+
+def deploy():
+    """Copy the executable, system prompts, and config folder into ~/.qwenagent."""
+    target_dir = get_install_dir()
+    is_windows = platform.system() == "Windows"
+    exe_name = "QwenAgent.exe" if is_windows else "QwenAgent"
+
+    info(f"Home directory: {C.BOLD}{Path.home()}{C.RESET}")
+    info(f"Install target: {C.BOLD}{target_dir}{C.RESET}")
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Copy the single-file executable from dist/
+    dist_item = Path("dist") / exe_name
+    if not dist_item.is_file():
+        error(f"No build output found at {dist_item}.")
+        sys.exit(1)
+
+    target_exe = target_dir / exe_name
+    shutil.copy2(dist_item, target_exe)
+
+    # On Linux, ensure the executable has execute permissions
+    if not is_windows:
+        os.chmod(target_exe, 0o755)
+        success("Set executable permissions (chmod +x).")
+
+    success("Executable copied.")
+
+    # 2. Copy system prompt files (must sit next to the executable)
+    for prompt_file in ("system_software_engineer.md", "system_cyber_security.md"):
+        src = Path(prompt_file)
+        if src.is_file():
+            shutil.copy2(src, target_dir / prompt_file)
+            success(f"Copied {prompt_file}.")
+        else:
+            warn(f"System prompt not found: {prompt_file} (skipped).")
+
+    # 3. Copy the config folder
+    config_src = Path("config")
+    config_dst = target_dir / "config"
+    if config_src.is_dir():
+        shutil.copytree(config_src, config_dst, dirs_exist_ok=True)
+        success("Copied config/ folder.")
+    else:
+        config_dst.mkdir(parents=True, exist_ok=True)
+        warn("No config/ folder found in project; created an empty config/ in target.")
+
+    success(f"Installed to {target_dir}")
+
+    # 4. Make the executable accessible from any directory (PATH integration)
+    add_to_path(target_dir, exe_name, is_windows)
+
+
+def add_to_path(install_dir, exe_name, is_windows):
+    """Make the QwenAgent executable available system-wide."""
+    if is_windows:
+        _add_to_windows_path(install_dir)
+    else:
+        _symlink_linux(install_dir, exe_name)
+
+
+def _add_to_windows_path(install_dir):
+    """Add the install directory to the user PATH on Windows via the registry."""
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Environment",
+            0,
+            winreg.KEY_READ | winreg.KEY_WRITE,
+        )
+        try:
+            current_path, _ = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            current_path = ""
+
+        install_str = str(install_dir)
+        # Check if already present
+        paths = [p.strip() for p in current_path.split(os.pathsep) if p.strip()]
+        if install_str in paths:
+            info("Install directory already in user PATH.")
+            winreg.CloseKey(key)
+            return
+
+        new_path = current_path.rstrip(os.pathsep) + os.pathsep + install_str
+        winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, new_path)
+        winreg.CloseKey(key)
+
+        # Broadcast WM_SETTINGCHANGE so new processes pick up the change
+        try:
+            import ctypes
+            HWND_BROADCAST = 0xFFFF
+            WM_SETTINGCHANGE = 0x001A
+            ctypes.windll.user32.SendMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment")
+        except Exception:
+            pass
+
+        success(f"Added {install_dir} to user PATH.")
+        info("Open a new terminal for the PATH change to take effect.")
+    except Exception as e:
+        warn(f"Could not update Windows PATH automatically: {e}")
+        info(f"Manually add {C.BOLD}{install_dir}{C.RESET} to your PATH environment variable.")
+
+
+def _symlink_linux(install_dir, exe_name):
+    """Create a symlink in ~/.local/bin so the binary is on PATH."""
+    link_dir = Path.home() / ".local" / "bin"
+    link_dir.mkdir(parents=True, exist_ok=True)
+
+    link_path = link_dir / exe_name
+    target_path = install_dir / exe_name
+
+    # Remove existing symlink if present
+    if link_path.is_symlink() or link_path.exists():
+        link_path.unlink()
+
+    os.symlink(target_path, link_path)
+    success(f"Symlinked: {link_path} -> {target_path}")
+
+    # Check if ~/.local/bin is in PATH
+    path_dirs = os.environ.get("PATH", "").split(os.pathsep)
+    if str(link_dir) not in path_dirs:
+        warn(f"{link_dir} is not in your PATH.")
+        shell_rc = "~/.bashrc"
+        if "zsh" in os.environ.get("SHELL", ""):
+            shell_rc = "~/.zshrc"
+        info(f"Add this line to {shell_rc}:")
+        info(f"  export PATH=\"$HOME/.local/bin:$PATH\"")
+    else:
+        info(f"{link_dir} is already in PATH.")
+
+
+def main():
+    setup_console()
+    banner()
+
+    step(1, 6, "Detecting operating system")
+    spec_file = select_spec()
+    info(f"OS: {C.BOLD}{platform.system()}{C.RESET}")
+    info(f"Spec file: {C.BOLD}{spec_file}{C.RESET}")
+
+    step(2, 6, "Installing project libraries")
+    install_requirements()
+
+    step(3, 6, "Checking PyInstaller")
+    ensure_pyinstaller()
+
+    step(4, 6, "Checking for an existing build")
+    if dist_has_build():
+        warn("An existing build was found in dist/.")
+        if not confirm_rebuild():
+            info("Build skipped. Goodbye!")
+            sys.exit(0)
+    else:
+        info("No existing build found. Proceeding.")
+
+    step(5, 6, f"Building with {spec_file}")
+    build(spec_file)
+
+    step(6, 6, "Installing to ~/.qwenagent")
+    deploy()
+
+    line = "=" * 50
+    print(f"\n{C.GREEN}{C.BOLD}{line}{C.RESET}")
+    print(f"{C.GREEN}{C.BOLD}   ✔  Build completed successfully!{C.RESET}")
+    print(f"{C.GREEN}{C.BOLD}{line}{C.RESET}\n")
+
+
+if __name__ == "__main__":
+    main()
