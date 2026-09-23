@@ -124,20 +124,45 @@ def ensure_pyinstaller():
     success("PyInstaller installed.")
 
 
+def get_exe_name(is_windows=None):
+    """Return the executable file name for the current (or given) OS."""
+    if is_windows is None:
+        is_windows = platform.system() == "Windows"
+    return "QwenAgent.exe" if is_windows else "QwenAgent"
+
+
+def resolve_dist_output(exe_name=None):
+    """Resolve the PyInstaller build output in dist/.
+
+    Returns (src_dir, src_exe, is_onedir):
+    - onedir: (Path("dist/QwenAgent"), Path("dist/QwenAgent/<exe>"), True)
+    - legacy onefile: (None, Path("dist/<exe>"), False)
+
+    When nothing exists, defaults to the onedir expectation so callers
+    can report the expected path in error messages.
+    """
+    if exe_name is None:
+        exe_name = get_exe_name()
+    bundle_dir = Path("dist") / "QwenAgent"
+    bundle_exe = bundle_dir / exe_name
+    if bundle_exe.is_file():
+        return (bundle_dir, bundle_exe, True)
+    legacy_file = Path("dist") / exe_name
+    if legacy_file.is_file():
+        return (None, legacy_file, False)
+    return (bundle_dir, bundle_exe, True)
+
+
 def dist_has_build():
-    """Return True if the dist directory exists and contains any entry."""
-    if not os.path.isdir("dist"):
-        return False
-    try:
-        with os.scandir("dist") as entries:
-            return any(True for _ in entries)
-    except OSError:
-        return False
+    """Return True if dist/ contains a usable build (onedir dir or onefile)."""
+    exe_name = get_exe_name()
+    _, src_exe, _ = resolve_dist_output(exe_name)
+    return src_exe.is_file()
 
 
 def confirm_rebuild():
     """Ask whether to rebuild over an existing build. Returns True for yes."""
-    prompt = f"{C.YELLOW}{C.BOLD}there is an executable . do you want to build again ? {C.RESET}"
+    prompt = f"{C.YELLOW}{C.BOLD}there is an existing build in dist/ . do you want to build again ? {C.RESET}"
     answer = input(prompt).strip().lower()
     return answer in ("y", "yes")
 
@@ -161,44 +186,82 @@ def get_install_dir():
 
 
 def deploy():
-    """Copy the executable, system prompts, and config folder into ~/.qwenagent."""
+    """Copy the onedir bundle (or legacy onefile), prompts, and config into ~/.qwenagent.
+
+    Onedir layout installs to ~/.qwenagent/QwenAgent/ so the exe, its
+    _internal/ directory, system prompts, and config/ all sit beside the
+    executable (which is what sys.executable.parent resolves to at runtime).
+    """
     target_dir = get_install_dir()
     is_windows = platform.system() == "Windows"
-    exe_name = "QwenAgent.exe" if is_windows else "QwenAgent"
+    exe_name = get_exe_name(is_windows)
 
     info(f"Home directory: {C.BOLD}{Path.home()}{C.RESET}")
     info(f"Install target: {C.BOLD}{target_dir}{C.RESET}")
 
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Copy the single-file executable from dist/
-    dist_item = Path("dist") / exe_name
-    if not dist_item.is_file():
-        error(f"No build output found at {dist_item}.")
+    src_dir, src_exe, is_onedir = resolve_dist_output(exe_name)
+    if not src_exe.is_file():
+        if is_onedir:
+            error(f"No build output found at {src_exe} (expected onedir bundle).")
+        else:
+            error(f"No build output found at {src_exe}.")
         sys.exit(1)
 
-    target_exe = target_dir / exe_name
-    shutil.copy2(dist_item, target_exe)
+    if is_onedir:
+        # 1. Copy the whole onedir bundle directory from dist/
+        app_dir = target_dir / "QwenAgent"
+        app_dir.mkdir(parents=True, exist_ok=True)
+        info(f"Bundle source: {C.BOLD}{src_dir}{C.RESET}")
+        info(f"Bundle target: {C.BOLD}{app_dir}{C.RESET}")
+        # Clear the previous _internal/ tree so orphaned PyInstaller files
+        # from older builds don't accumulate. User data (config/, *.md)
+        # is merged, never wiped.
+        internal_dir = app_dir / "_internal"
+        if internal_dir.exists():
+            shutil.rmtree(internal_dir, ignore_errors=True)
+        shutil.copytree(src_dir, app_dir, dirs_exist_ok=True)
+        target_exe = app_dir / exe_name
+        success(f"Bundle directory copied ({src_dir} -> {app_dir}).")
+
+        # Remove the stale legacy single-file install if present so the
+        # old binary can't be launched by mistake.
+        for stale_name in ("QwenAgent.exe", "QwenAgent"):
+            stale = target_dir / stale_name
+            if stale.is_file():
+                try:
+                    stale.unlink()
+                    info(f"Removed stale onefile install: {stale}")
+                except OSError as e:
+                    warn(f"Could not remove stale file {stale}: {e}")
+
+        bin_dir = app_dir
+    else:
+        # 1. Legacy onefile fallback (e.g. Linux spec still builds onefile)
+        warn("Onedir bundle not found; falling back to legacy onefile install.")
+        target_exe = target_dir / exe_name
+        shutil.copy2(src_exe, target_exe)
+        success("Executable copied.")
+        bin_dir = target_dir
 
     # On Linux, ensure the executable has execute permissions
     if not is_windows:
         os.chmod(target_exe, 0o755)
         success("Set executable permissions (chmod +x).")
 
-    success("Executable copied.")
-
     # 2. Copy system prompt files (must sit next to the executable)
     for prompt_file in ("system_software_engineer.md", "system_cyber_security.md"):
         src = Path(prompt_file)
         if src.is_file():
-            shutil.copy2(src, target_dir / prompt_file)
-            success(f"Copied {prompt_file}.")
+            shutil.copy2(src, bin_dir / prompt_file)
+            success(f"Copied {prompt_file} beside the exe.")
         else:
             warn(f"System prompt not found: {prompt_file} (skipped).")
 
-    # 3. Copy the config folder
+    # 3. Copy the config folder (beside the executable)
     config_src = Path("config")
-    config_dst = target_dir / "config"
+    config_dst = bin_dir / "config"
     if config_src.is_dir():
         shutil.copytree(config_src, config_dst, dirs_exist_ok=True)
         success("Copied config/ folder.")
@@ -206,14 +269,18 @@ def deploy():
         config_dst.mkdir(parents=True, exist_ok=True)
         warn("No config/ folder found in project; created an empty config/ in target.")
 
-    success(f"Installed to {target_dir}")
+    success(f"Installed to {bin_dir}")
 
     # 4. Make the executable accessible from any directory (PATH integration)
-    add_to_path(target_dir, exe_name, is_windows)
+    add_to_path(bin_dir, exe_name, is_windows)
 
 
 def add_to_path(install_dir, exe_name, is_windows):
-    """Make the QwenAgent executable available system-wide."""
+    """Make the QwenAgent executable available system-wide.
+
+    install_dir is the directory containing the exe (the onedir bundle
+    dir, or ~/.qwenagent for a legacy onefile install).
+    """
     if is_windows:
         _add_to_windows_path(install_dir)
     else:
