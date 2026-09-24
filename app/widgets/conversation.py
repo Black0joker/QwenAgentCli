@@ -4,6 +4,7 @@ from textual.containers import Container, Horizontal
 from rich.text import Text
 from rich.markup import render as rich_markup_render
 from rich.errors import MarkupError
+from textual.markup import MarkupError as TextualMarkupError
 from app.utils.markup import safe_escape, render_model_markup
 
 # Finished-answer styling (single source of truth — streaming, finalized,
@@ -164,18 +165,21 @@ class ConversationView(Container):
         """Update the streaming widget with accumulated text."""
         if widget is not None:
             try:
-                widget.update(f"[{FINISH_MARKER_STYLE}]\u2726[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(text)}[/{FINISH_BODY_STYLE}]")
-            except MarkupError:
-                # Fallback: render as plain escaped text without color tags
-                widget.update(f"\u2726 {self._safe_escape(text)}")
+                widget.update(f"[{FINISH_MARKER_STYLE}]✦[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(text)}[/{FINISH_BODY_STYLE}]")
+            except (MarkupError, TextualMarkupError):
+                # Fallback: render as plain escaped text without color tags.
+                # Both error classes are caught because Static(markup=True)
+                # parses with textual.markup, whose MarkupError is distinct
+                # from rich.errors.MarkupError.
+                widget.update(f"✦ {self._safe_escape(text)}")
 
     def write_stream_end(self, widget, text: str) -> None:
         """Finalize the streaming widget."""
         if widget is not None:
             try:
-                widget.update(f"[{FINISH_MARKER_STYLE}]\u2726[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(text)}[/{FINISH_BODY_STYLE}]")
-            except MarkupError:
-                widget.update(f"\u2726 {self._safe_escape(text)}")
+                widget.update(f"[{FINISH_MARKER_STYLE}]✦[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(text)}[/{FINISH_BODY_STYLE}]")
+            except (MarkupError, TextualMarkupError):
+                widget.update(f"✦ {self._safe_escape(text)}")
         self._scroll_to_end()
 
     def clear(self) -> None:

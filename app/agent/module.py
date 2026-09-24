@@ -40,6 +40,10 @@ _ACTIVE_FOREGROUND_PROCESS = None  # Tracks the currently running foreground sub
 # Plan mode is user-owned: toggled via the TAB key or the /plan command (set_plan_mode).
 # The model has no tool for it and must never change it by itself.
 PLAN_MODE_ENABLED = False
+# Marker opening the plan-mode reminder prepended to prompts at send time.
+# History replay detects this marker (not the full wording) so stored plan
+# turns can be displayed without the instruction wall.
+PLAN_MODE_MARKER = "[PLAN MODE ACTIVE]"
 _plan_mode_lock = threading.Lock()
 
 

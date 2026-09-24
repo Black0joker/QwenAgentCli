@@ -23,9 +23,176 @@ from app.agent.module import create_client, _BASE, kill_all_background_processes
 import json
 import traceback
 from app.agent.logger import Logger
+from app.agent.parser import parse_answer
 from app.utils.markup import safe_escape as escape, render_model_markup
 from app.utils.mentions import build_augmented_prompt
 from rich.text import Text
+
+
+def _extract_ordered_chat_messages(payload) -> list:
+    """Return the ordered message list from a get_chat_messages payload.
+
+    get_chat_messages wraps the chat dict as ``{"data": [<chat_dict>]}`` and
+    the chronological list lives at ``data[0].chat.messages``. Falls back to
+    the ``chat.history.messages`` dict (insertion order) when the list is
+    missing so older/damaged payloads still replay.
+    """
+    try:
+        if not isinstance(payload, dict):
+            return []
+        data = payload.get("data")
+        chat_dict = data[0] if isinstance(data, list) and data else None
+        if not isinstance(chat_dict, dict):
+            return []
+        chat = chat_dict.get("chat")
+        if not isinstance(chat, dict):
+            return []
+        messages = chat.get("messages")
+        if isinstance(messages, list):
+            return messages
+        history = chat.get("history")
+        if isinstance(history, dict):
+            hist_messages = history.get("messages")
+            if isinstance(hist_messages, dict):
+                return list(hist_messages.values())
+        return []
+    except Exception:
+        return []
+
+
+def _parse_stored_assistant_actions(answer_content: str) -> list:
+    """Parse one stored assistant ``answer`` content string into actions.
+
+    Reuses the live incremental parser so stored turns get the same
+    missing/duplicate-id handling and malformed-JSON repair as live turns.
+    """
+    try:
+        if not isinstance(answer_content, str) or not answer_content.strip():
+            return []
+        actions = []
+        for evt in parse_answer(iter([{"type": "answer_chunk", "value": answer_content}])):
+            if isinstance(evt, dict) and evt.get("type") == "action":
+                value = evt.get("value")
+                if isinstance(value, dict):
+                    actions.append(value)
+        return actions
+    except Exception as e:
+        Logger.warn(f"Failed to parse stored assistant answer: {e}")
+        return []
+
+
+# Suffix appended to the answers resubmit prompt (terminal Q&A pattern).
+ANSWERS_CONTINUE_SUFFIX = "Continue the previous task using these answers."
+
+
+def _strip_plan_artifacts(content) -> tuple:
+    """Remove plan-mode send-time artifacts from a stored user message.
+
+    Returns (clean_text, was_plan). The wrapper prepends ``PLAN_MODE_MARKER``
+    + instructions to the sent prompt and the server stores the full string,
+    so replay must cut through the first newline. Detection uses the marker
+    (imported from module.py) rather than the full wording.
+    """
+    try:
+        from app.agent.module import PLAN_MODE_MARKER as _MARKER
+    except Exception:
+        _MARKER = "[PLAN MODE ACTIVE]"
+    if not isinstance(content, str):
+        return "", False
+    text = content
+    was_plan = False
+    if text.startswith(_MARKER):
+        was_plan = True
+        nl = text.find("\n")
+        text = text[nl + 1:] if nl != -1 else ""
+        text = text.lstrip()
+    if "User answers:" in text and ANSWERS_CONTINUE_SUFFIX in text:
+        text = text.replace(ANSWERS_CONTINUE_SUFFIX, "").strip()
+    return text, was_plan
+
+
+def _summarize_tool_results(text: str):
+    """Return a one-line summary for a stored tool-result feedback turn.
+
+    Live these turns are fed back silently and never displayed; replay shows
+    ``Tool results: a, b, c`` instead of the raw JSON array. Returns None
+    when the text is not a tool-results array.
+    """
+    try:
+        if not isinstance(text, str):
+            return None
+        stripped = text.strip()
+        if not stripped.startswith("["):
+            return None
+        data = json.loads(stripped)
+        if not isinstance(data, list) or not data:
+            return None
+        if not any(isinstance(i, dict) and "tool" in i for i in data):
+            return None
+        names = [str(i.get("tool", "unknown")) for i in data if isinstance(i, dict)]
+        if not names:
+            return None
+        return "Tool results: " + ", ".join(names)
+    except Exception:
+        return None
+
+
+# Markers of the @-mention envelope built by mentions.build_augmented_prompt
+# ("Read files :\n\n<json>\n\nthe user prompt :\n\n<prompt>"). Kept as
+# literals here so replay keeps working even if the builder is refactored;
+# update both sides together if the format ever changes.
+_MENTION_FILES_HEADER = "Read files :"
+_MENTION_PROMPT_MARKER = "the user prompt :"
+
+
+def _parse_mention_envelope(text: str):
+    """Split a stored @-mention prompt into (files_array, user_prompt).
+
+    Returns None when the text is not such an envelope or the embedded
+    JSON is unusable (caller falls back to the one-line tool summary).
+    """
+    try:
+        if not isinstance(text, str):
+            return None
+        stripped = text.strip()
+        if not stripped.startswith(_MENTION_FILES_HEADER):
+            return None
+        marker = "\n\n" + _MENTION_PROMPT_MARKER + "\n\n"
+        idx = stripped.find(marker)
+        if idx == -1:
+            return None
+        raw_json = stripped[len(_MENTION_FILES_HEADER):idx].strip()
+        user_prompt = stripped[idx + len(marker):].strip()
+        data = json.loads(raw_json)
+        if not isinstance(data, list) or not data:
+            return None
+        if not any(isinstance(i, dict) and "tool" in i for i in data):
+            return None
+        return data, user_prompt
+    except Exception:
+        return None
+
+
+def _format_static_questions(questions: list) -> list:
+    """Format stored ask_questions args as read-only history lines.
+
+    History replay never reopens the interactive widget and never starts a
+    new run; this renders the questions + options as plain numbered lines.
+    """
+    lines = []
+    try:
+        for i, q in enumerate(questions or [], 1):
+            if not isinstance(q, dict):
+                continue
+            lines.append(f"{i}. {str(q.get('question', '')).strip()}")
+            opts = q.get("options", [])
+            if isinstance(opts, list):
+                for j, o in enumerate(opts):
+                    letter = chr(ord("a") + j) if j < 26 else str(j + 1)
+                    lines.append(f"   {letter}) {o}")
+    except Exception as e:
+        Logger.warn(f"Failed to format stored questions: {e}")
+    return lines
 class MainApp(App):
     BINDINGS = [
         Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
@@ -908,7 +1075,7 @@ class MainApp(App):
             conversation.write(f"> {ln}")
 
         # Continue with a fresh run carrying the answers (terminal tool pattern).
-        prompt = "\n".join(lines) + "\nContinue the previous task using these answers."
+        prompt = "\n".join(lines) + "\n" + ANSWERS_CONTINUE_SUFFIX
         self.start_agent(prompt)
         self.call_after_refresh(self._scroll_to_bottom)
 
@@ -1211,6 +1378,11 @@ class MainApp(App):
             self.query_one("#input_box").focus()
             return
 
+        if self.agent.running:
+            conversation.write("Agent is currently running. Please wait.")
+            self.set_status_with_input("Ready")
+            return
+
         # Set status to Loading with timer while changing chat (like Thinking)
         if not self.timer_active:
             status_bar = self.query_one("#status")
@@ -1225,11 +1397,24 @@ class MainApp(App):
     async def _change_chat_async(self, conversation, chat_id: str) -> None:
         """Async worker function to change chat."""
         try:
+            # Single fetch: get_chat_messages hits the same endpoint as
+            # get_chat_parent_Id and also carries currentId + full history.
+            payload = await asyncio.to_thread(self.agent.client.get_chat_messages, chat_id)
+            messages = _extract_ordered_chat_messages(payload)
+            parent_message_id = None
+            try:
+                data = payload.get("data") if isinstance(payload, dict) else None
+                if isinstance(data, list) and data and isinstance(data[0], dict):
+                    parent_message_id = data[0].get("currentId")
+            except Exception:
+                parent_message_id = None
+            if parent_message_id is None:
+                parent_message_id = await asyncio.to_thread(self.agent.client.get_chat_parent_Id, chat_id)
             self.agent.session_id = chat_id
-            parent_message_id = await asyncio.to_thread(self.agent.client.get_chat_parent_Id, chat_id)
             self.agent.parent_message_id = parent_message_id
-            
-            self._display_change_chat_result(conversation, chat_id, parent_message_id)
+            self.agent.previous_message_id = parent_message_id
+
+            self._display_change_chat_result(conversation, chat_id, parent_message_id, messages)
         except Exception as e:
             try:
                 from pathlib import Path as _Path
@@ -1242,14 +1427,168 @@ class MainApp(App):
                 print(f"Failed to write error log: {log_error}", file=sys.stderr)
             self._display_change_chat_error(conversation, str(e))
 
-    def _display_change_chat_result(self, conversation, chat_id: str, parent_message_id: str) -> None:
-        """Display change chat result in the UI thread."""
+    def _replay_mention_envelope(self, conversation, envelope, plan_tag: str) -> None:
+        """Replay a stored @-mention turn: prompt + Attached line + tool cards.
+
+        Mirrors the live submit (original prompt line, ``Attached N file(s)``
+        line) and renders each embedded tool result through the normal tool
+        card path with its real result data (so e.g. read_file shows its
+        line-count detail). Envelopes carry no ``arguments`` — derive the
+        header path from ``result.path`` when present.
+        """
+        files_array, user_prompt = envelope
+        if isinstance(user_prompt, str) and user_prompt.strip():
+            parts = user_prompt.split("\n")
+            conversation.write(f"> {plan_tag}{parts[0]}".rstrip())
+            for ln in parts[1:]:
+                conversation.write(f"> {ln}")
+        names = []
+        for item in files_array:
+            try:
+                path = item.get("result", {}).get("path") if isinstance(item, dict) else None
+            except Exception:
+                path = None
+            if path:
+                names.append(str(path))
+        if names:
+            conversation.write(f"[dim]Attached {len(names)} file(s): {escape(', '.join(names))}[/dim]")
+        for item in files_array:
+            try:
+                if not isinstance(item, dict):
+                    continue
+                tool = item.get("tool", "unknown")
+                result = item.get("result", {})
+                if not isinstance(result, dict):
+                    result = {}
+                status = item.get("status", "success")
+                args = {"path": result["path"]} if result.get("path") else {}
+                self._on_agent_tool_start({"tool": tool, "arguments": args})
+                self._on_agent_tool({
+                    "tool": tool,
+                    "arguments": args,
+                    "status": status,
+                    "result": result,
+                })
+            except Exception as item_err:
+                Logger.warn(f"Skipping embedded mention result on chat switch: {item_err}")
+
+    def _display_change_chat_result(self, conversation, chat_id: str, parent_message_id: str, messages=None) -> None:
+        """Display change chat result in the UI thread, replaying history.
+
+        User messages are written as-is; each assistant ``answer`` entry in
+        ``content_list`` is parsed with the live parser and replayed through
+        the same display path as live turns (tool cards + finished answer).
+        """
+        # Drop any transient live-turn state so replay starts clean.
+        self._streaming_widget = None
+        self._stream_buffer = ""
+        self._active_tool_widget = None
+        self.thinking_title = ""
+        conversation.clear()
         conversation.write(f"Changed to chat: {chat_id}")
-        if parent_message_id !=None:
+        if parent_message_id is not None:
             conversation.write(f"Parent message ID: {parent_message_id}")
+        for msg in (messages or []):
+            try:
+                if not isinstance(msg, dict):
+                    continue
+                role = msg.get("role")
+                if role == "user":
+                    content = msg.get("content", "")
+                    clean, was_plan = _strip_plan_artifacts(content)
+                    plan_tag = "[Plan] " if was_plan else ""
+                    if clean and "User answers:" in clean:
+                        # Mirror the live answers echo, minus send-time artifacts.
+                        ans_lines = clean.split("\n")
+                        conversation.write(f"> (answers) {plan_tag}{ans_lines[0]}".rstrip())
+                        for ln in ans_lines[1:]:
+                            if ln.strip():
+                                conversation.write(f"> {ln}")
+                    elif clean:
+                        envelope = _parse_mention_envelope(clean)
+                        if envelope is not None:
+                            self._replay_mention_envelope(conversation, envelope, plan_tag)
+                        else:
+                            summary = _summarize_tool_results(clean)
+                            if summary is not None:
+                                conversation.write(f"[dim]{escape(summary)}[/dim]")
+                            else:
+                                parts = clean.split("\n")
+                                conversation.write(f"> {plan_tag}{parts[0]}".rstrip())
+                                for ln in parts[1:]:
+                                    conversation.write(f"> {ln}")
+                    elif msg.get("files"):
+                        try:
+                            count = len(msg.get("files") or [])
+                        except Exception:
+                            count = 0
+                        conversation.write(f"[dim]Attached {count} file(s)[/dim]")
+                elif role == "assistant":
+                    content_list = msg.get("content_list")
+                    entries = content_list if isinstance(content_list, list) else []
+                    # Legacy fallback: assistant text stored directly.
+                    if not entries and isinstance(msg.get("content"), str) and msg.get("content").strip():
+                        conversation.write(
+                            f"[{FINISH_MARKER_STYLE}]\u2726[/{FINISH_MARKER_STYLE}] "
+                            f"[{FINISH_BODY_STYLE}]{render_model_markup(msg.get('content'))}[/{FINISH_BODY_STYLE}]"
+                        )
+                        continue
+                    for entry in entries:
+                        try:
+                            if not isinstance(entry, dict) or entry.get("phase") != "answer":
+                                continue
+                            raw = entry.get("content", "")
+                            if not isinstance(raw, str) or not raw.strip():
+                                continue
+                            for action in _parse_stored_assistant_actions(raw):
+                                tool = action.get("tool", "unknown")
+                                args = action.get("arguments", {})
+                                if not isinstance(args, dict):
+                                    args = {}
+                                if tool == "user_response":
+                                    desc = args.get("description", "")
+                                    if isinstance(desc, str) and desc:
+                                        conversation.write(
+                                            f"[{FINISH_MARKER_STYLE}]\u2726[/{FINISH_MARKER_STYLE}] "
+                                            f"[{FINISH_BODY_STYLE}]{render_model_markup(desc)}[/{FINISH_BODY_STYLE}]"
+                                        )
+                                elif tool == "ask_questions":
+                                    # History is read-only: render the questions as
+                                    # static lines (never reopen the widget).
+                                    qs = args.get("questions")
+                                    q_lines = _format_static_questions(qs if isinstance(qs, list) else [])
+                                    if q_lines:
+                                        conversation.write("[bold #bc8cff]Questions[/]")
+                                        for ln in q_lines:
+                                            conversation.write(ln)
+                                    else:
+                                        self._on_agent_tool_start({"tool": tool, "arguments": args})
+                                        self._on_agent_tool({
+                                            "tool": tool,
+                                            "arguments": args,
+                                            "status": "success",
+                                            "result": {},
+                                        })
+                                else:
+                                    self._on_agent_tool_start({"tool": tool, "arguments": args})
+                                    result_data = {}
+                                    if tool == "todos" and isinstance(args.get("todos"), list):
+                                        result_data = {"todos": args.get("todos")}
+                                    self._on_agent_tool({
+                                        "tool": tool,
+                                        "arguments": args,
+                                        "status": "success",
+                                        "result": result_data,
+                                    })
+                        except Exception as entry_err:
+                            Logger.warn(f"Skipping stored assistant entry on chat switch: {entry_err}")
+            except Exception as msg_err:
+                Logger.warn(f"Skipping stored message on chat switch: {msg_err}")
+                continue
         self._reset_loading_status()
         # Focus the input box after completion
         self.query_one("#input_box").focus()
+        self.call_after_refresh(self._scroll_to_bottom)
 
     def _display_change_chat_error(self, conversation, error_msg: str) -> None:
         """Display change chat error in the UI thread."""

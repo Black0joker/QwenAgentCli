@@ -24,8 +24,14 @@ def safe_escape(text: str) -> str:
 _STYLEABLE_NAMES = r"bold|dim|italic|green|yellow|cyan"
 _HEX = r"#[0-9a-fA-F]{6}"
 _STYLEABLE = rf"(?:{_STYLEABLE_NAMES}|{_HEX})"
-_OPENER_RE = re.compile(rf"(?<!\\)\\\[(bold(?:\s+{_STYLEABLE})?|dim|italic|{_STYLEABLE})\]")
-_CLOSER_RE = re.compile(rf"(?<!\\)\\\[/((?:bold(?:\s+{_STYLEABLE})?|dim|italic|{_STYLEABLE})?)\]")
+_TAG_NAME = rf"(?:bold(?:\s+{_STYLEABLE})?|dim|italic|{_STYLEABLE})"
+_OPENER_RE = re.compile(rf"{_TAG_NAME}")
+_CLOSER_RE = re.compile(rf"/(?:{_TAG_NAME})?")
+# An escaped tag candidate: one backslash (not itself escaped) + "[...]".
+# After safe_escape, intentional tags carry exactly one backslash while
+# model-typed literals carry three or more, so this also preserves the
+# old parity behavior for intentionally escaped brackets.
+_RESTORE_RE = re.compile(r"(?<!\\)\\(\[[^\[\]]*\])")
 
 
 def render_model_markup(text: str) -> str:
@@ -37,8 +43,39 @@ def render_model_markup(text: str) -> str:
     ``green``/``yellow``/``cyan``, ``bold <style>`` combos, hex colors, and
     their closers. The ``(?<!\\\\)`` guard keeps intentionally escaped
     brackets (``\\\\[`` in the source) literal.
+
+    Closer restoration is balance-aware: a bare ``[/]`` is restored only
+    while an opener is pending, and a named closer only on an exact match
+    with the innermost opener. Anything else (stray ``[/]``, closers for
+    non-allowlisted openers such as ``[red]x[/]``, literal ``[/...]`` inside
+    streamed file content) stays escaped and renders literally. The output
+    therefore always parses cleanly under both ``rich.markup`` and
+    ``textual.markup`` (which raise *different* ``MarkupError`` classes),
+    so it can be embedded in the outer finish-style wrapper safely.
     """
     escaped = safe_escape(text)
-    escaped = _OPENER_RE.sub(r"[\1]", escaped)
-    escaped = _CLOSER_RE.sub(r"[/\1]", escaped)
-    return escaped
+    out = []
+    stack = []
+    pos = 0
+    for match in _RESTORE_RE.finditer(escaped):
+        out.append(escaped[pos:match.start()])
+        tag = match.group(1)
+        name = tag[1:-1]
+        if name.startswith("/"):
+            if (
+                _CLOSER_RE.fullmatch(name)
+                and stack
+                and (name[1:] == "" or name[1:] == stack[-1])
+            ):
+                stack.pop()
+                out.append(tag)
+            else:
+                out.append("\\" + tag)
+        elif _OPENER_RE.fullmatch(name):
+            stack.append(name)
+            out.append(tag)
+        else:
+            out.append("\\" + tag)
+        pos = match.end()
+    out.append(escaped[pos:])
+    return "".join(out)
