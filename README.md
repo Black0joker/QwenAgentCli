@@ -308,6 +308,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/remove_chat <id\|number>` | Remove a specific chat by ID or index |
 | `/remove_chats` | Remove all chats (including the current one; a fresh chat starts on next message) |
 | `/init` | Analyze workspace and create/refresh QWEN.md project reference |
+| `/mcp` | List MCP servers and their tools; `/mcp reload\|start\|stop` manages them |
 | `/mode` | Toggle mode between normal and thinking |
 | `/plan` | Toggle plan mode (read-only research and planning) — same as TAB |
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
@@ -344,6 +345,34 @@ Tool limits:
 - `grep_search` returns at most 500 matches.
 - `read_file` results are capped at ~100 KB single-pass; when exceeded, content stops early with `truncated: true` (request the next range from `end_line+1`).
 - Tool results are sent back inline (no automatic file-upload trimming); keep queries narrow.
+
+### MCP Servers
+
+The agent can also use tools exposed by [Model Context Protocol](https://modelcontextprotocol.io) servers. Copy `config/mcp.example.json` to `config/mcp.json` (gitignored) and declare your servers:
+
+```json
+{
+  "servers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      "read_only_tools": ["read_file", "list_directory"]
+    },
+    "remote": {
+      "transport": "http",
+      "url": "https://example.com/mcp",
+      "headers": {"Authorization": "Bearer ..."}
+    }
+  }
+}
+```
+
+- **Transports**: `stdio` (any `command`; `npx`/`uvx` batch shims are resolved automatically on Windows), `http` (streamable HTTP), and `sse` (legacy). Set `transport` explicitly only when a `url` should not default to `http`.
+- **Namespacing**: tools appear as `mcp__<server>__<tool>` and are dispatched without touching the built-in workspace path jail — each server enforces its own scope, so keep filesystem roots pointed at your workspace.
+- **Prompt injection**: connected tools are advertised to the model each turn with their real argument schemas, so no discovery step is needed.
+- **Permissions**: MCP tools are never pre-allowed. Read-only mode runs only tools listed in `read_only_tools` or flagged `readOnlyHint` by the server; everything else prompts. "Allow for session" remembers the whole server.
+- **Logs**: server stderr is drained to `logs/mcp/<server>.log` (an undrained pipe would deadlock the server).
+- Manage at runtime with `/mcp` (status), `/mcp reload`, `/mcp stop`.
 
 ### Permission Modes
 

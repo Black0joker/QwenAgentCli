@@ -5,3 +5,4 @@ selenium
 textual
 rich
 pygments
+mcp>=1.30
