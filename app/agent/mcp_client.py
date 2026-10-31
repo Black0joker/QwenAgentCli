@@ -49,8 +49,9 @@ DEFAULT_CALL_TIMEOUT = 120.0
 DEFAULT_CONNECT_TIMEOUT = 30.0
 # Keep the injected catalog small: it is re-sent with every prompt.
 DEFAULT_CATALOG_CHAR_BUDGET = 6000
-# Mirrors the read_file cap so a chatty server cannot blow up a prompt.
-MAX_RESULT_CHARS = 100_000
+# MCP results are passed through untruncated. A text block that merely
+# restates structuredContent is dropped (see result_to_envelope); nothing else
+# is trimmed or pruned.
 
 # Windows batch shims (npx, uvx, ...) are not directly executable.
 _WINDOWS_SHIM_EXTENSIONS = (".cmd", ".bat", ".ps1")
@@ -254,33 +255,56 @@ def _flatten_content(content: Any) -> str:
     return "\n".join(chunk for chunk in chunks if chunk)
 
 
+def _is_redundant_copy(text: str, structured: Any) -> bool:
+    """True when ``text`` is just a serialisation of ``structured``.
+
+    MCP servers commonly return ``structuredContent`` *and* a text block that
+    is the same JSON in the server's own key order and whitespace. Comparing
+    the strings never matches (different separators and ordering), so the text
+    is parsed and compared structurally.
+    """
+    if not text or structured is None:
+        return False
+    candidate = text.strip()
+    if not candidate:
+        return False
+    try:
+        parsed = json.loads(candidate)
+    except (ValueError, TypeError):
+        return False
+    return parsed == structured
+
+
 def result_to_envelope(qualified_name: str, result: Any) -> Dict[str, Any]:
-    """Normalise an MCP ``CallToolResult`` into the built-in tool envelope."""
+    """Normalise an MCP ``CallToolResult`` into the built-in tool envelope.
+
+    The payload is passed through verbatim: no truncation, no field pruning.
+    The only transformation is dropping a text block that merely restates
+    ``structuredContent``, which would otherwise double the token cost.
+    """
     is_error = bool(getattr(result, "isError", False))
     payload: Dict[str, Any] = {}
 
     text = _flatten_content(getattr(result, "content", None))
     structured = getattr(result, "structuredContent", None)
+
     if structured is not None:
         payload["structured"] = structured
-    if text:
+        # Keep the text only when it carries information the structured copy
+        # does not (some servers put a human summary next to the JSON).
+        if text and not _is_redundant_copy(text, structured):
+            payload["content"] = text
+    elif text:
         payload["content"] = text
+
     if not payload:
         payload["content"] = ""
-
-    truncated = False
-    body = payload.get("content")
-    if isinstance(body, str) and len(body) > MAX_RESULT_CHARS:
-        payload["content"] = body[:MAX_RESULT_CHARS]
-        truncated = True
 
     envelope: Dict[str, Any] = {
         "status": "error" if is_error else "success",
         "tool": qualified_name,
         "result": payload,
     }
-    if truncated:
-        envelope["result"]["truncated"] = True
     if is_error:
         envelope["result"].setdefault("error_msg", payload.get("content") or "MCP server reported an error")
     return envelope

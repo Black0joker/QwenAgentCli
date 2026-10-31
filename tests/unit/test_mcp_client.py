@@ -153,18 +153,117 @@ def test_result_to_envelope_error_sets_error_msg():
     assert envelope["result"]["error_msg"] == "boom"
 
 
-def test_result_to_envelope_prefers_structured():
+def test_result_to_envelope_keeps_structured_verbatim():
     result = SimpleNamespace(content=[], structuredContent={"a": 1}, isError=False)
     envelope = mc.result_to_envelope("mcp__s__t", result)
     assert envelope["result"]["structured"] == {"a": 1}
 
 
-def test_result_to_envelope_truncates_large_text():
-    big = "x" * (mc.MAX_RESULT_CHARS + 50)
+def test_result_to_envelope_does_not_truncate_large_text():
+    """MCP results are passed through untruncated by design."""
+    big = "x" * 250_000
     result = SimpleNamespace(content=[_text_block(big)], isError=False)
     envelope = mc.result_to_envelope("mcp__s__t", result)
-    assert envelope["result"]["truncated"] is True
-    assert len(envelope["result"]["content"]) == mc.MAX_RESULT_CHARS
+    assert envelope["result"]["content"] == big
+    assert "truncated" not in envelope["result"]
+
+
+def test_result_to_envelope_does_not_truncate_large_structured():
+    big = {"blob": "y" * 250_000}
+    result = SimpleNamespace(content=[], structuredContent=big, isError=False)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert envelope["result"]["structured"] == big
+    assert "truncated" not in envelope["result"]
+
+
+# ---------------------------------------------------------------------------
+# Duplicate text/structured payloads (the Stitch case)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "dumps",
+    [
+        lambda s: json.dumps(s),
+        lambda s: json.dumps(s, ensure_ascii=False),
+        lambda s: json.dumps(s, indent=2),
+        lambda s: json.dumps(s, indent=2, ensure_ascii=False),
+    ],
+    ids=["compact", "compact-unicode", "indent2", "indent2-unicode"],
+)
+def test_result_to_envelope_drops_text_duplicate_of_structured(dumps):
+    """Servers echo structuredContent as a text block; shipping both doubles size."""
+    structured = {"projects": [{"name": "projects/1", "title": "Dashboard"}]}
+    result = SimpleNamespace(
+        content=[_text_block(dumps(structured))],
+        structuredContent=structured,
+        isError=False,
+    )
+    envelope = mc.result_to_envelope("mcp__stitch__list_projects", result)
+    assert envelope["result"]["structured"] == structured
+    assert "content" not in envelope["result"]
+
+
+def test_result_to_envelope_drops_reordered_duplicate():
+    """The real Stitch case: same data, different key order and separators."""
+    structured = {"projects": [{"name": "projects/1", "title": "Dash"}]}
+    reordered = '{"projects":[{"title":"Dash","name":"projects/1"}]}'
+    result = SimpleNamespace(
+        content=[_text_block(reordered)],
+        structuredContent=structured,
+        isError=False,
+    )
+    envelope = mc.result_to_envelope("mcp__stitch__list_projects", result)
+    assert "content" not in envelope["result"]
+    assert envelope["result"]["structured"] == structured
+
+
+def test_redundant_copy_ignores_non_json_text():
+    assert mc._is_redundant_copy("not json at all", {"a": 1}) is False
+    assert mc._is_redundant_copy("", {"a": 1}) is False
+    assert mc._is_redundant_copy('{"a": 1}', None) is False
+
+
+def test_duplicate_dropping_halves_the_payload():
+    structured = {"projects": [{"designMd": "d" * 5000} for _ in range(8)]}
+    duplicated = SimpleNamespace(
+        content=[_text_block(json.dumps(structured))],
+        structuredContent=structured,
+        isError=False,
+    )
+    deduped = mc.result_to_envelope("mcp__s__t", duplicated)
+    both = {"structured": structured, "content": json.dumps(structured)}
+    assert len(json.dumps([deduped])) < len(json.dumps([both])) * 0.6
+
+
+def test_result_to_envelope_keeps_informative_text_beside_structured():
+    """A human-readable summary next to JSON is NOT a duplicate; keep it."""
+    structured = {"count": 2}
+    result = SimpleNamespace(
+        content=[_text_block("Found 2 projects")],
+        structuredContent=structured,
+        isError=False,
+    )
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert envelope["result"]["structured"] == {"count": 2}
+    assert envelope["result"]["content"] == "Found 2 projects"
+
+
+def test_result_to_envelope_keeps_multiple_text_blocks_beside_structured():
+    structured = {"count": 1}
+    result = SimpleNamespace(
+        content=[_text_block("line one"), _text_block("line two")],
+        structuredContent=structured,
+        isError=False,
+    )
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert envelope["result"]["content"] == "line one\nline two"
+
+
+def test_result_to_envelope_text_only_unaffected():
+    result = SimpleNamespace(content=[_text_block("plain")], isError=False)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert envelope["result"]["content"] == "plain"
+    assert "structured" not in envelope["result"]
 
 
 def test_result_to_envelope_renders_images_and_resources():
