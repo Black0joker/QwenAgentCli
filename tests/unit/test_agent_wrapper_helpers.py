@@ -275,48 +275,6 @@ async def test_wait_for_tool_permission_timeout(monkeypatch):
 # MCP prompt injection + permission gate
 # ---------------------------------------------------------------------------
 
-def test_mcp_catalog_not_injected_when_stopped(monkeypatch):
-    wrapper, _ = make_wrapper()
-
-    class Dead:
-        started = False
-
-        def catalog(self):  # pragma: no cover - must not be called
-            raise AssertionError("catalog must not be consulted")
-
-    monkeypatch.setattr(aw, "get_mcp_manager", lambda: Dead())
-    assert wrapper._inject_mcp_catalog("hello") == "hello"
-
-
-def test_mcp_catalog_is_prepended(monkeypatch):
-    wrapper, _ = make_wrapper()
-
-    class Live:
-        started = True
-
-        def catalog(self):
-            return "- mcp__fs__read {path: string} - read a file [read-only]"
-
-    monkeypatch.setattr(aw, "get_mcp_manager", lambda: Live())
-    injected = wrapper._inject_mcp_catalog("hello")
-    assert injected.endswith("hello")
-    assert "[MCP TOOLS]" in injected
-    assert "mcp__fs__read" in injected
-
-
-def test_mcp_catalog_failure_returns_prompt(monkeypatch):
-    wrapper, _ = make_wrapper()
-
-    class Boom:
-        started = True
-
-        def catalog(self):
-            raise RuntimeError("nope")
-
-    monkeypatch.setattr(aw, "get_mcp_manager", lambda: Boom())
-    assert wrapper._inject_mcp_catalog("hello") == "hello"
-
-
 def test_requires_permission_builtin_and_mcp(monkeypatch):
     wrapper, _ = make_wrapper()
 

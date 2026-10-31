@@ -11,6 +11,7 @@ from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenCl
 from app.agent.logger import Logger
 from app.agent.parser import stream_events
 from app.agent.mcp_client import is_mcp_tool, get_mcp_manager
+from app.agent.module import compose_system_prompt, mcp_prompt_signature
 
 # ---------------------------------------------------------------------------
 # Todos tool (wrapper-managed sequential task list)
@@ -146,6 +147,11 @@ class AgentWrapper:
         # Remembered /update_system_prompt choice ("1"/"2"/names). Reused on
         # token rotation so the new account keeps the user's selected persona.
         self.system_prompt_choice = DEFAULT_SYSTEM_PROMPT_CHOICE
+        # Fingerprint of the MCP tool set baked into the applied system prompt.
+        # Empty means "no MCP tools"; used to skip redundant uploads.
+        self.system_prompt_mcp_signature = ""
+        # Set when the tool set changes mid-run; applied after the loop ends.
+        self._pending_system_prompt_refresh = False
         self.callbacks = {}
         self.pending_response = None
         self.response_event = asyncio.Event()
@@ -175,31 +181,6 @@ class AgentWrapper:
     def _add_allowed_tool(self, tool: str):
         """Adder for allowed_tools_session."""
         self.allowed_tools_session.add(tool)
-
-    def _inject_mcp_catalog(self, prompt: str) -> str:
-        """Prepend the live MCP tool catalogue to an outgoing prompt.
-
-        Returns the prompt unchanged when no MCP server is running or the
-        catalog is empty, so the built-in-only path costs nothing.
-        """
-        try:
-            manager = get_mcp_manager()
-            if not manager.started:
-                return prompt
-            catalog = manager.catalog()
-        except Exception as exc:  # noqa: BLE001 - MCP must never break a turn
-            Logger.warn(f"Could not build MCP tool catalog: {exc}")
-            return prompt
-        if not catalog:
-            return prompt
-        header = (
-            "[MCP TOOLS] These tools come from connected MCP servers and are "
-            "callable exactly like built-in tools, using the full "
-            "mcp__<server>__<tool> name. Arguments follow the schema shown; "
-            "omitted optional args are marked with '?'. [read-only] tools never "
-            "modify state.\n"
-        )
-        return f"{header}{catalog}\n\n{prompt}"
 
     def _mcp_tool_needs_permission(self, tool: str) -> bool:
         """True when read-only mode must prompt for this MCP tool.
@@ -272,6 +253,56 @@ class AgentWrapper:
         except (FileNotFoundError, OSError):
             pass
         return self.system_prompt_choice
+
+    def _compose_system_prompt(self, choice=None) -> str:
+        """Base persona + live MCP section, through the shared composer."""
+        return compose_system_prompt(choice or self.system_prompt_choice)
+
+    def refresh_system_prompt(self) -> dict:
+        """Re-apply the system prompt when the MCP tool set changed.
+
+        The prompt is the single source of truth for MCP tools, so this is the
+        only place that pushes it. Skips the network call when the tool set is
+        unchanged. If a run is in flight the refresh is deferred until the loop
+        ends, so the catalog the model is using never changes mid-run.
+        """
+        signature = mcp_prompt_signature()
+        if signature == self.system_prompt_mcp_signature:
+            return {"applied": False, "reason": "unchanged", "signature": signature}
+
+        if self.running:
+            self._pending_system_prompt_refresh = True
+            Logger.info("MCP tool set changed; system prompt refresh deferred until the run ends")
+            return {"applied": False, "reason": "deferred", "signature": signature}
+
+        return self._apply_system_prompt(signature)
+
+    def _apply_system_prompt(self, signature: Optional[str] = None) -> dict:
+        """Upload the composed prompt to the account and record the signature."""
+        if signature is None:
+            signature = mcp_prompt_signature()
+        try:
+            instruction = self._compose_system_prompt()
+            self.client.update_system_prompt(instruction)
+            self.client.update_settings()
+        except Exception as exc:  # noqa: BLE001 - never break a run over this
+            Logger.error(f"Failed to refresh the system prompt: {exc}")
+            return {"applied": False, "reason": "error", "error": str(exc), "signature": signature}
+
+        self.system_prompt = instruction
+        self.system_prompt_mcp_signature = signature
+        Logger.success(
+            "System prompt refreshed "
+            f"(MCP tools signature={signature or 'none'}, {len(instruction)} chars)"
+        )
+        return {"applied": True, "reason": "updated", "signature": signature}
+
+    def flush_pending_system_prompt_refresh(self) -> dict:
+        """Apply a deferred refresh once the run has finished. No-op otherwise."""
+        if not self._pending_system_prompt_refresh:
+            return {"applied": False, "reason": "nothing pending"}
+        self._pending_system_prompt_refresh = False
+        return self._apply_system_prompt()
     
     @property
     def running(self):
@@ -295,13 +326,17 @@ class AgentWrapper:
                 # a manual /update_system_prompt call.
                 try:
                     self.set_system_prompt_choice("1")
-                    instruction = self.system_prompt
-                    if not instruction:
-                        instruction = load_system_prompt_by_choice("1")
-                        self.system_prompt = instruction
+                    # Compose once: base persona + the live MCP catalog, so the
+                    # tool list lives in the prompt instead of every message.
+                    instruction = self._compose_system_prompt("1")
                     self.client.update_system_prompt(instruction)
                     self.client.update_settings()
-                    Logger.success("System prompt applied (system_software_engineer.md)")
+                    self.system_prompt = instruction
+                    self.system_prompt_mcp_signature = mcp_prompt_signature()
+                    Logger.success(
+                        "System prompt applied (system_software_engineer.md"
+                        f", MCP signature={self.system_prompt_mcp_signature or 'none'})"
+                    )
                 except (FileNotFoundError, OSError) as e:
                     Logger.warn(f"System prompt file not found, skipping apply: {e}")
                 except Exception as e:
@@ -410,6 +445,12 @@ class AgentWrapper:
             self._call_callback('on_error', str(e))
         finally:
             self.running = False
+            # Apply a system-prompt refresh that was deferred while the loop
+            # was running (e.g. /mcp reload issued mid-run).
+            try:
+                self.flush_pending_system_prompt_refresh()
+            except Exception as flush_err:  # noqa: BLE001
+                Logger.error(f"Deferred system prompt refresh failed: {flush_err}")
             self._call_callback('on_status', 'finished')
     
     async def _run_agent_loop(self, initial_prompt: str):
@@ -458,11 +499,9 @@ class AgentWrapper:
                     self.pending_files.clear()
                     Logger.info(f"Sending {len(files_to_send)} attached file(s) with prompt")
 
-                # Advertise live MCP tools with their real argument schemas.
-                # Prepended to every turn because the model only sees the
-                # static system prompt otherwise.
-                prompt_to_send = self._inject_mcp_catalog(prompt_to_send)
-
+                # MCP tools are advertised through the system prompt (see
+                # compose_system_prompt), not per turn: the catalog is uploaded
+                # once and refreshed only when the tool set changes.
                 response = await asyncio.to_thread(
                     self.client.send_prompt,
                     prompt_to_send,
@@ -924,14 +963,16 @@ class AgentWrapper:
                 try:
                     self._call_callback('on_status', 'Uploading the system prompt.')
                     instruction = await asyncio.to_thread(
-                        load_system_prompt_by_choice, self.system_prompt_choice
+                        self._compose_system_prompt, self.system_prompt_choice
                     )
                     await asyncio.to_thread(self.client.update_system_prompt, instruction)
                     await asyncio.to_thread(self.client.update_settings)
                     self.system_prompt = instruction
+                    self.system_prompt_mcp_signature = mcp_prompt_signature()
                     Logger.info(
                         "System prompt updated on new account after token removal "
-                        f"(choice={self.system_prompt_choice})."
+                        f"(choice={self.system_prompt_choice}, "
+                        f"MCP signature={self.system_prompt_mcp_signature or 'none'})."
                     )
                 except Exception as prompt_err:
                     Logger.warn(f"Failed to update system prompt on new account: {prompt_err}")

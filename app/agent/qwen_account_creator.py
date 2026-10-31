@@ -36,11 +36,12 @@ import requests
 from app.agent.module import _BASE
 # Import client helpers for post-creation setup (shared prompt resolution).
 try:
-    from app.agent.module import QwenClient, create_client, get_system_prompt_path
+    from app.agent.module import QwenClient, create_client, get_system_prompt_path, compose_system_prompt
 except ImportError:
     QwenClient = None
     create_client = None
     get_system_prompt_path = None
+    compose_system_prompt = None
 
 # =============================================================================
 # Logging configuration
@@ -888,7 +889,12 @@ class QwenAccountCreator:
                     else:
                         system_prompt_path = Path(_BASE) / "system_software_engineer.md"
                     if system_prompt_path.exists():
-                        system_prompt = system_prompt_path.read_text(encoding="utf-8")
+                        # Compose so a fresh account also gets the live MCP
+                        # section, matching what the main client uploads.
+                        if compose_system_prompt is not None:
+                            system_prompt = compose_system_prompt(system_prompt_choice)
+                        else:
+                            system_prompt = system_prompt_path.read_text(encoding="utf-8")
                         logger.info("  Updating system prompt (%d chars, choice=%s)...",
                                     len(system_prompt), system_prompt_choice)
                         prompt_resp = client.update_system_prompt(system_prompt)

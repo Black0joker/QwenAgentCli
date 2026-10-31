@@ -369,7 +369,7 @@ The agent can also use tools exposed by [Model Context Protocol](https://modelco
 
 - **Transports**: `stdio` (any `command`; `npx`/`uvx` batch shims are resolved automatically on Windows), `http` (streamable HTTP), and `sse` (legacy). Set `transport` explicitly only when a `url` should not default to `http`.
 - **Namespacing**: tools appear as `mcp__<server>__<tool>` and are dispatched without touching the built-in workspace path jail — each server enforces its own scope, so keep filesystem roots pointed at your workspace.
-- **Prompt injection**: connected tools are advertised to the model each turn with their real argument schemas, so no discovery step is needed.
+- **Prompt injection**: connected tools are baked into the **system prompt** (`compose_system_prompt`), not sent with every message. The prompt is re-uploaded only when the tool set actually changes, and a change requested mid-run is deferred until the run finishes so the catalog never shifts under the model.
 - **Permissions**: MCP tools are never pre-allowed. Read-only mode runs only tools listed in `read_only_tools` or flagged `readOnlyHint` by the server; everything else prompts. "Allow for session" remembers the whole server.
 - **Logs**: server stderr is drained to `logs/mcp/<server>.log` (an undrained pipe would deadlock the server).
 - Manage at runtime with `/mcp` (status), `/mcp reload`, `/mcp stop`.

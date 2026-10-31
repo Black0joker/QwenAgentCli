@@ -20,7 +20,7 @@ from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
 from app.agent.configData import save_cookies, get_token_count, add_token
 from app.agent.qwen_account_creator import QwenAccountCreator
-from app.agent.module import create_client, _BASE, kill_all_background_processes, kill_active_foreground_process, SYSTEM_PROMPT_FILES as _MODULE_PROMPT_FILES, get_system_prompt_path, set_plan_mode, is_plan_mode
+from app.agent.module import create_client, _BASE, kill_all_background_processes, kill_active_foreground_process, SYSTEM_PROMPT_FILES as _MODULE_PROMPT_FILES, get_system_prompt_path, set_plan_mode, is_plan_mode, compose_system_prompt, mcp_prompt_signature
 import json
 import traceback
 from app.agent.logger import Logger
@@ -194,6 +194,16 @@ def _format_static_questions(questions: list) -> list:
     except Exception as e:
         Logger.warn(f"Failed to format stored questions: {e}")
     return lines
+def _mcp_tool_names() -> list:
+    """Names of the currently exposed MCP tools (empty when none are running)."""
+    try:
+        from app.agent.mcp_client import get_mcp_manager
+        manager = get_mcp_manager()
+        return sorted(manager.list_tools()) if manager.started else []
+    except Exception:  # noqa: BLE001
+        return []
+
+
 class MainApp(App):
     BINDINGS = [
         Binding("ctrl+q", "toggle_permission", "Toggle Permission", show=True),
@@ -407,9 +417,13 @@ class MainApp(App):
 
     async def _initialize_agent_async(self, conversation) -> None:
         """Async worker function to initialize agent."""
-        # MCP servers start alongside the agent: both are slow, independent,
-        # and neither may block the Textual loop.
-        asyncio.create_task(self._initialize_mcp_async(conversation))
+        # MCP servers must be connected BEFORE the agent applies its system
+        # prompt, otherwise the prompt is uploaded without the tool catalog
+        # and would stay stale until a manual /mcp reload.
+        try:
+            await self._initialize_mcp_async(conversation)
+        except Exception as exc:  # noqa: BLE001 - MCP must never block startup
+            conversation.write(f"[yellow]MCP init skipped: {exc}[/yellow]")
         try:
             success = await asyncio.to_thread(self.agent.initialize)
             if success:
@@ -2037,8 +2051,9 @@ class MainApp(App):
             # Resolve through the shared helper so manual + auto paths agree.
             system_prompt_path = get_system_prompt_path(prompt_choice)
             prompt_filename = system_prompt_path.name
-            with open(system_prompt_path, 'r', encoding='utf-8') as f:
-                instruction = f.read()
+            # Compose rather than read the file raw, otherwise this would wipe
+            # the MCP section from the account's system prompt.
+            instruction = compose_system_prompt(prompt_choice)
 
             # Call the API to update system prompt
             result = await asyncio.to_thread(
@@ -2056,6 +2071,8 @@ class MainApp(App):
                     else:
                         self.agent.system_prompt_choice = prompt_choice
                     self.agent.system_prompt = instruction
+                    # Record the signature so the next /mcp does not re-upload.
+                    self.agent.system_prompt_mcp_signature = mcp_prompt_signature()
             except Exception:
                 pass
             self._display_update_system_prompt_result(conversation, result, prompt_filename)
@@ -2588,6 +2605,38 @@ class MainApp(App):
         conversation.write("[bold cyan]Analyzing workspace to build QWEN.md...[/bold cyan]")
         self.start_agent(self.INIT_BOOTSTRAP_PROMPT)
 
+    def _report_mcp_prompt_sync(self, conversation) -> None:
+        """Push the composed system prompt after an MCP change and report it.
+
+        Runs the upload off the UI loop. When a run is in flight the wrapper
+        defers it, so the message tells the user it will apply afterwards.
+        """
+        agent = self.agent
+        if agent is None or agent.client is None:
+            return
+        try:
+            outcome = agent.refresh_system_prompt()
+        except Exception as exc:  # noqa: BLE001
+            conversation.write(f"[yellow]Could not update the system prompt: {escape(str(exc))}[/]")
+            return
+
+        reason = outcome.get("reason")
+        if reason == "updated":
+            tools = len(_mcp_tool_names())
+            conversation.write(
+                f"[green]System prompt updated[/] [dim]({tools} MCP tool(s) baked in)[/]"
+            )
+        elif reason == "deferred":
+            conversation.write(
+                "[yellow]System prompt update queued[/] [dim](applies when the current run finishes)[/]"
+            )
+        elif reason == "unchanged":
+            conversation.write("[dim]System prompt already up to date.[/dim]")
+        elif reason == "error":
+            conversation.write(
+                f"[yellow]System prompt update failed: {escape(str(outcome.get('error')))}[/]"
+            )
+
     def handle_mcp_command(self, conversation, args=None) -> None:
         """Handle /mcp: show status, or reload/start/stop the servers.
 
@@ -2639,6 +2688,7 @@ class MainApp(App):
                 stop_mcp()
                 manager = start_mcp()
                 _render(manager)
+                self._report_mcp_prompt_sync(conversation)
             except Exception as exc:  # noqa: BLE001
                 conversation.write(f"[red]MCP start failed: {escape(str(exc))}[/]")
             finally:
@@ -2649,6 +2699,7 @@ class MainApp(App):
         if action == "stop":
             stop_mcp()
             conversation.write("[yellow]MCP servers stopped.[/yellow]")
+            self._report_mcp_prompt_sync(conversation)
             self.set_status_with_input("Ready")
             return
 
