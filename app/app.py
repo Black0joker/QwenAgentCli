@@ -1,5 +1,6 @@
 import os
 import asyncio
+import time
 from pathlib import Path
 from textual.app import App, ComposeResult
 from textual.containers import Container, VerticalScroll
@@ -685,11 +686,12 @@ class MainApp(App):
             self.set_status_with_input("Ready")
         elif cmd == "change_token":
             if len(parts) < 2:
-                conversation.write("Usage: /change_token <token>")
+                conversation.write("Usage: /change_token <access_token> [refresh_token]")
                 self.set_status_with_input("Ready")
             else:
                 token = parts[1]
-                self.handle_change_token_command(conversation, token)
+                refresh = parts[2] if len(parts) > 2 else None
+                self.handle_change_token_command(conversation, token, refresh)
         elif cmd == "me":
             self.handle_me_command(conversation)
         elif cmd == "update_system_prompt":
@@ -740,20 +742,26 @@ class MainApp(App):
             self.handle_clear_attachments_command(conversation)
             self.set_status_with_input("Ready")
         elif cmd == "tokens":
-            count = get_token_count()
-            conversation.write(f"Available tokens: {count}")
-            self.set_status_with_input("Ready")
+            self.handle_tokens_command(conversation)
         elif cmd == "add_token":
             if len(parts) < 2:
-                conversation.write("Usage: /add_token <token>")
+                conversation.write("Usage: /add_token <access_token> [refresh_token]")
             else:
                 token = parts[1]
-                if add_token(token):
+                refresh = parts[2] if len(parts) > 2 else None
+                if add_token(token, refresh):
                     count = get_token_count()
                     conversation.write(f"Token added successfully. Total tokens: {count}")
+                    if not refresh:
+                        conversation.write(
+                            "[yellow]No refresh token given — this token cannot be "
+                            "renewed once it expires.[/yellow]"
+                        )
                 else:
                     conversation.write("[red]Failed to save token.[/red]")
             self.set_status_with_input("Ready")
+        elif cmd == "refresh_token":
+            self.handle_refresh_token_command(conversation)
         elif cmd == "register_account":
             self.handle_register_account_command(conversation)
         elif cmd == "init":
@@ -1826,19 +1834,28 @@ class MainApp(App):
         self._reset_loading_status()
         self.query_one("#input_box").focus()
 
-    def handle_change_token_command(self, conversation, token: str) -> None:
+    def handle_change_token_command(self, conversation, token: str, refresh_token: str = None) -> None:
         """Handle the /change_token command to update token in cookies and recreate client.
 
         The new cookie format uses a 'tokens' list (for multi-token rotation) instead of a
         single 'token' field.  This handler sets the provided token as the sole active
         token while preserving all other cookie fields (e.g. qwen-theme).
+
+        ``/change_token <access> [refresh]`` — the optional refresh token is stored in the
+        parallel 'refresh_tokens' list so the access token can be renewed later.
         """
         try:
             # Preserve existing cookie fields (qwen-theme, etc.) but switch to tokens list
             from app.agent.configData import load_cookies
             existing = load_cookies()
-            cookies = {k: v for k, v in existing.items() if k not in ('token', 'tokens')}
+            cookies = {
+                k: v
+                for k, v in existing.items()
+                if k not in ('token', 'tokens', 'refresh_token', 'refresh_tokens')
+            }
             cookies['tokens'] = [token]
+            if refresh_token:
+                cookies['refresh_tokens'] = [refresh_token]
 
             # Save cookies to JSON file
             if save_cookies(cookies):
@@ -1861,6 +1878,95 @@ class MainApp(App):
         except Exception as e:
             conversation.write(f"Error changing token: {e}")
             self.set_status_with_input("Ready")
+
+    def handle_tokens_command(self, conversation) -> None:
+        """Handle /tokens: show token count and whether each slot can be renewed."""
+        from app.agent.configData import load_cookies, get_token_expiry
+
+        cookies = load_cookies()
+        tokens = cookies.get('tokens') or []
+        refresh_tokens = cookies.get('refresh_tokens') or []
+        if not isinstance(tokens, list):
+            tokens = []
+        if not isinstance(refresh_tokens, list):
+            refresh_tokens = []
+
+        if not tokens and cookies.get('token'):
+            tokens = [cookies['token']]
+
+        count = len(tokens)
+        conversation.write(f"Available tokens: {count}")
+        if not count:
+            self.set_status_with_input("Ready")
+            return
+
+        now = int(time.time())
+        for i, tok in enumerate(tokens, 1):
+            exp = get_token_expiry(tok)
+            if exp is None:
+                state = "unknown expiry"
+            elif exp <= now:
+                state = f"[red]expired[/red]"
+            else:
+                state = f"expires in {(exp - now) // 3600}h"
+            has_refresh = bool(
+                (i - 1 < len(refresh_tokens) and refresh_tokens[i - 1])
+                or (i == 1 and cookies.get('refresh_token'))
+            )
+            renewable = "[green]renewable[/green]" if has_refresh else "[yellow]no refresh token[/yellow]"
+            marker = " [dim](active)[/dim]" if i == 1 else ""
+            conversation.write(f"  {i}. {state}, {renewable}{marker}")
+        self.set_status_with_input("Ready")
+
+    def handle_refresh_token_command(self, conversation) -> None:
+        """Handle /refresh_token: renew the access token from the stored refresh token."""
+        from app.agent.configData import get_active_refresh_token
+
+        if not get_active_refresh_token():
+            conversation.write(
+                "[yellow]No refresh token stored. Add one with "
+                "`/add_token <access_token> <refresh_token>`.[/yellow]"
+            )
+            self.set_status_with_input("Ready")
+            return
+
+        if not self.timer_active:
+            status_bar = self.query_one("#status")
+            status_bar.start_elapsed_timer("Refreshing token...")
+            self.timer_active = True
+        input_box = self.query_one("#input_box")
+        input_box.disabled = True
+
+        asyncio.create_task(self._refresh_token_async(conversation))
+
+    async def _refresh_token_async(self, conversation) -> None:
+        """Async worker: call the auth refresh endpoint off the UI thread."""
+        from app.agent.configData import refresh_access_token
+
+        try:
+            result = await asyncio.to_thread(refresh_access_token)
+        except Exception as e:
+            result = None
+            conversation.write(f"[red]Token refresh failed: {e}[/red]")
+        else:
+            if result:
+                conversation.write("[green]Access token refreshed.[/green]")
+                if result.get('email'):
+                    conversation.write(f"  [dim]Account:[/dim] {result['email']}")
+                if result.get('name'):
+                    conversation.write(f"  [dim]Name:[/dim]    {result['name']}")
+                if self.agent and self.agent.client:
+                    self.agent.client._apply_token(result['access_token'])
+                    conversation.write("  [dim]Client updated in place.[/dim]")
+            else:
+                conversation.write(
+                    "[red]Refresh failed.[/red] The stored refresh token was rejected "
+                    "or the network call failed — add a fresh pair with "
+                    "`/add_token <access_token> <refresh_token>`."
+                )
+
+        self._reset_loading_status()
+        self.query_one("#input_box").focus()
 
     # Mapping of prompt choice numbers/names to their markdown file names.
     # Single source of truth lives in app.agent.module; kept here as an alias
@@ -2084,7 +2190,7 @@ class MainApp(App):
         new_state = set_plan_mode(not is_plan_mode())
         conversation.write(
             f"Plan mode: {'ON' if new_state else 'OFF'}."
-            + (" Research first: the agent will ask all clarification questions at once, then plan without writing." if new_state else "")
+            + (" Read-only planning: the agent researches and plans without writing, asking only if a real blocker appears." if new_state else "")
         )
         footer = self.query_one("#footer")
         footer.update(footer.render())
@@ -2493,12 +2599,19 @@ class MainApp(App):
             conversation.write(f"  Password: [yellow]{result.get('qwen_password', 'N/A')}[/yellow]")
             if result.get("cookies"):
                 conversation.write(f"  Cookies:  [dim]{len(result['cookies'])} entries captured[/dim]")
-                # Append the token to cookies.json tokens array
+                # Append the token (and its refresh token) to cookies.json
                 token = result["cookies"].get("token")
+                refresh = result["cookies"].get("refresh_token")
                 if token:
-                    if add_token(token):
+                    if add_token(token, refresh):
                         count = get_token_count()
                         conversation.write(f"  [green]Token appended to cookies.json. Total tokens: {count}[/green]")
+                        if refresh:
+                            conversation.write("  [green]Refresh token stored — access token can be renewed.[/green]")
+                        else:
+                            conversation.write(
+                                "  [yellow]No refresh token captured; this token cannot be renewed.[/yellow]"
+                            )
                         if count == 1 and self.agent is not None:
                             # First token ever: the current client was created without
                             # cookies, so recreate it to load the new token.

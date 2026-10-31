@@ -375,7 +375,7 @@ class AgentWrapper:
                 # Check if plan mode is enabled and prepend a reminder to the prompt
                 from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE, PLAN_MODE_MARKER as _PLAN_MARKER
                 if _PLAN_MODE:
-                    plan_mode_prefix = f"{_PLAN_MARKER} You are in plan mode. Plan mode is user-controlled: only the user toggles it (TAB key or /plan command), and you can NEVER enter or exit it yourself (no tool exists for it). For each new task: your FIRST turn must emit exactly one ask_questions action containing ALL clarification questions at once — never drip-feed questions across turns. The user's answers return as ONE message. Then research and analyze using read-only tools only (current_path, list_directory, read_file, glob, grep_search, web tools): do NOT request write operations (write_file, replace, run_shell_command that modifies state). Present the finished plan via user_response and stop.\n"
+                    plan_mode_prefix = f"{_PLAN_MARKER} You are in plan mode. Plan mode is user-controlled: only the user toggles it (TAB key or /plan command), and you can NEVER enter or exit it yourself (no tool exists for it). Research and analyze using read-only tools only (current_path, list_directory, read_file, glob, grep_search, web tools): do NOT request write operations (write_file, replace, run_shell_command that modifies state). Do NOT open with a clarification questionnaire: ask via a single batched ask_questions action ONLY if a genuine blocker (including missing scope/authorization for the work) prevents producing a usable plan; otherwise state your assumptions inside the plan. Present the finished plan via user_response and stop.\n"
                     prompt_to_send = plan_mode_prefix + prompt
                 else:
                     prompt_to_send = prompt
@@ -426,7 +426,13 @@ class AgentWrapper:
                             self._call_callback('on_error', f"Captcha solver error: {captcha_err}")
                             return
                     else:
-                        self._call_callback('on_error', f"Failed to send prompt: {response}")
+                        code = response.get("code", "")
+                        details = response.get("details", "")
+                        Logger.error(f"Prompt rejected by API: {code} {details}")
+                        self._call_callback(
+                            'on_error',
+                            f"Failed to send prompt: {code} {details}".strip(),
+                        )
                         return
                 files_to_send = None  # Reset after sending
                 # self._call_callback('on_status', 'Sent ......')

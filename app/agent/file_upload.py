@@ -8,7 +8,12 @@ import uuid
 
 import requests
 import urllib
-from app.agent.configData import build_cookies_with_active_token
+from app.agent.configData import (
+    build_cookies_with_active_token,
+    ensure_valid_access_token,
+    API_VERSION,
+    BX_VERSION,
+)
 
 BASE_URL = "https://chat.qwen.ai"
 
@@ -25,7 +30,8 @@ HEADERS = {
     'Sec-GPC': '1',
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
     'X-Request-Id': str(uuid.uuid4()),
-    'bx-v': '2.5.37',
+    'bx-v': BX_VERSION,
+    'Version': API_VERSION,
     'sec-ch-ua': '"Not=A?Brand";v="99", "Brave";v="151", "Chromium";v="151"',
     'sec-ch-ua-mobile': '?0',
     'sec-ch-ua-platform': '"Windows"',
@@ -35,6 +41,19 @@ HEADERS = {
 def _get_cookies():
     """Get fresh cookies with the current active token (avoids stale module-level value)."""
     return build_cookies_with_active_token()
+
+def _get_headers():
+    """Build request headers, authenticating with the active token as a Bearer JWT.
+
+    Renews the access token first when it has expired, so uploads keep working
+    across a token lifetime.
+    """
+    headers = dict(HEADERS)
+    headers['X-Request-Id'] = str(uuid.uuid4())
+    token = ensure_valid_access_token()
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    return headers
 
 def get_sts_token(filename, filesize, filetype='file'):
     """Request an STS token from the API for file upload."""
@@ -46,7 +65,7 @@ def get_sts_token(filename, filesize, filetype='file'):
     response = requests.post(
         f'{BASE_URL}/api/v2/files/getstsToken',
         cookies=_get_cookies(),
-        headers=HEADERS,
+        headers=_get_headers(),
         json=json_data,
         verify=False
     )

@@ -18,7 +18,16 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Generator, Dict, Any, Optional
 import requests
-from app.agent.configData import build_headers, load_cookies, save_cookies, build_cookies_with_active_token
+from app.agent.configData import (
+    build_headers,
+    load_cookies,
+    save_cookies,
+    build_cookies_with_active_token,
+    get_active_token,
+    get_active_refresh_token,
+    ensure_valid_access_token,
+    refresh_access_token,
+)
 from app.agent.logger import Logger
 from app.agent.edit_file import edit_file as _edit_file
 
@@ -147,6 +156,9 @@ def _get_sts_token(filename, filesize, filetype='file'):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
         'source': 'web',
     }
+    token = ensure_valid_access_token()
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
     response = requests.post(
         f'{_FILE_UPLOAD_BASE_URL}/api/v2/files/getstsToken',
         cookies=cookies,
@@ -253,6 +265,9 @@ def _trigger_file_parse(file_id):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
         'source': 'web',
     }
+    token = ensure_valid_access_token()
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
     response = requests.post(
         f'{_FILE_UPLOAD_BASE_URL}/api/v2/files/parse',
         cookies=cookies,
@@ -274,6 +289,9 @@ def _wait_for_file_parse_status(file_id):
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
         'source': 'web',
     }
+    token = ensure_valid_access_token()
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
     json_data = {
         'file_id_list': [file_id],
     }
@@ -1021,7 +1039,11 @@ class QwenClient:
 
         self.session.cookies.update(self._cookies)
         # self.session.cookies['x5sec']="7b22733b32223a2236323462393637646230396538373964222c227466652d636c6f75643b32223a223330633332396465396663313664663865633838363939633731613134336639434f2b656a4e5147454d7a47356563464d4c6670304c6746227d"
-        self.session.headers.update(build_headers())
+        # The JWT travels as `Authorization: Bearer <token>`. The legacy `token`
+        # cookie is still accepted by some endpoints but rejected by
+        # /api/v1/auths/ and /api/v2/chats/new, so Bearer is the primary auth.
+        self._token = get_active_token()
+        self.session.headers.update(build_headers(self._token))
         self.new_chat_url = "https://chat.qwen.ai/api/v2/chats/new"
         self.completion_url = "https://chat.qwen.ai/api/v2/chat/completions"
         
@@ -1036,15 +1058,53 @@ class QwenClient:
 
         Refreshes X-Request-Id and Timezone headers on every request to
         avoid server-side request deduplication or stale timezone values.
+
+        Also renews the access token when it has expired (or when the server
+        rejects it with 401) and retries once, so an expired JWT never surfaces
+        as a hard failure mid-task.
         """
-        self.session.headers.update(build_headers())
+        self._ensure_token()
+        self.session.headers.update(build_headers(self._token))
         try:
             response = self.session.request(method, url, **kwargs)
+            if response.status_code == 401:
+                refreshed = refresh_access_token()
+                if refreshed:
+                    Logger.warn("Access token rejected (401); refreshed token, retrying once.")
+                    self._apply_token(refreshed['access_token'])
+                    self.session.headers.update(build_headers(self._token))
+                    response = self.session.request(method, url, **kwargs)
             response.raise_for_status()
             return response
         except requests.exceptions.RequestException as e:
             Logger.error(f"API request failed: {e}")
             raise
+
+    def _apply_token(self, token: Optional[str]) -> None:
+        """Adopt a (possibly refreshed) access token on the live session."""
+        if not token:
+            return
+        self._token = token
+        self.session.headers.update(build_headers(self._token))
+        self.session.cookies['token'] = token
+        refresh = get_active_refresh_token()
+        if refresh:
+            self.session.cookies['refresh_token'] = refresh
+        # Keep the snapshot used by the "no token loaded" guards accurate.
+        if isinstance(self._cookies, dict):
+            self._cookies['token'] = token
+            if refresh:
+                self._cookies['refresh_token'] = refresh
+
+    def _ensure_token(self) -> Optional[str]:
+        """Refresh the access token if it is expired, and adopt it on the session.
+
+        Cheap when the token is still valid (local JWT expiry check only).
+        """
+        token = ensure_valid_access_token()
+        if token:
+            self._apply_token(token)
+        return self._token
 
     def create_chat(self):
         timestamp_ms = int(time.time() * 1000)
@@ -1235,7 +1295,9 @@ class QwenClient:
 
         try:
             # Refresh per-request headers (unique X-Request-Id, current Timezone)
-            self.session.headers.update(build_headers())
+            # and renew the access token first if it has expired.
+            self._ensure_token()
+            self.session.headers.update(build_headers(self._token))
             # Set Content-Type to None to override the session-level default
             # and let requests auto-set the multipart/form-data boundary
             headers = {'Content-Type': None}
@@ -1427,13 +1489,28 @@ class QwenClient:
             'timestamp': timestamp+1,
         }
 
-        self.session.headers.update(build_headers())
+        self._ensure_token()
+        self.session.headers.update(build_headers(self._token))
         stream = self.session.post(
             'https://chat.qwen.ai/api/v2/chat/completions',
             params=params,
             json=json_data,
             stream=True,
         )
+
+        if stream.status_code == 401:
+            # Expired/invalid access token: renew once and resend the same payload.
+            refreshed = refresh_access_token()
+            if refreshed:
+                Logger.warn("Stream rejected (401); refreshed token, retrying once.")
+                self._apply_token(refreshed['access_token'])
+                stream = self.session.post(
+                    'https://chat.qwen.ai/api/v2/chat/completions',
+                    params=params,
+                    json=json_data,
+                    stream=True,
+                )
+
         content_type = stream.headers.get("Content-Type", "")
 
         if "application/json" in content_type:
@@ -1441,6 +1518,12 @@ class QwenClient:
             Logger.error(f"send_prompt error: {json.dumps(data)}")
             if 'ret' in data:
                 return {"error":"captcha","url":data.get("data").get("url")}
+            # Any other JSON body is an error envelope, not a stream. Returning the
+            # raw Response here made the caller parse an error payload as SSE and
+            # silently finish with "0 answer char(s)".
+            code = (data.get("data") or {}).get("code", "unknown_error")
+            details = (data.get("data") or {}).get("details", "")
+            return {"error": "api", "code": code, "details": details, "raw": data}
         return stream
     
     def Me(self):

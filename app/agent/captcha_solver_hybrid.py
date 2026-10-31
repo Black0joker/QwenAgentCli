@@ -517,12 +517,67 @@ def solve_captcha_hybrid(session: requests.Session, captcha_url: str, on_progres
         return None
 
 
+def _wait_for_x5sec(driver, timeout: float = 25.0) -> str | None:
+    """Poll for the x5sec cookie after the slider drag.
+
+    AWSC verification is not instant, and a single check after a fixed sleep
+    misses the token when the server takes longer than that sleep. Poll both
+    CDP (cross-domain) and page cookies until the deadline, and revisit
+    chat.qwen.ai if the punish page redirected away after a successful slide.
+    """
+    deadline = time.time() + timeout
+    redirected = False
+    last_error = None
+
+    while time.time() < deadline:
+        try:
+            result = driver.execute_cdp_cmd("Network.getAllCookies", {})
+            for cookie in result.get("cookies", []):
+                if cookie["name"] == "x5sec":
+                    Logger.info(
+                        f"Hybrid solver: x5sec found via CDP "
+                        f"(domain: {cookie.get('domain')})"
+                    )
+                    return cookie["value"]
+        except Exception as e:
+            last_error = e
+
+        try:
+            for cookie in driver.get_cookies():
+                if cookie["name"] == "x5sec":
+                    return cookie["value"]
+        except Exception as e:
+            last_error = e
+
+        if not redirected:
+            try:
+                current_url = driver.current_url
+            except Exception:
+                current_url = ""
+            if current_url and "_____tmd_____" not in current_url:
+                redirected = True
+                Logger.info(
+                    "Hybrid solver: redirected after solve, revisiting chat.qwen.ai"
+                )
+                try:
+                    driver.get("https://chat.qwen.ai/")
+                except Exception:
+                    pass
+
+        time.sleep(0.5)
+
+    if last_error:
+        Logger.warn(f"Hybrid solver: x5sec polling ended without token: {last_error}")
+    return None
+
+
 def _browser_phase_with_driver(session, phase_data: dict, driver, _progress) -> str | None:
     """
     Browser phase using a pre-created driver.
     Navigate to captcha URL, drag slider, capture x5sec.
     """
     from selenium.webdriver.common.by import By
+    from app.agent.captcha_solver import _drag_slider_cdp
 
     captcha_url = phase_data["referer"]
 
@@ -540,19 +595,18 @@ def _browser_phase_with_driver(session, phase_data: dict, driver, _progress) -> 
             except Exception:
                 pass
 
-        # Block unnecessary resources via CDP
+        # Block only non-essential media/tracking resources. The AWSC widget
+        # needs its CSS, images/fonts, and o.alicdn.com scripts to render and
+        # position the slider correctly.
         _progress("Setting up resource blocking...")
         try:
+            driver.execute_cdp_cmd("Network.enable", {})
             driver.execute_cdp_cmd("Network.setBlockedURLs", {
                 "urls": [
-                    "*.png", "*.jpg", "*.jpeg", "*.gif", "*.svg", "*.ico",
-                    "*.css", "*.woff", "*.woff2", "*.ttf", "*.eot",
-                    "*aplus_int*", "*aplus_v2*", "*tracker*",
-                    "*o.alicdn.com*", "*beacon*",
+                    "*aplus_int*", "*aplus_v2*", "*tracker*", "*beacon*",
                     "*.mp4", "*.webm", "*.ogg",
                 ]
             })
-            driver.execute_cdp_cmd("Network.enable", {})
         except Exception:
             pass
 
@@ -589,7 +643,7 @@ def _browser_phase_with_driver(session, phase_data: dict, driver, _progress) -> 
             return None
 
         _progress("Slider found. Computing drag distance...")
-        time.sleep(0.2)
+        time.sleep(0.5)
 
         # Compute drag distance
         track_width = 300
@@ -605,33 +659,13 @@ def _browser_phase_with_driver(session, phase_data: dict, driver, _progress) -> 
 
         _progress(f"Dragging slider {drag_distance}px...")
 
-        # Fast drag simulation
-        _drag_slider_fast(driver, slider_elem, drag_distance)
+        # Use the proven sigmoid-easing drag from the full browser solver.
+        _drag_slider_cdp(driver, slider_elem, drag_distance)
 
-        # Wait for verification response
+        # AWSC verification can take several seconds; poll for the token
+        # instead of checking once after a fixed delay.
         _progress("Waiting for verification...")
-        time.sleep(1.5)
-
-        # Extract x5sec cookie
-        x5sec = None
-
-        try:
-            result = driver.execute_cdp_cmd("Network.getAllCookies", {})
-            for c in result.get("cookies", []):
-                if c["name"] == "x5sec":
-                    Logger.info(f"Hybrid solver: x5sec found via CDP (domain: {c.get('domain')})")
-                    x5sec = c["value"]
-                    break
-        except Exception as e:
-            Logger.warn(f"Hybrid solver: CDP getAllCookies failed: {e}")
-
-        if not x5sec:
-            for c in driver.get_cookies():
-                if c["name"] == "x5sec":
-                    x5sec = c["value"]
-                    break
-
-        return x5sec
+        return _wait_for_x5sec(driver, timeout=25)
 
     except Exception as e:
         Logger.error(f"Hybrid solver: browser phase error: {e}")

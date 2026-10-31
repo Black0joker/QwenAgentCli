@@ -1,10 +1,15 @@
+import base64
 import json
 import os
 import sys
+import threading
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+import requests
 
 # Cookie JSON file path
 # When running as a PyInstaller bundle, use the exe's directory for writable config.
@@ -44,6 +49,13 @@ def _build_timezone_string() -> str:
     return now.strftime(f"%a %b %d %Y %H:%M:%S {offset_str}")
 
 
+# Client version advertised to the API. The server gates /api/v2/chat/completions on
+# this value: versions below 0.3.0 are rejected with a misleading
+# `{"code": "Bad_Request", "details": "Internal error..."}` instead of a 4xx.
+# Bump these two together with the web client.
+API_VERSION = '0.3.20'
+BX_VERSION = '2.5.37'
+
 # Static header values that do not change between requests
 _STATIC_HEADERS = {
     'Host': 'chat.qwen.ai',
@@ -58,8 +70,8 @@ _STATIC_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36',
     'Accept': 'application/json',
     'Content-Type': 'application/json',
-    'Version': '0.2.74',
-    'bx-v': '2.5.36',
+    'Version': API_VERSION,
+    'bx-v': BX_VERSION,
     'Sec-GPC': '1',
     'Origin': 'https://chat.qwen.ai',
     'Sec-Fetch-Site': 'same-origin',
@@ -68,15 +80,22 @@ _STATIC_HEADERS = {
 }
 
 
-def build_headers() -> dict:
+def build_headers(token: Optional[str] = None) -> dict:
     """Build a fresh headers dict with a unique X-Request-Id and current Timezone.
 
     Must be called per-request (or per-session) to avoid reusing stale
     request IDs and outdated timezone strings.
+
+    When ``token`` is given it is sent as ``Authorization: Bearer <token>``.
+    The API now rejects the legacy ``token`` cookie on several endpoints
+    (notably ``/api/v1/auths/`` and ``/api/v2/chats/new``), so callers that
+    authenticate should pass the active token here.
     """
     headers = dict(_STATIC_HEADERS)
     headers['X-Request-Id'] = str(uuid.uuid4())
     headers['Timezone'] = _build_timezone_string()
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
     return headers
 
 
@@ -101,7 +120,7 @@ def save_cookies(cookies_dict: dict) -> bool:
 
 
 def get_active_token() -> Optional[str]:
-    """Get the first active token from cookies.
+    """Get the first active (access) token from cookies.
 
     Supports both the new 'tokens' list structure and the legacy 'token' field.
     Returns None if no token is available.
@@ -117,11 +136,28 @@ def get_active_token() -> Optional[str]:
     return None
 
 
+def get_active_refresh_token() -> Optional[str]:
+    """Get the refresh token paired with the active (first) access token.
+
+    Supports the 'refresh_tokens' list (index-aligned with 'tokens') and the
+    legacy scalar 'refresh_token' field.
+    """
+    cookies = load_cookies()
+    refresh_tokens = cookies.get('refresh_tokens')
+    if isinstance(refresh_tokens, list) and refresh_tokens:
+        return refresh_tokens[0]
+    legacy = cookies.get('refresh_token')
+    if isinstance(legacy, str) and legacy:
+        return legacy
+    return None
+
+
 def remove_first_token() -> bool:
     """Remove (delete) the first (active) token from the tokens list and save cookies.
 
     The rate-limited/exhausted token is discarded, not moved to the end
-    of the list.
+    of the list. Its paired refresh token is removed from the parallel
+    'refresh_tokens' list.
 
     Returns True if a token was removed and saved, False otherwise.
     Also strips any legacy 'token' field to enforce the new structure.
@@ -131,11 +167,17 @@ def remove_first_token() -> bool:
     if isinstance(tokens, list) and len(tokens) >= 1:
         tokens.pop(0)
         cookies['tokens'] = tokens
-        # Drop legacy 'token' field if present
+        refresh_tokens = cookies.get('refresh_tokens')
+        if isinstance(refresh_tokens, list) and refresh_tokens:
+            refresh_tokens.pop(0)
+            cookies['refresh_tokens'] = refresh_tokens
+        # Drop legacy scalar fields if present
         cookies.pop('token', None)
+        cookies.pop('refresh_token', None)
         return save_cookies(cookies)
     # Fallback: legacy single-token format with no list
     if cookies.pop('token', None) is not None:
+        cookies.pop('refresh_token', None)
         return save_cookies(cookies)
     return False
 
@@ -161,8 +203,11 @@ def get_token_count() -> int:
     return 0
 
 
-def add_token(token: str) -> bool:
-    """Append a token to the tokens list and save cookies.
+def add_token(token: str, refresh_token: Optional[str] = None) -> bool:
+    """Append an access token (and its paired refresh token) and save cookies.
+
+    ``refresh_token`` is optional for backward compatibility, but a token
+    without one cannot be renewed once the access token expires.
 
     Returns True if the token was added and saved successfully.
     """
@@ -172,6 +217,42 @@ def add_token(token: str) -> bool:
         tokens = []
     tokens.append(token)
     cookies['tokens'] = tokens
+    if refresh_token:
+        refresh_tokens = cookies.get('refresh_tokens', [])
+        if not isinstance(refresh_tokens, list):
+            refresh_tokens = []
+        # Keep the list index-aligned with 'tokens' so pairing survives rotation.
+        while len(refresh_tokens) < len(tokens) - 1:
+            refresh_tokens.append("")
+        refresh_tokens.append(refresh_token)
+        cookies['refresh_tokens'] = refresh_tokens
+        cookies.pop('refresh_token', None)
+    return save_cookies(cookies)
+
+
+def update_active_token(token: str, refresh_token: Optional[str] = None) -> bool:
+    """Replace the active (first) access token in place, keeping its slot.
+
+    Used after a successful refresh so the token stays at index 0 and the
+    paired refresh token is rotated with it.
+    """
+    cookies = load_cookies()
+    tokens = cookies.get('tokens')
+    if isinstance(tokens, list) and tokens:
+        tokens[0] = token
+        cookies['tokens'] = tokens
+    else:
+        cookies['tokens'] = [token]
+        cookies.pop('token', None)
+    if refresh_token:
+        refresh_tokens = cookies.get('refresh_tokens', [])
+        if not isinstance(refresh_tokens, list):
+            refresh_tokens = []
+        while len(refresh_tokens) < 1:
+            refresh_tokens.append("")
+        refresh_tokens[0] = refresh_token
+        cookies['refresh_tokens'] = refresh_tokens
+        cookies.pop('refresh_token', None)
     return save_cookies(cookies)
 
 
@@ -180,14 +261,175 @@ def build_cookies_with_active_token() -> dict:
 
     The session uses the single 'token' key for the active JWT, while the 'tokens'
     list is preserved on disk but excluded from the outgoing session cookies.
+    The active refresh token is exposed as the scalar 'refresh_token' cookie
+    (the auth refresh endpoint reads it from there).
     """
     cookies = load_cookies()
     active = get_active_token()
-    result = {k: v for k, v in cookies.items() if k not in ('tokens', 'token')}
+    result = {
+        k: v
+        for k, v in cookies.items()
+        if k not in ('tokens', 'token', 'refresh_tokens', 'refresh_token')
+    }
     if active:
         result['qwen-theme'] = "dark"
         result['token'] = active
+    refresh = get_active_refresh_token()
+    if refresh:
+        result['refresh_token'] = refresh
     return result
+
+
+# ---------------------------------------------------------------------------
+# Token refresh (access token renewal from the refresh token)
+# ---------------------------------------------------------------------------
+
+AUTH_REFRESH_URL = "https://auth.qwen.ai/api/v2/auths/refresh"
+
+# Serializes concurrent refreshes: a streaming turn and a background upload can
+# both hit an expired access token at the same time, and two parallel refresh
+# calls would race on the on-disk token pair.
+_REFRESH_LOCK = threading.Lock()
+
+# Refresh a little before the JWT's exp so an in-flight request never uses a
+# token that expires mid-stream.
+_REFRESH_SKEW_SECONDS = 60
+
+
+def decode_jwt_payload(token: Optional[str]) -> dict:
+    """Best-effort decode of a JWT payload (no signature verification).
+
+    Returns an empty dict when the token is not a well-formed JWT.
+    """
+    if not isinstance(token, str) or token.count('.') < 2:
+        return {}
+    try:
+        payload_b64 = token.split('.')[1]
+        payload_b64 += '=' * (-len(payload_b64) % 4)
+        return json.loads(base64.urlsafe_b64decode(payload_b64).decode('utf-8'))
+    except Exception:
+        return {}
+
+
+def get_token_expiry(token: Optional[str]) -> Optional[int]:
+    """Return the JWT ``exp`` claim (epoch seconds), or None if unknown."""
+    exp = decode_jwt_payload(token).get('exp')
+    return exp if isinstance(exp, int) else None
+
+
+def is_token_expired(token: Optional[str], skew: int = _REFRESH_SKEW_SECONDS) -> bool:
+    """True when the token is missing, unparseable, or within ``skew`` of expiry."""
+    if not token:
+        return True
+    exp = get_token_expiry(token)
+    if exp is None:
+        return False  # Unknown format: assume usable, let the API decide.
+    return time.time() >= (exp - skew)
+
+
+def refresh_access_token(refresh_token: Optional[str] = None, timeout: int = 30) -> Optional[dict]:
+    """Exchange the refresh token for a fresh access token.
+
+    Calls ``GET https://auth.qwen.ai/api/v2/auths/refresh`` with the refresh
+    token in the cookie jar (the endpoint reads it from there) and persists the
+    new access token in place, keeping the active slot at index 0.
+
+    Two live-verified requirements: the ``Version`` header is mandatory (without
+    it the server answers ``{"code": "Bad_Request", "details": "Invalid request
+    header"}``), and the refresh token is NOT rotated — the same value comes back
+    and stays reusable, so only the access token is updated.
+
+    Returns ``{"access_token", "refresh_token", "id", "email", "name", "role"}``
+    on success, or None on any failure. Never raises — callers fall back to the
+    existing token-rotation path.
+    """
+    refresh = refresh_token or get_active_refresh_token()
+    if not refresh:
+        return None
+
+    cookies = build_cookies_with_active_token()
+    cookies['refresh_token'] = refresh
+    headers = {
+        'Accept': 'application/json, text/plain, */*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Origin': 'https://chat.qwen.ai',
+        'Referer': 'https://chat.qwen.ai/',
+        'Sec-Fetch-Dest': 'empty',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'same-site',
+        'Sec-GPC': '1',
+        'Timezone': _build_timezone_string(),
+        'User-Agent': (
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+            '(KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36'
+        ),
+        'X-Request-Id': str(uuid.uuid4()),
+        'sec-ch-ua-mobile': '?0',
+        'sec-ch-ua-platform': '"Windows"',
+        'source': 'web',
+        'x-request-origin': 'https://chat.qwen.ai',
+        # Required by auth.qwen.ai: without it every refresh is rejected with
+        # `Bad_Request / Invalid request header` even though the token is valid.
+        'Version': API_VERSION,
+        'bx-v': BX_VERSION,
+    }
+
+    try:
+        response = requests.get(
+            AUTH_REFRESH_URL, cookies=cookies, headers=headers, timeout=timeout
+        )
+    except requests.exceptions.RequestException:
+        return None
+
+    if response.status_code != 200:
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+
+    if not isinstance(payload, dict) or not payload.get('success'):
+        return None
+    data = payload.get('data') or {}
+    access_token = data.get('access_token')
+    if not access_token:
+        return None
+
+    new_refresh = data.get('refresh_token') or refresh
+    # The endpoint returns the same refresh token (no rotation), so this only
+    # rewrites the stored value if the server ever starts rotating.
+    update_active_token(access_token, new_refresh)
+    return {
+        'access_token': access_token,
+        'refresh_token': new_refresh,
+        'id': data.get('id'),
+        'email': data.get('email'),
+        'name': data.get('name'),
+        'role': data.get('role'),
+    }
+
+
+def ensure_valid_access_token() -> Optional[str]:
+    """Return a usable access token, refreshing first if it is expired.
+
+    Cheap when the current token is still valid (a base64 decode, no network).
+    Concurrent callers serialize on a lock and re-check after acquiring it, so
+    a burst of requests triggers exactly one refresh.
+    """
+    token = get_active_token()
+    if token and not is_token_expired(token):
+        return token
+    if not get_active_refresh_token():
+        return token  # Nothing to refresh with; caller decides how to fail.
+
+    with _REFRESH_LOCK:
+        token = get_active_token()  # Another thread may have refreshed already.
+        if token and not is_token_expired(token):
+            return token
+        refreshed = refresh_access_token()
+        if refreshed:
+            return refreshed['access_token']
+    return get_active_token()
 
 
 # NOTE: Do NOT cache cookies at module level.

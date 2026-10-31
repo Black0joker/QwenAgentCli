@@ -15,8 +15,8 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
 - **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats via `/remove_chats` (resets to a fresh chat).
 - **In-App Account Registration**: Create fresh Qwen accounts without leaving the app via `/register_account`. The pipeline (`app/agent/qwen_account_creator.py`) generates a temporary mail.tm inbox, registers the account (solving the WAF slider captcha through a local HTTP server and your browser), polls the inbox for the activation email, activates the account, and automatically appends the new token to `cookies.json`.
-- **Token Management**: Inspect and grow the token rotation pool at runtime — `/tokens` shows how many tokens are available, and `/add_token <token>` appends a new one.
-- **Tokenless Startup**: The app boots even with no cookies configured. Commands that call the Qwen API are guarded, and a warning suggests `/register_account` or `/add_token <token>` to get started.
+- **Token Management**: Inspect and grow the token rotation pool at runtime — `/tokens` shows each token's expiry and whether it is renewable, `/add_token <access> [refresh]` appends a pair, and `/refresh_token` renews the active access token from its refresh token.
+- **Tokenless Startup**: The app boots even with no cookies configured. Commands that call the Qwen API are guarded, and a warning suggests `/register_account` or `/add_token` to get started.
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt via `/update_system_prompt 1|2` (`1=software_engineer → system_software_engineer.md`, `2=cyber_security → system_cyber_security.md`). The choice is remembered and reused on token rotation / new accounts.
 - **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Background processes run without a timeout and can be terminated via `kill_process`. A separate watchdog timer ensures processes are killed even if they produce no output. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
@@ -129,7 +129,7 @@ This section walks you through running QwenAgent from source, compiling it into 
    ```
 3. **Configure authentication** (optional for first launch — the app boots without tokens):
    - Create the `config/` directory if it doesn't exist.
-   - Add your token(s) to `config/cookies.json` (see [Configuration](#configuration)), or use `/register_account` / `/add_token <token>` inside the app.
+   - Add your token(s) to `config/cookies.json` (see [Configuration](#configuration)), or use `/register_account` / `/add_token` inside the app.
 4. **Run the application:**
    ```bash
    python main.py
@@ -199,36 +199,41 @@ After compilation, the executable resolves its config and log paths **relative t
 
 ### Authentication
 
-The application authenticates with Qwen chat cookies stored in `config/cookies.json`. If the file is missing or empty, the app still boots and suggests creating an account with `/register_account` or adding a token with `/add_token <token>`. The recommended format uses a `tokens` list to support **multi-token rotation** (automatic failover on rate limits):
+The application authenticates with Qwen chat cookies stored in `config/cookies.json`. If the file is missing or empty, the app still boots and suggests creating an account with `/register_account` or adding a token with `/add_token`. The recommended format uses a `tokens` list to support **multi-token rotation** (automatic failover on rate limits), with a parallel `refresh_tokens` list holding each token's paired refresh token:
 
 ```json
 {
   "qwen-theme": "dark",
   "tokens": [
-    "your-first-jwt-token",
-    "your-second-jwt-token",
-    "your-third-jwt-token"
+    "your-first-access-token",
+    "your-second-access-token"
+  ],
+  "refresh_tokens": [
+    "your-first-refresh-token",
+    "your-second-refresh-token"
   ]
 }
 ```
 
-- The **first token** in the list is always the active one used by the client.
+- The **first token** in `tokens` is the active access token; `refresh_tokens` is index-aligned with it, so slot `i` pairs `tokens[i]` with `refresh_tokens[i]`.
+- When the access token expires (checked locally against the JWT `exp` claim, with a 60-second safety margin), the client calls `GET https://auth.qwen.ai/api/v2/auths/refresh` with the paired refresh token, stores the returned access **and** refresh tokens in place, and retries the request. A `401` from any endpoint triggers the same renewal and one retry, so an expired token never surfaces as a hard failure mid-task. Concurrent callers serialize on a lock, so a burst of requests causes exactly one refresh.
 - When a `RateLimited` response is received, the application automatically:
   1. Downloads all chats from the rate-limited account via `/api/v2/chats/all`.
-  2. Removes the rate-limited token from `cookies.json`.
+  2. Removes the rate-limited token (and its paired refresh token) from `cookies.json`.
   3. Recreates the client with the next token in the list.
   4. Uploads the downloaded chats to the new account (in-memory, no filesystem I/O).
   5. Re-applies the remembered system prompt choice (`system_software_engineer.md` / `system_cyber_security.md`) and user settings on the new account.
   6. Fetches chats on the new account, selects the migrated chat corresponding to the previous session, and resumes with its parent message ID.
   7. Retries the last prompt on the new account.
 
-The legacy single-token format (`"token": "..."`) is still supported as a fallback and will be transparently migrated to the `tokens` list when you run `/change_token <token>`.
+The legacy single-token format (`"token": "..."`) and a scalar `"refresh_token"` are still supported as fallbacks.
 
 You can manage tokens at runtime:
 
-- `/change_token <token>` — replace the active token and recreate the client.
-- `/add_token <token>` — append a token to the rotation list.
-- `/tokens` — display how many tokens are currently available.
+- `/change_token <access_token> [refresh_token]` — replace the active token (and optionally its refresh token) and recreate the client.
+- `/add_token <access_token> [refresh_token]` — append a token pair to the rotation list. Without a refresh token the entry cannot be renewed once it expires.
+- `/refresh_token` — renew the active access token from its stored refresh token right now.
+- `/tokens` — show the token count plus each slot's expiry and whether it is renewable.
 
 ### System Prompt
 
@@ -297,14 +302,14 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/chats` | Open interactive chat selector (↑/↓ navigate, Enter/click select, Ctrl+D delete, ESC close) |
 | `/change_chat <id\|number>` | Change to a different chat (use number or ID) |
 | `/permission` | Toggle permission mode between auto and read-only |
-| `/change_token <token>` | Update authentication token and recreate client |
+| `/change_token <access> [refresh]` | Update the active token (and optionally its refresh token) and recreate client |
 | `/me` | Display current user info (id, name, email) |
 | `/update_system_prompt 1\|2` | Update system prompt (`1=software_engineer`, `2=cyber_security`) |
 | `/remove_chat <id\|number>` | Remove a specific chat by ID or index |
 | `/remove_chats` | Remove all chats (including the current one; a fresh chat starts on next message) |
 | `/init` | Analyze workspace and create/refresh QWEN.md project reference |
 | `/mode` | Toggle mode between normal and thinking |
-| `/plan` | Toggle plan mode (research-first, questions before work) — same as TAB |
+| `/plan` | Toggle plan mode (read-only research and planning) — same as TAB |
 | `/download_history` | Download current chat messages to `[chat_id]_messages.json` |
 | `/download_all_chats` | Download all chats with full history to `all_chats.json` |
 | `/current_chat` | Display current chat ID, parent message ID, and title |
@@ -312,8 +317,9 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/attach <path>` | Attach an image to the next message (e.g., `/attach path/to/image.png`) — or drag-and-drop / paste a quoted image path into the input box |
 | `/attachments` | List currently pending image attachments |
 | `/clear_attachments` | Remove all pending image attachments |
-| `/tokens` | Display the number of available tokens |
-| `/add_token <token>` | Append a token to the tokens list |
+| `/tokens` | Show the token count, each token's expiry, and whether it is renewable |
+| `/add_token <access> [refresh]` | Append an access token (and optional refresh token) to the tokens list |
+| `/refresh_token` | Renew the active access token from its stored refresh token |
 | `/register_account` | Create a new Qwen account (temp email + signup + activation) |
 
 ### Available Tools
@@ -330,7 +336,7 @@ The agent can invoke the following tools during conversations:
 - `list_background_processes` / `read_background_output` / `kill_process` – Background process management (streaming partial output while running, kill long-running processes)
 - `google_web_search` / `web_fetch` – Web search (DuckDuckGo fallback) and content fetching
 - `todos` – Wrapper-managed sequential task list (statuses pending/in_progress/completed, verification evidence required per completed item)
-- `ask_questions` (plan mode only) / `user_response` – Interactive user prompts (`ask_questions` carries 1+ questions with preset options plus free-text answers, rendered as an arrow-key navigable list)
+- `ask_questions` / `user_response` – Interactive user prompts (`ask_questions` is a last-resort channel used only when the agent is genuinely blocked — it carries 1+ questions with preset options plus free-text answers, rendered as an arrow-key navigable list)
 
 Tool limits:
 - `run_shell_command` defaults to a 1800-second timeout when none is specified (supports `background: true` for async execution; timeout is ignored for background processes).
@@ -376,14 +382,14 @@ The resulting executable will be named `QwenAgent`. Config and logs are stored r
 - **Layered Edit Engine**: `edit_file.py` implements a 7-layer safety-first matching strategy for the `replace` tool: exact match (1.0) → line-ending normalized (0.98) → indentation normalized (0.95) → whitespace normalized (0.92) → operator-spacing normalized (0.90) → structural/language-aware (0.88, extension point) → fuzzy candidate discovery (never auto-edits). All layers reject ambiguous matches. Edits use atomic writes (temp file + rename), preserve original line endings, re-indent replacement code to the target location, and support dry-run mode and pluggable validation.
 - **Structured Logging**: Tool invocations are logged to both console and `logs/tool_calls.log` in JSON-lines format for post-hoc analysis. Per-chat stream logs are stored in `logs/{chat_id}/` directories.
 - **State Management**: `AppState` tracks model, workspace, branch, and settings independently from the agent lifecycle. Git branch detection supports both `git` CLI and direct `.git/HEAD` parsing with detached HEAD resolution.
-- **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `remove_first_token`, `get_token_count`, `build_cookies_with_active_token`) to manage a rotating list of JWT tokens. The `QwenClient` selects the first token on instantiation. Cookies are never cached at module level to ensure rotation is always reflected.
+- **Multi-Token Rotation**: `configData.py` exposes helper functions (`get_active_token`, `get_active_refresh_token`, `remove_first_token`, `get_token_count`, `add_token`, `build_cookies_with_active_token`, `ensure_valid_access_token`, `refresh_access_token`) to manage a rotating list of JWT tokens plus their paired refresh tokens. The `QwenClient` selects the first token on instantiation and renews it from the refresh token when it expires (or on `401`), persisting both new tokens in place. Cookies are never cached at module level to ensure rotation is always reflected.
 - **Automatic Rate-Limit Recovery**: On `RateLimited` errors, the agent wrapper automatically migrates chat history to the next token, re-applies the system prompt and settings, and resumes the session — no user intervention required.
 - **Stream Resilience**: The parser implements a `keep_alive` watchdog (warning after 5 consecutive signals, timeout recovery after 10), handles `quota_limit` with automatic retry after 5 seconds, and recovers from `Timeout`, `internal_error`, and `invalid_input` by rolling back to the previous parent message and retrying.
 - **Automatic Captcha Recovery**: `QwenClient.send_prompt` detects a non-stream JSON response containing a `ret` field and surfaces a captcha error with the punish URL. The wrapper then runs `captcha_solver.solve_captcha` in a background thread: it launches headless Chrome with anti-automation flags, injects the session cookies, drags the AWSC slider via CDP `Input.dispatchMouseEvent` with sigmoid easing and micro-jitter, and extracts the `x5sec` cookie (CDP `getAllCookies` with page-cookie and redirect fallbacks). The token is set on the session and the original prompt is retried, with progress surfaced through a thread-safe `on_captcha_progress` callback.
 - **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Output is streamed line-by-line into a shared buffer as it is produced, allowing `read_background_output` to return partial results while the process is still running. A separate `threading.Timer` watchdog ensures processes are killed on timeout even if they produce no output. Completed processes are automatically cleaned up after their output is read, and their threads are joined with all resources (pipes, process handles) properly released.
 - **File Upload Pipeline**: Generated content can be uploaded to Alibaba Cloud OSS via STS tokens (`file_upload.py` / `upload_file_content`) with OSS V4 HMAC-SHA256 signature computation. Uploaded files can trigger server-side parsing with status polling (`_trigger_file_parse` / `_wait_for_file_parse_status`). Image attachments use a separate external image hosting API (`image_upload.py`).
 - **Performance Optimizations**: Cached workspace path resolution, compiled regex patterns for grep (LRU-style cache with 32-entry cap), cached `shutil.which` lookups, and module-level HTML parser class to avoid repeated allocations.
-- **Plan Mode**: Toggled by you with `TAB` or `/plan` (the model has no tool for it and must never change it). While on, a reminder prefix is prepended to all prompts: the agent asks all clarification questions at once via `ask_questions`, then researches read-only and presents the plan without writing. Plan mode is the only mode in which the agent may ask questions — otherwise it proceeds on the safest assumption. Footer shows `Plan: on/off`.
+- **Plan Mode**: Toggled by you with `TAB` or `/plan` (the model has no tool for it and must never change it). While on, a reminder prefix is prepended to all prompts: the agent researches read-only and presents the plan without writing. `ask_questions` is available in every mode but is a last-resort channel — the agent asks only when genuinely blocked (missing offensive scope/authorization, destructive-command approval, or information tools cannot discover); otherwise it proceeds on the safest assumption and records it in `user_response`. Footer shows `Plan: on/off`.
 - **Account Creation Pipeline**: `qwen_account_creator.py` orchestrates account creation in five stages: (1) create and log into a temporary mail.tm inbox (with exponential-backoff retry on HTTP 429), (2) register the Qwen account — if a WAF challenge is detected, its tokens are extracted, the challenge page is served on a local HTTP server (default port 8765) for the user to solve the slider captcha in the browser, and signup is resubmitted with the solved tokens, (3) poll the inbox for the activation email from `qwenlm@service.qwenlm.ai` and extract the activation link, (4) visit the link to activate the account, (5) configure account settings and apply the system prompt via `QwenClient`. Run standalone (`python app/agent/qwen_account_creator.py`), credentials are appended to `created_accounts.json`; run via `/register_account`, the session token is appended to `config/cookies.json` (and the client is recreated automatically if it is the first token).
 
 ## License
