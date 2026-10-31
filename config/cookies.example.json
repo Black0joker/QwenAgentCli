@@ -1,19 +1,17 @@
-{
-  "_comment": [
-    "Copy this file to config/cookies.json (gitignored) and fill in your tokens.",
-    "The first entry in 'tokens' is the active access token.",
-    "'refresh_tokens' is index-aligned: refresh_tokens[i] pairs with tokens[i].",
-    "A token without a refresh token cannot be renewed once it expires.",
-    "You can also add tokens at runtime with /add_token, or create an",
-    "account with /register_account, which appends here automatically."
-  ],
-  "qwen-theme": "dark",
-  "tokens": [
-    "REPLACE_WITH_ACCESS_TOKEN",
-    "OPTIONAL_SECOND_ACCESS_TOKEN"
-  ],
-  "refresh_tokens": [
-    "REPLACE_WITH_REFRESH_TOKEN",
-    "OPTIONAL_SECOND_REFRESH_TOKEN"
-  ]
-}
+[
+  {
+    "_comment": [
+      "Copy this file to config/cookies.json (gitignored) and fill it in.",
+      "cookies.json is an ARRAY of accounts; the first entry is active.",
+      "Each account holds one access token, its refresh token, and the",
+      "captcha cookie (x5sec) solved for that account. Leave x5sec empty",
+      "and it will be filled in automatically the first time a captcha",
+      "is solved for this account.",
+      "You can also add accounts at runtime with /add_token, or create one",
+      "with /register_account, which appends here automatically."
+    ],
+    "access_token": "REPLACE_WITH_ACCESS_TOKEN",
+    "refresh_token": "REPLACE_WITH_REFRESH_TOKEN",
+    "x5sec": ""
+  }
+]

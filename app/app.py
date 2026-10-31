@@ -18,7 +18,7 @@ from .widgets import Logo
 from .state import AppState
 from app.command_defs import COMMANDS, AVAILABLE_MODELS
 from .agent_wrapper import AgentWrapper
-from app.agent.configData import save_cookies, get_token_count, add_token
+from app.agent.configData import get_token_count, add_token
 from app.agent.qwen_account_creator import QwenAccountCreator
 from app.agent.module import create_client, _BASE, kill_all_background_processes, kill_active_foreground_process, SYSTEM_PROMPT_FILES as _MODULE_PROMPT_FILES, get_system_prompt_path, set_plan_mode, is_plan_mode, compose_system_prompt, mcp_prompt_signature
 import json
@@ -1884,31 +1884,31 @@ class MainApp(App):
         self.query_one("#input_box").focus()
 
     def handle_change_token_command(self, conversation, token: str, refresh_token: str = None) -> None:
-        """Handle the /change_token command to update token in cookies and recreate client.
+        """Handle the /change_token command: replace the active account and recreate the client.
 
-        The new cookie format uses a 'tokens' list (for multi-token rotation) instead of a
-        single 'token' field.  This handler sets the provided token as the sole active
-        token while preserving all other cookie fields (e.g. qwen-theme).
-
-        ``/change_token <access> [refresh]`` — the optional refresh token is stored in the
-        parallel 'refresh_tokens' list so the access token can be renewed later.
+        ``cookies.json`` is an array of account objects; this replaces the
+        first (active) entry with the supplied access/refresh pair and keeps
+        the remaining accounts intact.
         """
         try:
-            # Preserve existing cookie fields (qwen-theme, etc.) but switch to tokens list
-            from app.agent.configData import load_cookies
-            existing = load_cookies()
-            cookies = {
-                k: v
-                for k, v in existing.items()
-                if k not in ('token', 'tokens', 'refresh_token', 'refresh_tokens')
-            }
-            cookies['tokens'] = [token]
-            if refresh_token:
-                cookies['refresh_tokens'] = [refresh_token]
+            from app.agent.configData import load_accounts, save_accounts, _clean_account
 
-            # Save cookies to JSON file
-            if save_cookies(cookies):
-                conversation.write("Token saved to cookies.json (tokens list updated)")
+            accounts = load_accounts()
+            replacement = _clean_account(
+                {
+                    'access_token': token,
+                    'refresh_token': refresh_token or '',
+                    # A new account has not solved a captcha yet.
+                    'x5sec': '',
+                }
+            )
+            if accounts:
+                accounts[0] = replacement
+            else:
+                accounts = [replacement]
+
+            if save_accounts(accounts):
+                conversation.write("Token saved to cookies.json (active account replaced)")
             else:
                 conversation.write("Failed to save cookies to file.")
                 self.set_status_with_input("Ready")
@@ -1929,28 +1929,19 @@ class MainApp(App):
             self.set_status_with_input("Ready")
 
     def handle_tokens_command(self, conversation) -> None:
-        """Handle /tokens: show token count and whether each slot can be renewed."""
-        from app.agent.configData import load_cookies, get_token_expiry
+        """Handle /tokens: show each account's expiry and whether it can be renewed."""
+        from app.agent.configData import load_accounts, get_token_expiry
 
-        cookies = load_cookies()
-        tokens = cookies.get('tokens') or []
-        refresh_tokens = cookies.get('refresh_tokens') or []
-        if not isinstance(tokens, list):
-            tokens = []
-        if not isinstance(refresh_tokens, list):
-            refresh_tokens = []
-
-        if not tokens and cookies.get('token'):
-            tokens = [cookies['token']]
-
-        count = len(tokens)
+        accounts = load_accounts()
+        count = len(accounts)
         conversation.write(f"Available tokens: {count}")
         if not count:
             self.set_status_with_input("Ready")
             return
 
         now = int(time.time())
-        for i, tok in enumerate(tokens, 1):
+        for i, account in enumerate(accounts, 1):
+            tok = account.get('access_token') or ''
             exp = get_token_expiry(tok)
             if exp is None:
                 state = "unknown expiry"
@@ -1958,13 +1949,11 @@ class MainApp(App):
                 state = f"[red]expired[/red]"
             else:
                 state = f"expires in {(exp - now) // 3600}h"
-            has_refresh = bool(
-                (i - 1 < len(refresh_tokens) and refresh_tokens[i - 1])
-                or (i == 1 and cookies.get('refresh_token'))
-            )
+            has_refresh = bool(account.get('refresh_token'))
             renewable = "[green]renewable[/green]" if has_refresh else "[yellow]no refresh token[/yellow]"
+            has_captcha = " [dim]+x5sec[/dim]" if account.get('x5sec') else ""
             marker = " [dim](active)[/dim]" if i == 1 else ""
-            conversation.write(f"  {i}. {state}, {renewable}{marker}")
+            conversation.write(f"  {i}. {state}, {renewable}{has_captcha}{marker}")
         self.set_status_with_input("Ready")
 
     def handle_refresh_token_command(self, conversation) -> None:

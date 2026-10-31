@@ -7,7 +7,7 @@ import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 import requests
 
@@ -27,7 +27,45 @@ COOKIE_FILE = _BASE_DIR / "config" / "cookies.json"
 if not COOKIE_FILE.exists():
     COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
     with open(COOKIE_FILE, 'w', encoding='utf-8') as f:
-        json.dump({}, f, indent=2)
+        json.dump([], f, indent=2)
+
+
+# ---------------------------------------------------------------------------
+# On-disk schema
+# ---------------------------------------------------------------------------
+# cookies.json is a JSON **array of account objects**. The first entry is the
+# active account; the rest are rotation fallbacks. Every entry is independent,
+# so a captcha cookie belongs to the account that solved it instead of being
+# shared globally.
+#
+#   [
+#     {
+#       "access_token": "...",
+#       "refresh_token": "...",
+#       "x5sec": "..."
+#     },
+#     { ... }
+#   ]
+#
+# Legacy layouts (a single object with "tokens"/"refresh_tokens" lists, or a
+# scalar "token"/"refresh_token" pair) are still read: they are normalised into
+# the array form on load and rewritten in the new shape on the next save.
+
+ACCESS_TOKEN_KEY = 'access_token'
+REFRESH_TOKEN_KEY = 'refresh_token'
+X5SEC_KEY = 'x5sec'
+X5SEC_DOMAIN = '.qwen.ai'
+
+# Keys that describe credentials rather than browser cookies. They never go
+# into the requests cookie jar.
+_CREDENTIAL_KEYS = (
+    ACCESS_TOKEN_KEY,
+    REFRESH_TOKEN_KEY,
+    X5SEC_KEY,
+    'tokens',
+    'token',
+    'refresh_tokens',
+)
 
 
 def _build_timezone_string() -> str:
@@ -102,238 +140,269 @@ def build_headers(token: Optional[str] = None) -> dict:
     return headers
 
 
-def load_cookies() -> dict:
-    """Load cookies from JSON file. Returns empty dict if file doesn't exist."""
+# ---------------------------------------------------------------------------
+# Schema normalisation
+# ---------------------------------------------------------------------------
+
+def _clean_account(entry: dict) -> dict:
+    """Return one account object with only known credential keys."""
+    account = {
+        ACCESS_TOKEN_KEY: str(entry.get(ACCESS_TOKEN_KEY) or '').strip(),
+        REFRESH_TOKEN_KEY: str(entry.get(REFRESH_TOKEN_KEY) or '').strip(),
+        X5SEC_KEY: str(entry.get(X5SEC_KEY) or '').strip(),
+    }
+    return account
+
+
+def normalize_accounts(raw) -> List[dict]:
+    """Normalise any supported on-disk shape into the array-of-accounts form.
+
+    Accepts the current array schema, the previous ``{"tokens": [...],
+    "refresh_tokens": [...], "x5sec": ...}`` object, and the legacy scalar
+    ``{"token": ..., "refresh_token": ...}`` object. Unknown keys are dropped:
+    the array schema is authoritative, so stray browser cookies cannot leak
+    back into the file.
+    """
+    accounts: List[dict] = []
+
+    if isinstance(raw, list):
+        for entry in raw:
+            if isinstance(entry, dict):
+                accounts.append(_clean_account(entry))
+        return accounts
+
+    if not isinstance(raw, dict):
+        return accounts
+
+    tokens = raw.get('tokens')
+    refresh_tokens = raw.get('refresh_tokens')
+    shared_x5sec = raw.get(X5SEC_KEY) or ''
+
+    if isinstance(tokens, list) and tokens:
+        if not isinstance(refresh_tokens, list):
+            refresh_tokens = []
+        for index, token in enumerate(tokens):
+            refresh = refresh_tokens[index] if index < len(refresh_tokens) else ''
+            accounts.append(
+                _clean_account(
+                    {
+                        ACCESS_TOKEN_KEY: token,
+                        REFRESH_TOKEN_KEY: refresh,
+                        # A legacy file has one shared captcha cookie; attach it
+                        # to the active account only.
+                        X5SEC_KEY: shared_x5sec if index == 0 else '',
+                    }
+                )
+            )
+        return accounts
+
+    legacy_access = raw.get('token') or raw.get(ACCESS_TOKEN_KEY)
+    legacy_refresh = raw.get('refresh_token') or raw.get(REFRESH_TOKEN_KEY)
+    if legacy_access or legacy_refresh:
+        accounts.append(
+            _clean_account(
+                {
+                    ACCESS_TOKEN_KEY: legacy_access,
+                    REFRESH_TOKEN_KEY: legacy_refresh,
+                    X5SEC_KEY: shared_x5sec,
+                }
+            )
+        )
+    return accounts
+
+
+def _is_legacy_shape(raw) -> bool:
+    """True when the on-disk document is not the array schema."""
+    return not isinstance(raw, list)
+
+
+# ---------------------------------------------------------------------------
+# Load / save
+# ---------------------------------------------------------------------------
+
+def load_accounts() -> List[dict]:
+    """Load and normalise the account list. Empty list when unavailable."""
     COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    if COOKIE_FILE.exists():
+    if not COOKIE_FILE.exists():
+        return []
+    try:
         with open(COOKIE_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    return {}
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return normalize_accounts(raw)
 
 
-def save_cookies(cookies_dict: dict) -> bool:
-    """Save cookies to JSON file. Returns True on success."""
+def load_cookies() -> List[dict]:
+    """Load the account array (the canonical on-disk structure)."""
+    return load_accounts()
+
+
+def save_accounts(accounts: List[dict]) -> bool:
+    """Persist the account array. Returns True on success."""
     try:
         COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        payload = [_clean_account(a) for a in accounts if isinstance(a, dict)]
         with open(COOKIE_FILE, 'w', encoding='utf-8') as f:
-            json.dump(cookies_dict, f, indent=2)
+            json.dump(payload, f, indent=2)
         return True
-    except IOError:
+    except (IOError, OSError):
         return False
 
 
-def get_active_token() -> Optional[str]:
-    """Get the first active (access) token from cookies.
-
-    Supports both the new 'tokens' list structure and the legacy 'token' field.
-    Returns None if no token is available.
-    """
-    cookies = load_cookies()
-    tokens = cookies.get('tokens')
-    if isinstance(tokens, list) and tokens:
-        return tokens[0]
-    # Fallback to legacy 'token' field
-    legacy = cookies.get('token')
-    if legacy:
-        return legacy
-    return None
-
-
-def get_active_refresh_token() -> Optional[str]:
-    """Get the refresh token paired with the active (first) access token.
-
-    Supports the 'refresh_tokens' list (index-aligned with 'tokens') and the
-    legacy scalar 'refresh_token' field.
-    """
-    cookies = load_cookies()
-    refresh_tokens = cookies.get('refresh_tokens')
-    if isinstance(refresh_tokens, list) and refresh_tokens:
-        return refresh_tokens[0]
-    legacy = cookies.get('refresh_token')
-    if isinstance(legacy, str) and legacy:
-        return legacy
-    return None
-
-
-def remove_first_token() -> bool:
-    """Remove (delete) the first (active) token from the tokens list and save cookies.
-
-    The rate-limited/exhausted token is discarded, not moved to the end
-    of the list. Its paired refresh token is removed from the parallel
-    'refresh_tokens' list.
-
-    Returns True if a token was removed and saved, False otherwise.
-    Also strips any legacy 'token' field to enforce the new structure.
-    """
-    cookies = load_cookies()
-    tokens = cookies.get('tokens', [])
-    if isinstance(tokens, list) and len(tokens) >= 1:
-        tokens.pop(0)
-        cookies['tokens'] = tokens
-        refresh_tokens = cookies.get('refresh_tokens')
-        if isinstance(refresh_tokens, list) and refresh_tokens:
-            refresh_tokens.pop(0)
-            cookies['refresh_tokens'] = refresh_tokens
-        # Drop legacy scalar fields if present
-        cookies.pop('token', None)
-        cookies.pop('refresh_token', None)
-        return save_cookies(cookies)
-    # Fallback: legacy single-token format with no list
-    if cookies.pop('token', None) is not None:
-        cookies.pop('refresh_token', None)
-        return save_cookies(cookies)
-    return False
-
-
-def rotate_first_token() -> bool:
-    """Deprecated alias for :func:`remove_first_token`.
-
-    Previously moved the first token to the end of the list; now removes
-    (deletes) it so rate-limited tokens are discarded. Kept for backward
-    compatibility with existing callers.
-    """
-    return remove_first_token()
-
-
-def get_token_count() -> int:
-    """Get the number of available tokens."""
-    cookies = load_cookies()
-    tokens = cookies.get('tokens', [])
-    if isinstance(tokens, list):
-        return len(tokens)
-    if cookies.get('token'):
-        return 1
-    return 0
+def save_cookies(accounts: List[dict]) -> bool:
+    """Persist the account array (canonical writer)."""
+    return save_accounts(accounts)
 
 
 # ---------------------------------------------------------------------------
-# Captcha cookie (x5sec)
+# Active account accessors (index 0 is active)
 # ---------------------------------------------------------------------------
-# Solving the slider captcha yields an `x5sec` cookie that the WAF accepts for
-# a while. It used to live only on the in-memory session, so every new process
-# had to solve the captcha again. It is now persisted alongside the tokens and
-# re-applied on client construction.
-#
-# Staleness is handled reactively rather than by TTL: an expired x5sec simply
-# produces another captcha challenge, which is solved and overwrites the value.
 
-X5SEC_KEY = 'x5sec'
-X5SEC_DOMAIN = '.qwen.ai'
+def get_active_account() -> Optional[dict]:
+    """Return the active (first) account object, or None."""
+    accounts = load_accounts()
+    return accounts[0] if accounts else None
 
 
-def get_x5sec() -> Optional[str]:
-    """Return the stored x5sec cookie, or None when absent/blank."""
-    try:
-        value = load_cookies().get(X5SEC_KEY)
-    except (OSError, ValueError):
+def _active_field(key: str) -> Optional[str]:
+    account = get_active_account()
+    if not account:
         return None
+    value = account.get(key)
     if isinstance(value, str) and value.strip():
         return value.strip()
     return None
 
 
+def get_active_token() -> Optional[str]:
+    """Access token of the active (first) account."""
+    return _active_field(ACCESS_TOKEN_KEY)
+
+
+def get_active_refresh_token() -> Optional[str]:
+    """Refresh token of the active (first) account."""
+    return _active_field(REFRESH_TOKEN_KEY)
+
+
+def get_token_count() -> int:
+    """Number of accounts in the rotation list."""
+    return len(load_accounts())
+
+
+def add_token(token: str, refresh_token: Optional[str] = None) -> bool:
+    """Append a new account. Returns True when it was saved.
+
+    A token without a refresh token cannot be renewed once it expires, but it
+    is still accepted so existing callers keep working.
+    """
+    if not isinstance(token, str) or not token.strip():
+        return False
+    accounts = load_accounts()
+    accounts.append(
+        _clean_account(
+            {
+                ACCESS_TOKEN_KEY: token,
+                REFRESH_TOKEN_KEY: refresh_token or '',
+            }
+        )
+    )
+    return save_accounts(accounts)
+
+
+def update_active_token(token: str, refresh_token: Optional[str] = None) -> bool:
+    """Replace the active account's access token in place, keeping its slot."""
+    if not isinstance(token, str) or not token.strip():
+        return False
+    accounts = load_accounts()
+    if accounts:
+        accounts[0][ACCESS_TOKEN_KEY] = token.strip()
+        if refresh_token:
+            accounts[0][REFRESH_TOKEN_KEY] = str(refresh_token).strip()
+    else:
+        accounts = [
+            _clean_account(
+                {ACCESS_TOKEN_KEY: token, REFRESH_TOKEN_KEY: refresh_token or ''}
+            )
+        ]
+    return save_accounts(accounts)
+
+
+def remove_first_token() -> bool:
+    """Discard the active (first) account and promote the next one.
+
+    The rate-limited/exhausted account is removed, not moved to the end, so the
+    next prompt uses a different account.
+    """
+    accounts = load_accounts()
+    if not accounts:
+        return False
+    accounts.pop(0)
+    return save_accounts(accounts)
+
+
+def rotate_first_token() -> bool:
+    """Deprecated alias for :func:`remove_first_token`."""
+    return remove_first_token()
+
+
+# ---------------------------------------------------------------------------
+# Captcha cookie (x5sec)
+# ---------------------------------------------------------------------------
+# Solving the slider captcha yields an `x5sec` cookie that the WAF accepts for a
+# while. It is stored on the account that solved it and re-applied when that
+# account becomes active, so a fresh process starts already verified.
+#
+# Staleness is handled reactively rather than by TTL: an expired x5sec simply
+# produces another captcha challenge, which is solved and overwrites the value.
+
+def get_x5sec() -> Optional[str]:
+    """x5sec cookie of the active account, or None when absent/blank."""
+    return _active_field(X5SEC_KEY)
+
+
 def save_x5sec(value: Optional[str]) -> bool:
-    """Persist the x5sec cookie. Returns True when it was written.
+    """Store the x5sec cookie on the active account.
 
     A blank value is ignored rather than clearing the stored one: a failed
     solve must never destroy a cookie that still works.
     """
     if not isinstance(value, str) or not value.strip():
         return False
-    try:
-        cookies = load_cookies()
-        if cookies.get(X5SEC_KEY) == value.strip():
-            return True  # unchanged, avoid a pointless rewrite
-        cookies[X5SEC_KEY] = value.strip()
-        return save_cookies(cookies)
-    except (OSError, ValueError):
-        return False
+    accounts = load_accounts()
+    if not accounts:
+        # No account yet: keep the value so it is not silently dropped.
+        accounts = [_clean_account({X5SEC_KEY: value})]
+    elif accounts[0].get(X5SEC_KEY) == value.strip():
+        return True  # unchanged, avoid a pointless rewrite
+    else:
+        accounts[0][X5SEC_KEY] = value.strip()
+    return save_accounts(accounts)
 
 
 def clear_x5sec() -> bool:
-    """Remove the stored x5sec cookie (used by /tokens style diagnostics)."""
-    try:
-        cookies = load_cookies()
-        if X5SEC_KEY not in cookies:
-            return False
-        cookies.pop(X5SEC_KEY, None)
-        return save_cookies(cookies)
-    except (OSError, ValueError):
+    """Remove the x5sec cookie from the active account."""
+    accounts = load_accounts()
+    if not accounts or not accounts[0].get(X5SEC_KEY):
         return False
+    accounts[0][X5SEC_KEY] = ''
+    return save_accounts(accounts)
 
 
-def add_token(token: str, refresh_token: Optional[str] = None) -> bool:
-    """Append an access token (and its paired refresh token) and save cookies.
-
-    ``refresh_token`` is optional for backward compatibility, but a token
-    without one cannot be renewed once the access token expires.
-
-    Returns True if the token was added and saved successfully.
-    """
-    cookies = load_cookies()
-    tokens = cookies.get('tokens', [])
-    if not isinstance(tokens, list):
-        tokens = []
-    tokens.append(token)
-    cookies['tokens'] = tokens
-    if refresh_token:
-        refresh_tokens = cookies.get('refresh_tokens', [])
-        if not isinstance(refresh_tokens, list):
-            refresh_tokens = []
-        # Keep the list index-aligned with 'tokens' so pairing survives rotation.
-        while len(refresh_tokens) < len(tokens) - 1:
-            refresh_tokens.append("")
-        refresh_tokens.append(refresh_token)
-        cookies['refresh_tokens'] = refresh_tokens
-        cookies.pop('refresh_token', None)
-    return save_cookies(cookies)
-
-
-def update_active_token(token: str, refresh_token: Optional[str] = None) -> bool:
-    """Replace the active (first) access token in place, keeping its slot.
-
-    Used after a successful refresh so the token stays at index 0 and the
-    paired refresh token is rotated with it.
-    """
-    cookies = load_cookies()
-    tokens = cookies.get('tokens')
-    if isinstance(tokens, list) and tokens:
-        tokens[0] = token
-        cookies['tokens'] = tokens
-    else:
-        cookies['tokens'] = [token]
-        cookies.pop('token', None)
-    if refresh_token:
-        refresh_tokens = cookies.get('refresh_tokens', [])
-        if not isinstance(refresh_tokens, list):
-            refresh_tokens = []
-        while len(refresh_tokens) < 1:
-            refresh_tokens.append("")
-        refresh_tokens[0] = refresh_token
-        cookies['refresh_tokens'] = refresh_tokens
-        cookies.pop('refresh_token', None)
-    return save_cookies(cookies)
-
+# ---------------------------------------------------------------------------
+# Session cookie construction
+# ---------------------------------------------------------------------------
 
 def build_cookies_with_active_token() -> dict:
-    """Build a cookies dict with the active (first) token set as the 'token' field.
+    """Build the cookie dict for the active account's session.
 
-    The session uses the single 'token' key for the active JWT, while the 'tokens'
-    list is preserved on disk but excluded from the outgoing session cookies.
-    The active refresh token is exposed as the scalar 'refresh_token' cookie
-    (the auth refresh endpoint reads it from there).
-
-    NOTE: x5sec is deliberately excluded here and applied domain-scoped in
-    QwenClient.__init__ (see apply_qwen_cookies), so the captcha cookie is only
-    sent to *.qwen.ai.
+    The session uses ``token`` for the JWT and ``refresh_token`` for the
+    renewal endpoint. ``x5sec`` is deliberately excluded here and applied
+    domain-scoped in ``QwenClient`` (see :func:`apply_qwen_cookies`), so the
+    captcha cookie is only sent to *.qwen.ai.
     """
-    cookies = load_cookies()
+    result: dict = {}
     active = get_active_token()
-    result = {
-        k: v
-        for k, v in cookies.items()
-        if k not in ('tokens', 'token', 'refresh_tokens', 'refresh_token', X5SEC_KEY)
-    }
     if active:
         result['qwen-theme'] = "dark"
         result['token'] = active
@@ -530,7 +599,6 @@ def ensure_valid_access_token() -> Optional[str]:
     return get_active_token()
 
 
-# NOTE: Do NOT cache cookies at module level.
-# Always call load_cookies() or build_cookies_with_active_token() fresh
+# NOTE: Do NOT cache accounts at module level.
+# Always call load_accounts() / build_cookies_with_active_token() fresh
 # to ensure token rotation is reflected.
-

@@ -14,7 +14,15 @@ from app.agent import configData, module
 def cookie_store(tmp_path, monkeypatch):
     path = tmp_path / "cookies.json"
     path.write_text(
-        json.dumps({"tokens": ["access-token"], "refresh_tokens": ["refresh-token"]}),
+        json.dumps(
+            [
+                {
+                    "access_token": "access-token",
+                    "refresh_token": "refresh-token",
+                    "x5sec": "",
+                }
+            ]
+        ),
         encoding="utf-8",
     )
     monkeypatch.setattr(configData, "COOKIE_FILE", path)
@@ -33,10 +41,12 @@ def test_save_and_get_x5sec(cookie_store):
     assert configData.save_x5sec("value-123") is True
     assert configData.get_x5sec() == "value-123"
     stored = json.loads(cookie_store.read_text(encoding="utf-8"))
-    assert stored["x5sec"] == "value-123"
-    # Tokens must be preserved, not replaced.
-    assert stored["tokens"] == ["access-token"]
-    assert stored["refresh_tokens"] == ["refresh-token"]
+    assert isinstance(stored, list)
+    entry = stored[0]
+    assert entry["x5sec"] == "value-123"
+    # Credentials must be preserved, not replaced.
+    assert entry["access_token"] == "access-token"
+    assert entry["refresh_token"] == "refresh-token"
 
 
 def test_save_x5sec_strips_whitespace(cookie_store):

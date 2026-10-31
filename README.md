@@ -210,34 +210,36 @@ The application authenticates with Qwen chat cookies stored in `config/cookies.j
 cp config/cookies.example.json config/cookies.json
 ```
 
-`config/cookies.json` is gitignored, so your real tokens are never committed. The recommended format uses a `tokens` list to support **multi-token rotation** (automatic failover on rate limits), with a parallel `refresh_tokens` list holding each token's paired refresh token:
+`config/cookies.json` is gitignored, so your real tokens are never committed. It is a JSON **array of accounts**: the first entry is active, and the rest are rotation fallbacks for **multi-account rotation** (automatic failover on rate limits). Each account carries its own access token, refresh token, and captcha cookie:
 
 ```json
-{
-  "qwen-theme": "dark",
-  "tokens": [
-    "your-first-access-token",
-    "your-second-access-token"
-  ],
-  "refresh_tokens": [
-    "your-first-refresh-token",
-    "your-second-refresh-token"
-  ]
-}
+[
+  {
+    "access_token": "your-first-access-token",
+    "refresh_token": "your-first-refresh-token",
+    "x5sec": ""
+  },
+  {
+    "access_token": "your-second-access-token",
+    "refresh_token": "your-second-refresh-token",
+    "x5sec": ""
+  }
+]
 ```
 
-- The **first token** in `tokens` is the active access token; `refresh_tokens` is index-aligned with it, so slot `i` pairs `tokens[i]` with `refresh_tokens[i]`.
-- When the access token expires (checked locally against the JWT `exp` claim, with a 60-second safety margin), the client calls `GET https://auth.qwen.ai/api/v2/auths/refresh` with the paired refresh token, stores the returned access **and** refresh tokens in place, and retries the request. A `401` from any endpoint triggers the same renewal and one retry, so an expired token never surfaces as a hard failure mid-task. Concurrent callers serialize on a lock, so a burst of requests causes exactly one refresh.
+- The **first entry** is the active account. `access_token` is sent as `Authorization: Bearer`, `refresh_token` renews it, and `x5sec` is the solved slider-captcha cookie for that account (filled in automatically; leave it empty).
+- Because `x5sec` is stored per account, a captcha solved once is reused on the next launch instead of being re-solved, and it stays with the account when rotation promotes the next one.
+- When the access token expires (checked locally against the JWT `exp` claim, with a 60-second safety margin), the client calls `GET https://auth.qwen.ai/api/v2/auths/refresh` with the account's refresh token, stores the returned access **and** refresh tokens in place, and retries the request. A `401` from any endpoint triggers the same renewal and one retry, so an expired token never surfaces as a hard failure mid-task. Concurrent callers serialize on a lock, so a burst of requests causes exactly one refresh.
 - When a `RateLimited` response is received, the application automatically:
   1. Downloads all chats from the rate-limited account via `/api/v2/chats/all`.
-  2. Removes the rate-limited token (and its paired refresh token) from `cookies.json`.
-  3. Recreates the client with the next token in the list.
+  2. Removes the rate-limited account from `cookies.json` (the next entry becomes active).
+  3. Recreates the client with the new active account.
   4. Uploads the downloaded chats to the new account (in-memory, no filesystem I/O).
   5. Re-applies the remembered system prompt choice (`system_software_engineer.md` / `system_cyber_security.md`) and user settings on the new account.
   6. Fetches chats on the new account, selects the migrated chat corresponding to the previous session, and resumes with its parent message ID.
   7. Retries the last prompt on the new account.
 
-The legacy single-token format (`"token": "..."`) and a scalar `"refresh_token"` are still supported as fallbacks.
+Older layouts are still read and migrated automatically on the next save: the flat `{"tokens": [...], "refresh_tokens": [...], "x5sec": ...}` object and the scalar `{"token": "...", "refresh_token": "..."}` pair.
 
 You can manage tokens at runtime:
 
