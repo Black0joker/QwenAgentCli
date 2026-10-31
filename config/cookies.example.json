@@ -1,0 +1,19 @@
+{
+  "_comment": [
+    "Copy this file to config/cookies.json (gitignored) and fill in your tokens.",
+    "The first entry in 'tokens' is the active access token.",
+    "'refresh_tokens' is index-aligned: refresh_tokens[i] pairs with tokens[i].",
+    "A token without a refresh token cannot be renewed once it expires.",
+    "You can also add tokens at runtime with /add_token, or create an",
+    "account with /register_account, which appends here automatically."
+  ],
+  "qwen-theme": "dark",
+  "tokens": [
+    "REPLACE_WITH_ACCESS_TOKEN",
+    "OPTIONAL_SECOND_ACCESS_TOKEN"
+  ],
+  "refresh_tokens": [
+    "REPLACE_WITH_REFRESH_TOKEN",
+    "OPTIONAL_SECOND_REFRESH_TOKEN"
+  ]
+}

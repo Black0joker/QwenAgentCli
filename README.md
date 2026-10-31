@@ -54,7 +54,10 @@ QwenAgentCli/
 ├── build/                  # PyInstaller build output (gitignored)
 ├── dist/                   # PyInstaller distribution output (gitignored)
 ├── config/
-│   └── cookies.json        # Authentication cookies (gitignored)
+│   ├── cookies.json        # Authentication tokens (gitignored)
+│   ├── cookies.example.json # Template for cookies.json (committed)
+│   ├── mcp.json            # MCP server definitions (gitignored; may hold API keys)
+│   └── mcp.example.json    # Template for mcp.json (committed)
 ├── logs/                   # Stream and tool call logs (gitignored)
 │   ├── agent.log           # General agent log
 │   ├── tool_calls.log      # Structured tool invocation log (JSON lines)
@@ -128,8 +131,9 @@ This section walks you through running QwenAgent from source, compiling it into 
    pip install -r requirements.txt
    ```
 3. **Configure authentication** (optional for first launch — the app boots without tokens):
-   - Create the `config/` directory if it doesn't exist.
+   - Copy the template: `cp config/cookies.example.json config/cookies.json` (or create the `config/` directory if it doesn't exist).
    - Add your token(s) to `config/cookies.json` (see [Configuration](#configuration)), or use `/register_account` / `/add_token` inside the app.
+   - `config/cookies.json` and `config/mcp.json` are gitignored; only the `*.example.json` templates are committed.
 4. **Run the application:**
    ```bash
    python main.py
@@ -177,7 +181,8 @@ After compilation, the executable resolves its config and log paths **relative t
 ├── system_software_engineer.md  # System prompt — MUST be in the same directory as the executable
 ├── system_cyber_security.md     # System prompt — MUST be in the same directory as the executable
 ├── config/
-│   └── cookies.json       # Authentication tokens (created automatically on first run if missing)
+│   ├── cookies.json       # Authentication tokens (created automatically on first run if missing)
+│   └── mcp.json           # Optional: MCP servers (see config/mcp.example.json)
 └── logs/                  # Created automatically at runtime
     ├── agent.log
     ├── tool_calls.log
@@ -199,7 +204,13 @@ After compilation, the executable resolves its config and log paths **relative t
 
 ### Authentication
 
-The application authenticates with Qwen chat cookies stored in `config/cookies.json`. If the file is missing or empty, the app still boots and suggests creating an account with `/register_account` or adding a token with `/add_token`. The recommended format uses a `tokens` list to support **multi-token rotation** (automatic failover on rate limits), with a parallel `refresh_tokens` list holding each token's paired refresh token:
+The application authenticates with Qwen chat cookies stored in `config/cookies.json`. If the file is missing or empty, the app still boots and suggests creating an account with `/register_account` or adding a token with `/add_token`. Start from the committed template:
+
+```bash
+cp config/cookies.example.json config/cookies.json
+```
+
+`config/cookies.json` is gitignored, so your real tokens are never committed. The recommended format uses a `tokens` list to support **multi-token rotation** (automatic failover on rate limits), with a parallel `refresh_tokens` list holding each token's paired refresh token:
 
 ```json
 {
@@ -399,7 +410,7 @@ The resulting executable will be named `QwenAgent`. Config and logs are stored r
 ## Security
 
 - All file and shell tool operations are validated against the workspace root using `os.path.commonpath` to prevent path traversal attacks.
-- Sensitive files (`cookies.json`, `cert.pem`, logs) are excluded from version control via `.gitignore`.
+- Sensitive files (`config/cookies.json`, `config/mcp.json`, `cert.pem`, logs) are excluded from version control via `.gitignore`; only the `*.example.json` templates are committed. Note that ignoring a file does nothing while git still tracks it, so `cookies.json` was removed from the index with `git rm --cached` — the local file is untouched.
 - Tool permission system allows users to approve, deny, or auto-approve tool executions per-session.
 - Shell commands fall back to PowerShell on Windows when the command is not found as a direct executable.
 - The replace/edit engine never auto-applies fuzzy matches; ambiguous matches are rejected with structured errors, and all writes are atomic.

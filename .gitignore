@@ -45,6 +45,7 @@ cert.pem
 
 # Config with sensitive data
 config/cookies.json
+!config/cookies.example.json
 # MCP server definitions (may embed API keys in env/headers)
 config/mcp.json
 !config/mcp.example.json
