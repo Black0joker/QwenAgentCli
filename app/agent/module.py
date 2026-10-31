@@ -1753,12 +1753,20 @@ MCP_SYSTEM_PROMPT_HEADER = "## MCP TOOLS (LIVE)"
 MCP_SYSTEM_PROMPT_INTRO = (
     "These tools come from MCP servers connected to this client. Call them "
     "exactly like built-in tools using the full mcp__<server>__<tool> name. "
-    "Arguments follow the schema shown; optional arguments are marked with '?'. "
+    "Arguments show their type plus a short hint or the allowed values in "
+    "parentheses; optional arguments are marked with '?'. Read the hint before "
+    "building a value: servers often require a specific ID format, and a wrong "
+    "format fails with an unhelpful error such as 'Requested entity was not "
+    "found'. When a hint is truncated or ambiguous, call a read-only lookup tool "
+    "(for example get_*/list_* ) to obtain the exact identifier instead of "
+    "guessing or reusing a value another tool returned under a different name. "
     "Tools marked [read-only] never modify state. Only the names listed here "
     "exist: never invent one. If a call returns error_code MCP_SERVER_DOWN or "
     "MCP_NOT_STARTED the server is unreachable, so fall back to a built-in tool "
-    "instead of retrying. This list is refreshed by /mcp reload; after a reload "
-    "the names below may be out of date until the next prompt."
+    "instead of retrying. A result with a 'note' saying the result is empty "
+    "means the server found nothing - do not repeat the identical call. This "
+    "list is refreshed by /mcp reload; after a reload the names below may be "
+    "out of date until the next prompt."
 )
 
 

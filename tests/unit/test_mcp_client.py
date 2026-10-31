@@ -266,6 +266,37 @@ def test_result_to_envelope_text_only_unaffected():
     assert "structured" not in envelope["result"]
 
 
+# ---------------------------------------------------------------------------
+# Empty results must not read as plain success
+# ---------------------------------------------------------------------------
+
+def test_empty_structured_result_is_annotated():
+    result = SimpleNamespace(content=[], structuredContent={}, isError=False)
+    envelope = mc.result_to_envelope("mcp__stitch__list_screens", result)
+    assert envelope["status"] == "success"
+    assert "note" in envelope["result"]
+    assert "empty result" in envelope["result"]["note"]
+
+
+def test_fully_empty_result_is_annotated():
+    result = SimpleNamespace(content=[], structuredContent=None, isError=False)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert "note" in envelope["result"]
+
+
+def test_non_empty_result_has_no_note():
+    result = SimpleNamespace(content=[], structuredContent={"projects": []}, isError=False)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert "note" not in envelope["result"]
+
+
+def test_error_result_has_no_empty_note():
+    result = SimpleNamespace(content=[_text_block("boom")], isError=True)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert "note" not in envelope["result"]
+    assert envelope["result"]["error_msg"] == "boom"
+
+
 def test_result_to_envelope_renders_images_and_resources():
     image = SimpleNamespace(type="image", mimeType="image/png", data="AAAA")
     resource = SimpleNamespace(type="resource", resource=SimpleNamespace(uri="file://x", text="body"))
@@ -327,6 +358,76 @@ def test_build_catalog_renders_args_and_flags():
     assert "path: string" in catalog
     assert "[read-only]" in catalog
     assert "does a thing" in catalog
+
+
+# ---------------------------------------------------------------------------
+# Parameter hints (the Stitch projectId regression)
+# ---------------------------------------------------------------------------
+
+def test_catalog_includes_parameter_hint():
+    schema = {
+        "properties": {
+            "projectId": {
+                "type": "string",
+                "description": "Required. Identifier. The project ID to list screens for, "
+                               "example: '123', without the `projects/` prefix.",
+            }
+        },
+        "required": ["projectId"],
+    }
+    catalog = mc.build_catalog([_tool_info(schema=schema)])
+    assert "projectId: string" in catalog
+    assert "without the `projects/` prefix" in catalog
+
+
+def test_catalog_includes_enum_values():
+    schema = {
+        "properties": {
+            "deviceType": {"type": "string", "enum": ["MOBILE", "DESKTOP", "TABLET"]}
+        }
+    }
+    catalog = mc.build_catalog([_tool_info(schema=schema)])
+    assert "MOBILE|DESKTOP|TABLET" in catalog
+
+
+def test_catalog_hint_drops_boilerplate():
+    schema = {
+        "properties": {
+            "name": {"type": "string", "description": "Required. The resource name."}
+        }
+    }
+    catalog = mc.build_catalog([_tool_info(schema=schema)])
+    assert "Required." not in catalog
+    assert "The resource name" in catalog
+
+
+def test_catalog_hint_truncates_but_keeps_important_clause():
+    long_prefix = "Optional. " + ("blah " * 80)
+    schema = {
+        "properties": {
+            "id": {
+                "type": "string",
+                "description": long_prefix + "Format: `projects/{project}`",
+            }
+        }
+    }
+    catalog = mc.build_catalog([_tool_info(schema=schema)])
+    assert "Format: `projects/{project}`" in catalog
+    assert len(catalog) < 400
+
+
+def test_catalog_hint_respects_limit():
+    schema = {
+        "properties": {"a": {"type": "string", "description": "word " * 200}}
+    }
+    catalog = mc.build_catalog([_tool_info(schema=schema)])
+    assert "..." in catalog
+
+
+def test_param_hint_handles_empty_and_none():
+    assert mc._param_hint(None) == ""
+    assert mc._param_hint("") == ""
+    assert mc._param_hint("Required.") == ""
 
 
 def test_build_catalog_marks_optional_args():

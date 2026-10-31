@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -48,7 +49,23 @@ MCP_LOG_DIR = _BASE_DIR / "logs" / "mcp"
 DEFAULT_CALL_TIMEOUT = 120.0
 DEFAULT_CONNECT_TIMEOUT = 30.0
 # Keep the injected catalog small: it is re-sent with every prompt.
-DEFAULT_CATALOG_CHAR_BUDGET = 6000
+DEFAULT_CATALOG_CHAR_BUDGET = 16000
+# Per-parameter hint length. Long enough to keep "without the `projects/`
+# prefix" and similar format rules, short enough to stay cheap.
+DEFAULT_PARAM_HINT_CHARS = 150
+
+# "Required. Identifier. The ..." boilerplate carries no information.
+_PARAM_BOILERPLATE = re.compile(
+    r"^(?:(?:Required|Optional|Output only|Input only|Identifier)\.\s*)+",
+    re.IGNORECASE,
+)
+# A format rule that must survive truncation, wherever it sits in the text.
+_PARAM_IMPORTANT_CLAUSE = re.compile(
+    r"(?:without the\s+`?[\w/{}.-]+`?\s+prefix"
+    r"|Format:\s*`[^`]+`"
+    r"|Example:\s*`[^`]+`)",
+    re.IGNORECASE,
+)
 # MCP results are passed through untruncated. A text block that merely
 # restates structuredContent is dropped (see result_to_envelope); nothing else
 # is trimmed or pruned.
@@ -307,6 +324,14 @@ def result_to_envelope(qualified_name: str, result: Any) -> Dict[str, Any]:
     }
     if is_error:
         envelope["result"].setdefault("error_msg", payload.get("content") or "MCP server reported an error")
+    elif not payload or payload == {"structured": {}} or payload == {"content": ""}:
+        # Some servers answer an empty result with an empty object. Reporting a
+        # bare success made the model treat "nothing exists yet" as "it worked,
+        # the list is just empty" and retry the same call.
+        envelope["result"]["note"] = (
+            "empty result: the server returned no data (nothing found, or the "
+            "requested entity does not exist yet)"
+        )
     return envelope
 
 
@@ -335,15 +360,44 @@ def resolve_read_only(
     return bool(hint)
 
 
+def _param_hint(description: Any, limit: int = DEFAULT_PARAM_HINT_CHARS) -> str:
+    """Condense a parameter description into a single usable hint.
+
+    Schemas carry the information that prevents wrong argument values (e.g.
+    "the project ID, without the `projects/` prefix"). A catalog of bare types
+    loses it, so each parameter keeps a bounded hint. Boilerplate prefixes
+    ("Required.", "Optional.") are stripped, and a trailing Format/Example/
+    "without the X prefix" clause is preserved even when it would otherwise be
+    truncated away.
+    """
+    text = " ".join(str(description or "").split())
+    text = _PARAM_BOILERPLATE.sub("", text).strip().rstrip(".")
+    if not text:
+        return ""
+    if len(text) <= limit:
+        return text
+
+    match = _PARAM_IMPORTANT_CLAUSE.search(text)
+    if match:
+        clause = match.group(0).strip()
+        head_room = max(0, limit - len(clause) - 4)
+        head = text[:head_room].rstrip()
+        return f"{head} ... {clause}" if head else clause
+    return text[:limit].rstrip() + "..."
+
+
 def build_catalog(
     tools: List[MCPToolInfo],
     budget: int = DEFAULT_CATALOG_CHAR_BUDGET,
 ) -> str:
     """Render the tool catalog injected into the prompt.
 
-    One line per tool: ``name {arg: type, ...} - description``. Stops adding
-    lines once the character budget is exhausted and appends a note so the
-    model knows the list is partial.
+    One line per tool: ``name {arg: type (hint|enum), ...} - description``.
+    Parameter hints and enum values are included because they carry the
+    argument-format rules that types alone do not (a bare ``projectId: string``
+    invites a value the server rejects). Stops adding lines once the character
+    budget is exhausted and appends a note so the model knows the list is
+    partial.
     """
     if not tools:
         return ""
@@ -359,11 +413,19 @@ def build_catalog(
 
         arg_bits = []
         for arg_name, arg_spec in properties.items():
-            arg_type = "string"
-            if isinstance(arg_spec, dict):
-                arg_type = str(arg_spec.get("type") or "string")
+            spec = arg_spec if isinstance(arg_spec, dict) else {}
+            arg_type = str(spec.get("type") or "string")
             marker = "" if arg_name in required else "?"
-            arg_bits.append(f"{arg_name}{marker}: {arg_type}")
+            bit = f"{arg_name}{marker}: {arg_type}"
+
+            enum_values = spec.get("enum")
+            if isinstance(enum_values, list) and enum_values:
+                bit += " (" + "|".join(str(v) for v in enum_values) + ")"
+            else:
+                hint = _param_hint(spec.get("description"))
+                if hint:
+                    bit += f" ({hint})"
+            arg_bits.append(bit)
 
         description = " ".join((info.description or "").split())
         if len(description) > 160:
