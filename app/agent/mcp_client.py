@@ -398,6 +398,7 @@ class MCPManager:
         self._errors: Dict[str, str] = {}
         self._stderr_handles: List[Any] = []
         self._lock = threading.Lock()
+        self._lifecycle_lock = threading.RLock()
         self._started = False
 
     # -- lifecycle ---------------------------------------------------------
@@ -412,7 +413,7 @@ class MCPManager:
         Returns ``True`` when at least one server connected. Never raises:
         startup problems are logged and surfaced through :meth:`status`.
         """
-        with self._lock:
+        with self._lifecycle_lock:
             if self._started:
                 return bool(self._sessions)
             try:
@@ -429,13 +430,18 @@ class MCPManager:
 
             self._configs = {c.name: c for c in enabled}
             self._started = True
+            self._ready.clear()
 
-            self._loop = asyncio.new_event_loop()
+            # The loop is created and owned by the thread itself; storing one
+            # here as well would leak a second loop and race on self._loop.
             self._thread = threading.Thread(
                 target=self._run_loop, name="mcp-event-loop", daemon=True
             )
             self._thread.start()
-            self._ready.wait(timeout=5)
+            if not self._ready.wait(timeout=5):
+                Logger.error("MCP: event loop thread did not start")
+                self._started = False
+                return False
 
         for config in enabled:
             self._connect(config, timeout)
@@ -571,41 +577,54 @@ class MCPManager:
                 read_only=resolve_read_only(config, tool.name, tool.annotations),
             )
 
-    def stop(self, timeout: float = 5.0) -> None:
-        """Signal every supervisor to close and stop the loop thread."""
-        if not self._started or self._loop is None:
-            return
+    def stop(self, timeout: float = 8.0) -> None:
+        """Signal every supervisor to close, then stop the loop thread.
 
-        for stop_event in list(self._stop_events.values()):
+        Order matters: the transport must be closed *inside* the loop before
+        the loop stops, otherwise the supervisor task is destroyed mid-cleanup
+        and its child process is orphaned.
+        """
+        with self._lifecycle_lock:
+            if not self._started or self._loop is None:
+                return
+            loop = self._loop
+            supervisors = list(self._supervisors.values())
+
+            for stop_event in list(self._stop_events.values()):
+                try:
+                    loop.call_soon_threadsafe(stop_event.set)
+                except RuntimeError:
+                    pass
+
+            # Wait for the supervisors to unwind their AsyncExitStack.
+            deadline = time.time() + timeout
+            for future in supervisors:
+                remaining = max(0.0, deadline - time.time())
+                try:
+                    future.result(timeout=remaining)
+                except Exception:  # noqa: BLE001 - includes cancellation
+                    pass
+
             try:
-                self._loop.call_soon_threadsafe(stop_event.set)
+                loop.call_soon_threadsafe(loop.stop)
             except RuntimeError:
                 pass
+            if self._thread is not None:
+                self._thread.join(timeout=timeout)
 
-        deadline = time.time() + timeout
-        while self._supervisors and time.time() < deadline:
-            if all(f.done() for f in self._supervisors.values()):
-                break
-            time.sleep(0.05)
-
-        try:
-            self._loop.call_soon_threadsafe(self._loop.stop)
-        except RuntimeError:
-            pass
-        if self._thread is not None:
-            self._thread.join(timeout=timeout)
-
-        for handle in self._stderr_handles:
-            try:
-                handle.close()
-            except OSError:
-                pass
-        self._stderr_handles.clear()
-        self._sessions.clear()
-        self._supervisors.clear()
-        self._stop_events.clear()
-        self._started = False
-        Logger.info("MCP: stopped")
+            for handle in self._stderr_handles:
+                try:
+                    handle.close()
+                except OSError:
+                    pass
+            self._stderr_handles.clear()
+            self._sessions.clear()
+            self._supervisors.clear()
+            self._stop_events.clear()
+            self._thread = None
+            self._loop = None
+            self._started = False
+            Logger.info("MCP: stopped")
 
     # -- queries -----------------------------------------------------------
 
