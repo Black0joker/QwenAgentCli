@@ -151,6 +151,77 @@ def test_unknown_tool(workspace):
     assert result["result"]["tool"] == "does_not_exist"
 
 
+# ---------------------------------------------------------------------------
+# MCP dispatch
+# ---------------------------------------------------------------------------
+
+def test_mcp_tool_dispatches_to_manager(monkeypatch):
+    calls = []
+
+    def fake_call(name, arguments):
+        calls.append((name, arguments))
+        return {"status": "success", "tool": name, "result": {"content": "ok"}}
+
+    monkeypatch.setattr(module, "call_mcp_tool", fake_call)
+    result = module.execute_tool("mcp__filesystem__read_file", {"path": "a.txt"})
+    assert result["status"] == "success"
+    assert calls == [("mcp__filesystem__read_file", {"path": "a.txt"})]
+
+
+def test_mcp_tool_bypasses_workspace_path_jail(monkeypatch):
+    """An MCP path argument must reach the server, not trip the traversal guard."""
+    captured = {}
+
+    def fake_call(name, arguments):
+        captured.update(arguments)
+        return {"status": "success", "tool": name, "result": {}}
+
+    monkeypatch.setattr(module, "call_mcp_tool", fake_call)
+    result = module.execute_tool("mcp__fs__read_file", {"path": "../../etc/passwd"})
+    assert result["status"] == "success"
+    assert captured["path"] == "../../etc/passwd"
+
+
+def test_mcp_tool_unstarted_returns_error(workspace):
+    """With no manager running the dispatch returns a structured error."""
+    result = module.execute_tool("mcp__ghost__tool", {})
+    assert result["status"] == "error"
+    assert result["result"]["error_code"] in ("MCP_NOT_STARTED", "MCP_SERVER_DOWN")
+
+
+def test_expected_tools_includes_live_mcp_tools(monkeypatch):
+    class FakeManager:
+        started = True
+
+        def list_tools(self):
+            from app.agent.mcp_client import MCPToolInfo
+            return {
+                "mcp__fs__read": MCPToolInfo(
+                    server="fs",
+                    tool="read",
+                    qualified_name="mcp__fs__read",
+                    input_schema={"properties": {"path": {"type": "string"}}},
+                )
+            }
+
+    monkeypatch.setattr(module, "get_mcp_manager", lambda: FakeManager())
+    names = [tool["tool"] for tool in module.get_expected_tools()]
+    assert "mcp__fs__read" in names
+    assert "read_file" in names
+
+
+def test_expected_tools_without_mcp_is_static(monkeypatch):
+    class DeadManager:
+        started = False
+
+        def list_tools(self):  # pragma: no cover - must not be called
+            raise AssertionError("should not be consulted")
+
+    monkeypatch.setattr(module, "get_mcp_manager", lambda: DeadManager())
+    assert module.get_expected_tools() == module.EXPECTED_TOOLS
+
+
+
 def test_run_shell_command_foreground(workspace):
     result = module.execute_tool(
         "run_shell_command",

@@ -32,6 +32,7 @@ from app.agent.configData import (
 )
 from app.agent.logger import Logger
 from app.agent.edit_file import edit_file as _edit_file
+from app.agent.mcp_client import is_mcp_tool, call_mcp_tool, get_mcp_manager
 
 # Global working directory that can be updated dynamically
 CURRENT_PATH = os.getcwd()
@@ -1851,6 +1852,29 @@ EXPECTED_TOOLS=[
 ]
 
 
+def get_expected_tools() -> list:
+    """Return the built-in tool catalogue plus any live MCP tools.
+
+    MCP entries are appended from the running manager so the no-action retry
+    hint advertises them without duplicating a static list. When no MCP server
+    is running this is exactly ``EXPECTED_TOOLS``.
+    """
+    tools = list(EXPECTED_TOOLS)
+    try:
+        manager = get_mcp_manager()
+        if manager.started:
+            for info in manager.list_tools().values():
+                tools.append(
+                    {
+                        "tool": info.qualified_name,
+                        "arguments": info.input_schema or {},
+                    }
+                )
+    except Exception as exc:  # noqa: BLE001 - never break the retry hint
+        Logger.warn(f"Could not append MCP tools to the expected-tool list: {exc}")
+    return tools
+
+
 
 
 # ---------------------------------------------------------------------------
@@ -2387,6 +2411,15 @@ def execute_tool(name: str, arguments: dict):
                     "path": arguments['path'],
                     "result": error_result
                 }
+        elif is_mcp_tool(name):
+            # MCP tools are namespaced mcp__<server>__<tool> and dispatched to
+            # their server. They are deliberately excluded from the workspace
+            # path jail above: the server owns its own sandboxing, which is
+            # scoped by config/mcp.json (allow_outside_workspace).
+            Logger.tool(name, arguments)
+            result = call_mcp_tool(name, arguments)
+            Logger.tool_result(name, result)
+            return result
         else:
             Logger.error(f"Tool execution failed: Unknown tool '{name}' with args={arguments}")
             return {

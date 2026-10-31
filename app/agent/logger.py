@@ -27,6 +27,27 @@ class Logger:
         return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     @staticmethod
+    def _emit(text: str):
+        """Print to the console without ever raising on a non-UTF-8 console.
+
+        Windows consoles default to cp1252, which cannot encode the check/cross
+        glyphs or box characters used in log lines. A failed print here used to
+        propagate out of tool logging and turn a successful tool call into an
+        error, so encoding problems are always swallowed.
+        """
+        try:
+            print(text)
+        except UnicodeEncodeError:
+            encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+            safe = text.encode(encoding, errors="replace").decode(encoding, errors="replace")
+            try:
+                print(safe)
+            except Exception:  # noqa: BLE001 - logging must never break a call
+                pass
+        except Exception:  # noqa: BLE001 - closed/broken stream
+            pass
+
+    @staticmethod
     def _write(level: str, message: str):
         try:
             Logger.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -34,7 +55,7 @@ class Logger:
                 f.write(f"[{Logger._timestamp()}] [{level}] {message}\n")
         except Exception as e:
             # Fallback to stderr if logging fails
-            print(f"[LOG ERROR] Could not write to log file: {e}")
+            Logger._emit(f"[LOG ERROR] Could not write to log file: {e}")
 
     @staticmethod
     def _write_tool_log(entry: dict):
@@ -44,31 +65,31 @@ class Logger:
             with Logger.TOOL_LOG_FILE.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         except Exception as e:
-            print(f"[LOG ERROR] Could not write to tool log file: {e}")
+            Logger._emit(f"[LOG ERROR] Could not write to tool log file: {e}")
 
     @staticmethod
     def info(message):
-        print(f"{Logger.BLUE}[*]{Logger.RESET} [{Logger._timestamp()}] {message}")
+        Logger._emit(f"{Logger.BLUE}[*]{Logger.RESET} [{Logger._timestamp()}] {message}")
         Logger._write("INFO", message)
 
     @staticmethod
     def success(message):
-        print(f"{Logger.GREEN}[+]{Logger.RESET} [{Logger._timestamp()}] {message}")
+        Logger._emit(f"{Logger.GREEN}[+]{Logger.RESET} [{Logger._timestamp()}] {message}")
         Logger._write("SUCCESS", message)
 
     @staticmethod
     def warn(message):
-        print(f"{Logger.YELLOW}[!]{Logger.RESET} [{Logger._timestamp()}] {message}")
+        Logger._emit(f"{Logger.YELLOW}[!]{Logger.RESET} [{Logger._timestamp()}] {message}")
         Logger._write("WARNING", message)
 
     @staticmethod
     def error(message):
-        print(f"{Logger.RED}[x]{Logger.RESET} [{Logger._timestamp()}] {message}")
+        Logger._emit(f"{Logger.RED}[x]{Logger.RESET} [{Logger._timestamp()}] {message}")
         Logger._write("ERROR", message)
 
     @staticmethod
     def debug(message):
-        print(f"{Logger.GRAY}[D]{Logger.RESET} [{Logger._timestamp()}] {message}")
+        Logger._emit(f"{Logger.GRAY}[D]{Logger.RESET} [{Logger._timestamp()}] {message}")
         Logger._write("DEBUG", message)
 
     @staticmethod
@@ -162,8 +183,8 @@ class Logger:
         # Console output
         check = f"{Logger.GREEN}\u2713{Logger.RESET}"
         args_str = json.dumps(args, ensure_ascii=False)
-        print(f"{check} {Logger.BOLD}{display}{Logger.RESET} {Logger.CYAN}{msg}{Logger.RESET}")
-        print(f"  {Logger.GRAY}Args: {args_str}{Logger.RESET} [{Logger._timestamp()}]")
+        Logger._emit(f"{check} {Logger.BOLD}{display}{Logger.RESET} {Logger.CYAN}{msg}{Logger.RESET}")
+        Logger._emit(f"  {Logger.GRAY}Args: {args_str}{Logger.RESET} [{Logger._timestamp()}]")
 
         # Log the command specifically for run_shell_command
         if tool_name =="run_shell_command":
@@ -216,7 +237,7 @@ class Logger:
         if len(result_summary) > 200:
             result_summary = result_summary[:200] + "..."
 
-        print(f"  {icon} {Logger.BOLD}{display} Result{Logger.RESET}: {result_summary} [{Logger._timestamp()}]")
+        Logger._emit(f"  {icon} {Logger.BOLD}{display} Result{Logger.RESET}: {result_summary} [{Logger._timestamp()}]")
         Logger._write(level, f"{display}: status={status} | {result_summary}")
 
         # Also append to structured tool log
