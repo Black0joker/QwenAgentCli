@@ -34,6 +34,40 @@ def test_parse_config_accepts_bare_mapping():
     assert [c.name for c in configs] == ["one"]
 
 
+def test_parse_config_accepts_opencode_shape():
+    """OpenCode's {"mcp": {...}} document with type: remote must work as-is."""
+    raw = {
+        "$schema": "https://opencode.ai/config.json",
+        "mcp": {
+            "stitch": {
+                "type": "remote",
+                "url": "https://stitch.googleapis.com/mcp",
+                "enabled": True,
+                "headers": {"X-Goog-Api-Key": "key"},
+            }
+        },
+    }
+    configs = mc.parse_config(raw)
+    assert len(configs) == 1
+    config = configs[0]
+    assert config.name == "stitch"
+    assert config.transport == "http"
+    assert config.url == "https://stitch.googleapis.com/mcp"
+    assert config.headers == {"X-Goog-Api-Key": "key"}
+    assert config.enabled is True
+
+
+def test_parse_config_local_type_is_stdio():
+    config = mc.parse_config({"mcp": {"local": {"type": "local", "command": "uvx"}}})[0]
+    assert config.transport == "stdio"
+
+
+def test_parse_config_servers_key_wins_over_mcp():
+    raw = {"servers": {"a": {"command": "x"}}, "mcp": {"b": {"command": "y"}}}
+    assert [c.name for c in mc.parse_config(raw)] == ["a"]
+
+
+
 def test_parse_config_defaults():
     config = mc.parse_config({"a": {"command": "x"}})[0]
     assert config.enabled is True

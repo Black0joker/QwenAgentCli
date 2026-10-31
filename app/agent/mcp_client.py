@@ -99,8 +99,13 @@ class MCPConfigError(ValueError):
 
 def _detect_transport(entry: Dict[str, Any]) -> str:
     declared = str(entry.get("transport") or entry.get("type") or "").lower().strip()
-    if declared in ("stdio", "http", "streamable_http", "streamable-http", "sse"):
-        return "http" if declared.startswith("streamable") else declared
+    # "remote"/"local" are the OpenCode-style aliases.
+    if declared in ("remote", "http", "streamable_http", "streamable-http"):
+        return "http"
+    if declared in ("sse",):
+        return "sse"
+    if declared in ("stdio", "local"):
+        return "stdio"
     if entry.get("command"):
         return "stdio"
     if entry.get("url"):
@@ -118,9 +123,14 @@ def parse_config(raw: Dict[str, Any], base_dir: Optional[Path] = None) -> List[M
     if not isinstance(raw, dict):
         raise MCPConfigError("top level must be a JSON object")
 
-    servers = raw.get("servers", raw)
+    servers = raw.get("servers")
+    if servers is None:
+        # OpenCode / Claude-compatible shape: {"mcp": {"<name>": {...}}}
+        servers = raw.get("mcp")
+    if servers is None:
+        servers = raw
     if not isinstance(servers, dict):
-        raise MCPConfigError("'servers' must be a JSON object")
+        raise MCPConfigError("'servers' (or 'mcp') must be a JSON object")
 
     base = Path(base_dir or _BASE_DIR)
     configs: List[MCPServerConfig] = []
