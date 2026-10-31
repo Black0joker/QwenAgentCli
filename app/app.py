@@ -865,8 +865,54 @@ class MainApp(App):
     def _tool_display(self, tool: str) -> str:
         return self._TOOL_DISPLAY_NAMES.get(tool, tool)
 
+    # Tool categories that render a click-to-expand payload block under the
+    # tool card. MCP tools carry structured arguments worth inspecting; the
+    # built-in tools already have purpose-built summaries.
+    TOOLS_WITH_DETAIL = ("mcp__",)
+
+    def _wants_detail(self, tool: str) -> bool:
+        """True when this tool's card should offer the expandable payload."""
+        return any(tool.startswith(prefix) for prefix in self.TOOLS_WITH_DETAIL)
+
+    def _tool_detail_sections(self, tool: str, args: dict, result=None):
+        """Build the (title, text) sections shown under an MCP tool card.
+
+        Arguments are always included; the response is added once the call has
+        finished. Both are display-capped by ``format_detail`` — the values the
+        model received are untouched.
+        """
+        from app.widgets.conversation import format_detail
+
+        if not self._wants_detail(tool):
+            return None
+
+        sections = []
+        args_text = format_detail(args if args else {}, "arguments")
+        if args_text:
+            sections.append(("arguments", args_text))
+        if result is not None:
+            result_text = format_detail(result, "response")
+            if result_text:
+                sections.append(("response", result_text))
+        return sections or None
+
     def _tool_arg_summary(self, tool: str, args: dict) -> str:
         """Return a short human-readable summary of a tool's arguments."""
+        if tool.startswith("mcp__"):
+            # Show the identifying arguments inline; the full object is in the
+            # expandable block below the card.
+            if not isinstance(args, dict) or not args:
+                return ""
+            parts = []
+            for key in ("projectId", "name", "title", "prompt", "filter"):
+                if key in args and args[key] not in (None, ""):
+                    value = str(args[key])
+                    if len(value) > 48:
+                        value = value[:45] + "..."
+                    parts.append(f"{key}={value}")
+            if not parts:
+                return ", ".join(list(args)[:3])
+            return "  ".join(parts)
         if tool == "code_interpreter":
             code = args.get('code', '')
             code_lines = code.split('\n')
@@ -928,7 +974,9 @@ class MainApp(App):
             label.append("  ")
             label.append(str(path), style="dim #8b949e")
 
-        self._active_tool_widget = conversation.write_tool_running(label)
+        self._active_tool_widget = conversation.write_tool_running(
+            label, detail=self._tool_detail_sections(tool, args)
+        )
         self.call_after_refresh(self._scroll_to_bottom)
 
     def _on_agent_tool(self, tool_data: dict) -> None:
@@ -1019,8 +1067,9 @@ class MainApp(App):
 
         conversation = self.query_one("#conversation")
         widget = getattr(self, '_active_tool_widget', None)
+        detail = self._tool_detail_sections(tool, args, result_data if status == 'success' else None)
         if widget is not None:
-            conversation.finalize_tool(widget, lines, state)
+            conversation.finalize_tool(widget, lines, state, detail=detail)
             self._active_tool_widget = None
         else:
             # Fallback: no running card (start callback skipped) -> write normally

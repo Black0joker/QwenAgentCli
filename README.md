@@ -363,6 +363,8 @@ Tool limits:
 
 The agent can also use tools exposed by [Model Context Protocol](https://modelcontextprotocol.io) servers. Copy `config/mcp.example.json` to `config/mcp.json` (gitignored) and declare your servers. Both this project's shape (`"servers"`) and the OpenCode/Claude shape (`"mcp"` with `"type": "remote"|"local"`) are accepted:
 
+When an MCP tool runs, its card shows the identifying arguments inline and offers two click-to-expand sections underneath: **arguments** (exactly what was sent to the server) and **response** (what came back). Both are collapsed by default and capped for display only — the values the model receives are never truncated.
+
 ```json
 {
   "servers": {
