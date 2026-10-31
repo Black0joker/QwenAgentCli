@@ -1,0 +1,39 @@
+{
+  "_comment": [
+    "Copy this file to config/mcp.json (gitignored) and edit it.",
+    "Every server is optional; delete the ones you do not want.",
+    "Tools are exposed to the agent as mcp__<server>__<tool>."
+  ],
+  "servers": {
+    "filesystem": {
+      "_comment": "stdio server. Roots default to the current workspace.",
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      "env": {},
+      "enabled": false,
+      "read_only_tools": ["read_file", "read_multiple_files", "list_directory", "search_files"],
+      "allow_outside_workspace": false,
+      "timeout": 120
+    },
+    "git": {
+      "transport": "stdio",
+      "command": "uvx",
+      "args": ["mcp-server-git", "--repository", "."],
+      "enabled": false,
+      "read_only_tools": ["git_status", "git_log", "git_diff", "git_show"],
+      "timeout": 120
+    },
+    "remote-example": {
+      "_comment": "Streamable HTTP server; set transport to 'sse' for legacy servers.",
+      "transport": "http",
+      "url": "https://example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer REPLACE_ME"
+      },
+      "enabled": false,
+      "read_only_tools": [],
+      "timeout": 120
+    }
+  }
+}

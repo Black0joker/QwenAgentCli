@@ -1,0 +1,281 @@
+"""Unit tests for the MCP client core (no real subprocess or network)."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from app.agent import mcp_client as mc
+
+
+# ---------------------------------------------------------------------------
+# Config parsing
+# ---------------------------------------------------------------------------
+
+def test_parse_config_detects_transports():
+    raw = {
+        "servers": {
+            "local": {"command": "npx", "args": ["-y", "pkg"]},
+            "remote": {"url": "https://example.com/mcp"},
+            "legacy": {"transport": "sse", "url": "https://example.com/sse"},
+        }
+    }
+    configs = {c.name: c for c in mc.parse_config(raw)}
+    assert configs["local"].transport == "stdio"
+    assert configs["remote"].transport == "http"
+    assert configs["legacy"].transport == "sse"
+    assert configs["local"].args == ["-y", "pkg"]
+
+
+def test_parse_config_accepts_bare_mapping():
+    configs = mc.parse_config({"one": {"command": "uvx"}})
+    assert [c.name for c in configs] == ["one"]
+
+
+def test_parse_config_defaults():
+    config = mc.parse_config({"a": {"command": "x"}})[0]
+    assert config.enabled is True
+    assert config.read_only_tools == []
+    assert config.allow_outside_workspace is False
+    assert config.timeout == mc.DEFAULT_CALL_TIMEOUT
+
+
+def test_parse_config_rejects_bad_entries():
+    with pytest.raises(mc.MCPConfigError):
+        mc.parse_config({"servers": {"bad": {"args": []}}})  # no command/url
+    with pytest.raises(mc.MCPConfigError):
+        mc.parse_config({"servers": {"a__b": {"command": "x"}}})  # reserved separator
+    with pytest.raises(mc.MCPConfigError):
+        mc.parse_config({"servers": {"a": {"command": "x", "args": "nope"}}})
+    with pytest.raises(mc.MCPConfigError):
+        mc.parse_config({"servers": {"a": {"command": "x", "timeout": 0}}})
+    with pytest.raises(mc.MCPConfigError):
+        mc.parse_config(["not", "a", "dict"])
+
+
+def test_load_config_missing_file_is_empty(tmp_path):
+    assert mc.load_config(tmp_path / "nope.json") == []
+
+
+def test_load_config_invalid_json(tmp_path):
+    path = tmp_path / "mcp.json"
+    path.write_text("{oops", encoding="utf-8")
+    with pytest.raises(mc.MCPConfigError):
+        mc.load_config(path)
+
+
+def test_load_config_roundtrip(tmp_path):
+    path = tmp_path / "mcp.json"
+    path.write_text(json.dumps({"servers": {"a": {"command": "x", "enabled": False}}}), encoding="utf-8")
+    configs = mc.load_config(path)
+    assert configs[0].name == "a"
+    assert configs[0].enabled is False
+
+
+# ---------------------------------------------------------------------------
+# Naming
+# ---------------------------------------------------------------------------
+
+def test_qualify_and_split_roundtrip():
+    assert mc.qualify_tool("fs", "read") == "mcp__fs__read"
+    assert mc.split_qualified("mcp__fs__read") == ("fs", "read")
+    assert mc.is_mcp_tool("mcp__fs__read") is True
+
+
+def test_split_qualified_rejects_other_names():
+    assert mc.split_qualified("read_file") is None
+    assert mc.split_qualified("mcp__fs") is None
+    assert mc.split_qualified("mcp____tool") is None
+    assert mc.is_mcp_tool("write_file") is False
+
+
+def test_split_handles_tool_names_with_separator():
+    # Server names cannot contain "__", so the first separator is authoritative.
+    assert mc.split_qualified("mcp__fs__read__file") == ("fs", "read__file")
+
+
+# ---------------------------------------------------------------------------
+# Result normalisation
+# ---------------------------------------------------------------------------
+
+def _text_block(text):
+    return SimpleNamespace(type="text", text=text)
+
+
+def test_result_to_envelope_success():
+    result = SimpleNamespace(content=[_text_block("hello"), _text_block("world")], isError=False)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert envelope["status"] == "success"
+    assert envelope["tool"] == "mcp__s__t"
+    assert envelope["result"]["content"] == "hello\nworld"
+
+
+def test_result_to_envelope_error_sets_error_msg():
+    result = SimpleNamespace(content=[_text_block("boom")], isError=True)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert envelope["status"] == "error"
+    assert envelope["result"]["error_msg"] == "boom"
+
+
+def test_result_to_envelope_prefers_structured():
+    result = SimpleNamespace(content=[], structuredContent={"a": 1}, isError=False)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert envelope["result"]["structured"] == {"a": 1}
+
+
+def test_result_to_envelope_truncates_large_text():
+    big = "x" * (mc.MAX_RESULT_CHARS + 50)
+    result = SimpleNamespace(content=[_text_block(big)], isError=False)
+    envelope = mc.result_to_envelope("mcp__s__t", result)
+    assert envelope["result"]["truncated"] is True
+    assert len(envelope["result"]["content"]) == mc.MAX_RESULT_CHARS
+
+
+def test_result_to_envelope_renders_images_and_resources():
+    image = SimpleNamespace(type="image", mimeType="image/png", data="AAAA")
+    resource = SimpleNamespace(type="resource", resource=SimpleNamespace(uri="file://x", text="body"))
+    result = SimpleNamespace(content=[image, resource], isError=False)
+    content = mc.result_to_envelope("mcp__s__t", result)["result"]["content"]
+    assert "image/png" in content
+    assert "body" in content
+
+
+def test_error_envelope_shape():
+    envelope = mc.error_envelope("mcp__s__t", "nope", "MCP_X")
+    assert envelope == {
+        "status": "error",
+        "tool": "mcp__s__t",
+        "result": {"error_msg": "nope", "error_code": "MCP_X"},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Read-only resolution
+# ---------------------------------------------------------------------------
+
+def test_resolve_read_only_config_wins_over_annotation():
+    config = mc.MCPServerConfig(name="s", transport="stdio", read_only_tools=["listed"])
+    annotations = SimpleNamespace(readOnlyHint=False)
+    assert mc.resolve_read_only(config, "listed", annotations) is True
+
+
+def test_resolve_read_only_uses_annotation():
+    config = mc.MCPServerConfig(name="s", transport="stdio")
+    assert mc.resolve_read_only(config, "x", SimpleNamespace(readOnlyHint=True)) is True
+    assert mc.resolve_read_only(config, "x", SimpleNamespace(readOnlyHint=False)) is False
+    # Unannotated tools must default to unsafe.
+    assert mc.resolve_read_only(config, "x", None) is False
+
+
+# ---------------------------------------------------------------------------
+# Catalog rendering
+# ---------------------------------------------------------------------------
+
+def _tool_info(name="mcp__s__t", description="does a thing", schema=None, read_only=False):
+    return mc.MCPToolInfo(
+        server="s",
+        tool="t",
+        qualified_name=name,
+        description=description,
+        input_schema=schema or {"properties": {"path": {"type": "string"}}, "required": ["path"]},
+        read_only=read_only,
+    )
+
+
+def test_build_catalog_empty():
+    assert mc.build_catalog([]) == ""
+
+
+def test_build_catalog_renders_args_and_flags():
+    catalog = mc.build_catalog([_tool_info(read_only=True)])
+    assert "mcp__s__t" in catalog
+    assert "path: string" in catalog
+    assert "[read-only]" in catalog
+    assert "does a thing" in catalog
+
+
+def test_build_catalog_marks_optional_args():
+    schema = {"properties": {"a": {"type": "string"}, "b": {"type": "integer"}}, "required": ["a"]}
+    catalog = mc.build_catalog([_tool_info(schema=schema)])
+    assert "a: string" in catalog
+    assert "b?: integer" in catalog
+
+
+def test_build_catalog_respects_budget():
+    tools = [_tool_info(name=f"mcp__s__t{i}", description="d" * 100) for i in range(50)]
+    catalog = mc.build_catalog(tools, budget=500)
+    assert "omitted for brevity" in catalog
+    assert len(catalog) < 900
+
+
+def test_build_catalog_truncates_long_description():
+    catalog = mc.build_catalog([_tool_info(description="d" * 500)])
+    assert "..." in catalog
+    assert len(catalog) < 300
+
+
+# ---------------------------------------------------------------------------
+# Manager behaviour without servers
+# ---------------------------------------------------------------------------
+
+def test_manager_call_unknown_name_returns_error():
+    manager = mc.MCPManager()
+    envelope = manager.call_tool("read_file", {})
+    assert envelope["status"] == "error"
+    assert envelope["result"]["error_code"] == "MCP_BAD_NAME"
+
+
+def test_manager_call_without_connection_returns_error():
+    manager = mc.MCPManager()
+    envelope = manager.call_tool("mcp__ghost__tool", {})
+    assert envelope["status"] == "error"
+    assert envelope["result"]["error_code"] == "MCP_SERVER_DOWN"
+
+
+def test_manager_start_without_config_is_noop(tmp_path):
+    manager = mc.MCPManager(tmp_path / "missing.json")
+    assert manager.start() is False
+    assert manager.started is False
+    assert manager.list_tools() == {}
+    manager.stop()  # must not raise
+
+
+def test_manager_start_reports_config_error(tmp_path):
+    path = tmp_path / "mcp.json"
+    path.write_text("{bad", encoding="utf-8")
+    manager = mc.MCPManager(path)
+    assert manager.start() is False
+    assert "<config>" in manager.status()["errors"]
+
+
+def test_manager_disabled_servers_are_skipped(tmp_path):
+    path = tmp_path / "mcp.json"
+    path.write_text(
+        json.dumps({"servers": {"a": {"command": "definitely-not-real", "enabled": False}}}),
+        encoding="utf-8",
+    )
+    manager = mc.MCPManager(path)
+    assert manager.start() is False
+    manager.stop()
+
+
+def test_manager_catalog_and_status(tmp_path):
+    manager = mc.MCPManager(tmp_path / "missing.json")
+    manager._tools["mcp__s__t"] = _tool_info()
+    assert "mcp__s__t" in manager.catalog()
+    assert manager.get_tool("mcp__s__t").server == "s"
+    assert manager.server_for("mcp__s__t") == "s"
+    assert manager.is_read_only("mcp__s__t") is False
+    status = manager.status()
+    assert status["tools"] == 1
+    assert status["started"] is False
+
+
+def test_module_level_dispatch_reports_not_started(monkeypatch):
+    manager = mc.MCPManager()
+    monkeypatch.setattr(mc, "_manager", manager)
+    envelope = mc.call_mcp_tool("mcp__s__t", {})
+    assert envelope["status"] == "error"
+    assert envelope["result"]["error_code"] == "MCP_NOT_STARTED"
