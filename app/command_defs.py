@@ -42,5 +42,6 @@ COMMANDS = [
     Command("/refresh_token", "Renew the access token from the stored refresh token"),
     Command("/register_account", "Create a new Qwen account (temp email + signup + activation)"),
     Command("/init", "Analyze workspace and create/refresh QWEN.md project reference"),
+    Command("/mcp", "List MCP servers/tools, or /mcp reload|start|stop to manage them", requires_arguments=False),
     Command("/plan", "Toggle plan mode (research-first, questions before work) — same as TAB"),
 ]

@@ -7,9 +7,10 @@ from pathlib import Path
 from typing import Callable, Dict, Any, Optional
 
 # Import agent modules
-from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE, _trigger_file_parse, _wait_for_file_parse_status,json_size_kb, get_system_prompt_path, load_system_prompt_by_choice, DEFAULT_SYSTEM_PROMPT_CHOICE
+from app.agent.module import execute_tool, create_client, EXPECTED_TOOLS, QwenClient, PLAN_MODE_ENABLED, upload_file_content, _BASE, _trigger_file_parse, _wait_for_file_parse_status,json_size_kb, get_system_prompt_path, load_system_prompt_by_choice, DEFAULT_SYSTEM_PROMPT_CHOICE, get_expected_tools
 from app.agent.logger import Logger
 from app.agent.parser import stream_events
+from app.agent.mcp_client import is_mcp_tool, get_mcp_manager
 
 # ---------------------------------------------------------------------------
 # Todos tool (wrapper-managed sequential task list)
@@ -174,6 +175,62 @@ class AgentWrapper:
     def _add_allowed_tool(self, tool: str):
         """Adder for allowed_tools_session."""
         self.allowed_tools_session.add(tool)
+
+    def _inject_mcp_catalog(self, prompt: str) -> str:
+        """Prepend the live MCP tool catalogue to an outgoing prompt.
+
+        Returns the prompt unchanged when no MCP server is running or the
+        catalog is empty, so the built-in-only path costs nothing.
+        """
+        try:
+            manager = get_mcp_manager()
+            if not manager.started:
+                return prompt
+            catalog = manager.catalog()
+        except Exception as exc:  # noqa: BLE001 - MCP must never break a turn
+            Logger.warn(f"Could not build MCP tool catalog: {exc}")
+            return prompt
+        if not catalog:
+            return prompt
+        header = (
+            "[MCP TOOLS] These tools come from connected MCP servers and are "
+            "callable exactly like built-in tools, using the full "
+            "mcp__<server>__<tool> name. Arguments follow the schema shown; "
+            "omitted optional args are marked with '?'. [read-only] tools never "
+            "modify state.\n"
+        )
+        return f"{header}{catalog}\n\n{prompt}"
+
+    def _mcp_tool_needs_permission(self, tool: str) -> bool:
+        """True when read-only mode must prompt for this MCP tool.
+
+        MCP tools are never in ``allowed_tools_session`` by default: the server
+        decides what a tool does, so only tools flagged read-only by config or
+        by the server's ``readOnlyHint`` annotation run unattended.
+        """
+        if tool in self.allowed_tools_session:
+            return False
+        server = self._mcp_server_of(tool)
+        if server and f"mcp__{server}__*" in self.allowed_tools_session:
+            return False
+        try:
+            return not get_mcp_manager().is_read_only(tool)
+        except Exception:  # noqa: BLE001 - fail safe (ask the user)
+            return True
+
+    def _requires_permission(self, tool: str) -> bool:
+        """Single gate used by the agent loop for one tool call."""
+        if tool in self.allowed_tools_session:
+            return False
+        if is_mcp_tool(tool):
+            return self._mcp_tool_needs_permission(tool)
+        return True
+
+    def _mcp_server_of(self, tool: str) -> Optional[str]:
+        try:
+            return get_mcp_manager().server_for(tool)
+        except Exception:  # noqa: BLE001
+            return None
 
     def _next_todo_subprompt(self):
         """Advance sequencing: mark first pending todo in_progress, build its sub-prompt.
@@ -375,7 +432,21 @@ class AgentWrapper:
                 # Check if plan mode is enabled and prepend a reminder to the prompt
                 from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE, PLAN_MODE_MARKER as _PLAN_MARKER
                 if _PLAN_MODE:
-                    plan_mode_prefix = f"{_PLAN_MARKER} You are in plan mode. Plan mode is user-controlled: only the user toggles it (TAB key or /plan command), and you can NEVER enter or exit it yourself (no tool exists for it). Research and analyze using read-only tools only (current_path, list_directory, read_file, glob, grep_search, web tools): do NOT request write operations (write_file, replace, run_shell_command that modifies state). Do NOT open with a clarification questionnaire: ask via a single batched ask_questions action ONLY if a genuine blocker (including missing scope/authorization for the work) prevents producing a usable plan; otherwise state your assumptions inside the plan. Present the finished plan via user_response and stop.\n"
+                    mcp_plan_note = ""
+                    try:
+                        _mcp = get_mcp_manager()
+                        if _mcp.started:
+                            _ro = [n for n in _mcp.list_tools() if _mcp.is_read_only(n)]
+                            if _ro:
+                                mcp_plan_note = (
+                                    " MCP tools flagged [read-only] are also allowed: "
+                                    + ", ".join(sorted(_ro)[:15])
+                                    + ("..." if len(_ro) > 15 else "")
+                                    + ". All other MCP tools are write-capable here."
+                                )
+                    except Exception:  # noqa: BLE001 - plan prefix must always build
+                        mcp_plan_note = ""
+                    plan_mode_prefix = f"{_PLAN_MARKER} You are in plan mode. Plan mode is user-controlled: only the user toggles it (TAB key or /plan command), and you can NEVER enter or exit it yourself (no tool exists for it). Research and analyze using read-only tools only (current_path, list_directory, read_file, glob, grep_search, web tools): do NOT request write operations (write_file, replace, run_shell_command that modifies state).{mcp_plan_note} Do NOT open with a clarification questionnaire: ask via a single batched ask_questions action ONLY if a genuine blocker (including missing scope/authorization for the work) prevents producing a usable plan; otherwise state your assumptions inside the plan. Present the finished plan via user_response and stop.\n"
                     prompt_to_send = plan_mode_prefix + prompt
                 else:
                     prompt_to_send = prompt
@@ -386,6 +457,11 @@ class AgentWrapper:
                     files_to_send = list(self.pending_files)
                     self.pending_files.clear()
                     Logger.info(f"Sending {len(files_to_send)} attached file(s) with prompt")
+
+                # Advertise live MCP tools with their real argument schemas.
+                # Prepended to every turn because the model only sees the
+                # static system prompt otherwise.
+                prompt_to_send = self._inject_mcp_catalog(prompt_to_send)
 
                 response = await asyncio.to_thread(
                     self.client.send_prompt,
@@ -690,7 +766,7 @@ class AgentWrapper:
                             Logger.tool_result(tool, result)
                             self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error'), 'result': result.get('result', {})})
                             results.append(result)
-                        elif tool not in self._get_allowed_tools():
+                        elif self._requires_permission(tool):
                             self._call_callback('on_tool_permission', {'tool': tool, 'arguments': args})
                             permission = await self._wait_for_tool_permission()
                             
@@ -706,6 +782,13 @@ class AgentWrapper:
                                 self._call_callback('on_tool', {'tool': tool, 'arguments': args, 'status': result.get('status', 'error'), 'result': result.get('result', {})})
                                 results.append(result)
                             elif permission == 'allow_session':
+                                # MCP tools are remembered per server so one
+                                # approval does not have to be repeated for
+                                # every tool the server exposes.
+                                if is_mcp_tool(tool):
+                                    server = self._mcp_server_of(tool)
+                                    if server:
+                                        self._add_allowed_tool(f"mcp__{server}__*")
                                 self._add_allowed_tool(tool)
                                 Logger.tool(tool, args)
                                 result = await asyncio.to_thread(execute_tool, tool, args)
@@ -907,7 +990,8 @@ class AgentWrapper:
                     prompt = "The tools output is in this uploaded file 'tool_output.txt'"
                     Logger.info("Resending previous tool output file with no-action retry")
                 if json.dumps(EXPECTED_TOOLS) not in prompt:
-                    prompt+= f".\nyou should request tool from these \n{json.dumps(EXPECTED_TOOLS)}"
+                    expected = get_expected_tools()
+                    prompt+= f".\nyou should request tool from these \n{json.dumps(expected)}"
                 continue
 
     

@@ -375,8 +375,41 @@ class MainApp(App):
         # Initialize agent using asyncio task to avoid blocking the UI
         asyncio.create_task(self._initialize_agent_async(conversation))
 
+    def on_unmount(self) -> None:
+        """Release MCP servers when the app exits."""
+        try:
+            from app.agent.mcp_client import stop_mcp
+            stop_mcp()
+        except Exception as exc:  # noqa: BLE001 - shutdown must not raise
+            self.log(f"MCP shutdown error: {exc}")
+
+    async def _initialize_mcp_async(self, conversation) -> None:
+        """Connect configured MCP servers without blocking the UI loop."""
+        try:
+            from app.agent.mcp_client import start_mcp
+            manager = await asyncio.to_thread(start_mcp)
+        except Exception as exc:  # noqa: BLE001 - MCP must never break startup
+            conversation.write(f"[yellow]MCP disabled: {exc}[/yellow]")
+            return
+
+        if manager is None or not manager.started:
+            return
+        status = manager.status()
+        tool_count = status.get("tools", 0)
+        if tool_count:
+            conversation.write(
+                f"[dim]MCP: {len(status.get('connected', []))} server(s), "
+                f"{tool_count} tool(s) available. Manage with /mcp[/dim]"
+            )
+        for name, error in status.get("errors", {}).items():
+            conversation.write(f"[yellow]MCP server '{name}' failed: {error}[/yellow]")
+
+
     async def _initialize_agent_async(self, conversation) -> None:
         """Async worker function to initialize agent."""
+        # MCP servers start alongside the agent: both are slow, independent,
+        # and neither may block the Textual loop.
+        asyncio.create_task(self._initialize_mcp_async(conversation))
         try:
             success = await asyncio.to_thread(self.agent.initialize)
             if success:
@@ -766,6 +799,8 @@ class MainApp(App):
             self.handle_register_account_command(conversation)
         elif cmd == "init":
             self.handle_init_command(conversation)
+        elif cmd == "mcp":
+            self.handle_mcp_command(conversation, parts[1:])
         else:
             conversation.write(f"Unknown command: {command}")
             self.set_status_with_input("Ready")
@@ -2552,6 +2587,80 @@ class MainApp(App):
             return
         conversation.write("[bold cyan]Analyzing workspace to build QWEN.md...[/bold cyan]")
         self.start_agent(self.INIT_BOOTSTRAP_PROMPT)
+
+    def handle_mcp_command(self, conversation, args=None) -> None:
+        """Handle /mcp: show status, or reload/start/stop the servers.
+
+        Local-only command: it never calls the Qwen API, so it is not in
+        TOKEN_REQUIRED_COMMANDS.
+        """
+        from app.agent.mcp_client import get_mcp_manager, start_mcp, stop_mcp, MCP_CONFIG_PATH
+
+        args = args or []
+        action = args[0].lower() if args else ""
+
+        def _render(manager) -> None:
+            status = manager.status()
+            conversation.write("[bold #bc8cff]MCP servers[/]")
+            conversation.write(f"[dim]Config: {status['config_path']}[/]")
+            if not status["servers"]:
+                conversation.write(
+                    "[yellow]No servers configured.[/] Copy "
+                    "[#6a9955]config/mcp.example.json[/] to "
+                    "[#6a9955]config/mcp.json[/] and edit it."
+                )
+                return
+            connected = set(status["connected"])
+            for name in status["servers"]:
+                if name in connected:
+                    conversation.write(f"  [green]\u2713[/] {name} [dim](connected)[/]")
+                elif name in status["errors"]:
+                    conversation.write(
+                        f"  [red]\u2717[/] {name} [dim]{escape(status['errors'][name])}[/]"
+                    )
+                else:
+                    conversation.write(f"  [dim]\u25cb[/] {name} [dim](not connected)[/]")
+
+            tools = manager.list_tools()
+            if tools:
+                conversation.write(f"[bold #bc8cff]Tools ({len(tools)})[/]")
+                for info in sorted(tools.values(), key=lambda t: t.qualified_name):
+                    tag = " [green](read-only)[/]" if info.read_only else ""
+                    summary = " ".join((info.description or "").split())[:70]
+                    conversation.write(
+                        f"  [#6a9955]{escape(info.qualified_name)}[/]{tag}"
+                        + (f" [dim]{escape(summary)}[/]" if summary else "")
+                    )
+
+        if action in ("reload", "restart", "start"):
+            conversation.write("[bold cyan]Connecting MCP servers...[/bold cyan]")
+            self.set_status_with_input("Loading...")
+            try:
+                stop_mcp()
+                manager = start_mcp()
+                _render(manager)
+            except Exception as exc:  # noqa: BLE001
+                conversation.write(f"[red]MCP start failed: {escape(str(exc))}[/]")
+            finally:
+                self._reset_loading_status()
+                self.query_one("#input_box").focus()
+            return
+
+        if action == "stop":
+            stop_mcp()
+            conversation.write("[yellow]MCP servers stopped.[/yellow]")
+            self.set_status_with_input("Ready")
+            return
+
+        if action:
+            conversation.write(
+                "Usage: [bold]/mcp[/] (status) or [bold]/mcp reload|start|stop[/]"
+            )
+            self.set_status_with_input("Ready")
+            return
+
+        _render(get_mcp_manager())
+        self.set_status_with_input("Ready")
 
     def handle_register_account_command(self, conversation) -> None:
         """Handle the /register_account command to create a new Qwen account."""

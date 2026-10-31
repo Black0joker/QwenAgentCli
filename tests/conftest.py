@@ -59,6 +59,14 @@ def isolated_runtime(tmp_path, monkeypatch):
     parser_base.mkdir()
     monkeypatch.setattr(parser, "_BASE", parser_base)
 
+    # MCP must never spawn real servers during tests, and must never read a
+    # developer's real config/mcp.json.
+    from app.agent import mcp_client
+
+    monkeypatch.setattr(mcp_client, "MCP_CONFIG_PATH", tmp_path / "mcp.json")
+    monkeypatch.setattr(mcp_client, "MCP_LOG_DIR", tmp_path / "mcp_logs")
+    monkeypatch.setattr(mcp_client, "_manager", None)
+
     # Safety net: no accidental live HTTP through requests.Session.
     def _blocked_request(*args, **kwargs):
         raise AssertionError(f"Blocked live HTTP request: {args!r}")

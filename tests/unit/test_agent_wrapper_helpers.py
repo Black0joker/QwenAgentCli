@@ -269,3 +269,99 @@ async def test_wait_for_tool_permission_timeout(monkeypatch):
     wrapper.callbacks["on_error"] = errors.append
     assert await wrapper._wait_for_tool_permission() == "deny"
     assert errors and "Timeout" in errors[0]
+
+
+# ---------------------------------------------------------------------------
+# MCP prompt injection + permission gate
+# ---------------------------------------------------------------------------
+
+def test_mcp_catalog_not_injected_when_stopped(monkeypatch):
+    wrapper, _ = make_wrapper()
+
+    class Dead:
+        started = False
+
+        def catalog(self):  # pragma: no cover - must not be called
+            raise AssertionError("catalog must not be consulted")
+
+    monkeypatch.setattr(aw, "get_mcp_manager", lambda: Dead())
+    assert wrapper._inject_mcp_catalog("hello") == "hello"
+
+
+def test_mcp_catalog_is_prepended(monkeypatch):
+    wrapper, _ = make_wrapper()
+
+    class Live:
+        started = True
+
+        def catalog(self):
+            return "- mcp__fs__read {path: string} - read a file [read-only]"
+
+    monkeypatch.setattr(aw, "get_mcp_manager", lambda: Live())
+    injected = wrapper._inject_mcp_catalog("hello")
+    assert injected.endswith("hello")
+    assert "[MCP TOOLS]" in injected
+    assert "mcp__fs__read" in injected
+
+
+def test_mcp_catalog_failure_returns_prompt(monkeypatch):
+    wrapper, _ = make_wrapper()
+
+    class Boom:
+        started = True
+
+        def catalog(self):
+            raise RuntimeError("nope")
+
+    monkeypatch.setattr(aw, "get_mcp_manager", lambda: Boom())
+    assert wrapper._inject_mcp_catalog("hello") == "hello"
+
+
+def test_requires_permission_builtin_and_mcp(monkeypatch):
+    wrapper, _ = make_wrapper()
+
+    class Live:
+        started = True
+
+        def is_read_only(self, name):
+            return name == "mcp__fs__read"
+
+        def server_for(self, name):
+            return name.split("__")[1]
+
+    monkeypatch.setattr(aw, "get_mcp_manager", lambda: Live())
+
+    # Built-ins still prompt unless already allowed.
+    assert wrapper._requires_permission("write_file") is True
+    assert wrapper._requires_permission("read_file") is False  # pre-allowed
+    # Read-only MCP tools run unattended; write-capable ones prompt.
+    assert wrapper._requires_permission("mcp__fs__read") is False
+    assert wrapper._requires_permission("mcp__fs__write") is True
+
+
+def test_requires_permission_respects_server_allowlist(monkeypatch):
+    wrapper, _ = make_wrapper()
+
+    class Live:
+        started = True
+
+        def is_read_only(self, name):
+            return False
+
+        def server_for(self, name):
+            return name.split("__")[1]
+
+    monkeypatch.setattr(aw, "get_mcp_manager", lambda: Live())
+    wrapper._add_allowed_tool("mcp__fs__*")
+    assert wrapper._requires_permission("mcp__fs__write") is False
+    assert wrapper._requires_permission("mcp__git__commit") is True
+
+
+def test_mcp_permission_check_fails_safe(monkeypatch):
+    wrapper, _ = make_wrapper()
+
+    def boom():
+        raise RuntimeError("manager unavailable")
+
+    monkeypatch.setattr(aw, "get_mcp_manager", boom)
+    assert wrapper._requires_permission("mcp__fs__write") is True
