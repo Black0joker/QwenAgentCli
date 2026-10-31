@@ -58,7 +58,10 @@ BX_VERSION = '2.5.37'
 
 # Static header values that do not change between requests
 _STATIC_HEADERS = {
-    'Host': 'chat.qwen.ai',
+    # NOTE: no 'Host' header here. Setting Host globally made http.cookiejar
+    # treat every request as chat.qwen.ai, which defeated cookie domain
+    # scoping (the JWT, refresh token and x5sec leaked to any host the session
+    # touched). requests sets Host from the URL; that is the correct behaviour.
     'Pragma': 'no-cache',
     'Cache-Control': 'no-cache',
     'sec-ch-ua-platform': '"Windows"',
@@ -203,6 +206,62 @@ def get_token_count() -> int:
     return 0
 
 
+# ---------------------------------------------------------------------------
+# Captcha cookie (x5sec)
+# ---------------------------------------------------------------------------
+# Solving the slider captcha yields an `x5sec` cookie that the WAF accepts for
+# a while. It used to live only on the in-memory session, so every new process
+# had to solve the captcha again. It is now persisted alongside the tokens and
+# re-applied on client construction.
+#
+# Staleness is handled reactively rather than by TTL: an expired x5sec simply
+# produces another captcha challenge, which is solved and overwrites the value.
+
+X5SEC_KEY = 'x5sec'
+X5SEC_DOMAIN = '.qwen.ai'
+
+
+def get_x5sec() -> Optional[str]:
+    """Return the stored x5sec cookie, or None when absent/blank."""
+    try:
+        value = load_cookies().get(X5SEC_KEY)
+    except (OSError, ValueError):
+        return None
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def save_x5sec(value: Optional[str]) -> bool:
+    """Persist the x5sec cookie. Returns True when it was written.
+
+    A blank value is ignored rather than clearing the stored one: a failed
+    solve must never destroy a cookie that still works.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        cookies = load_cookies()
+        if cookies.get(X5SEC_KEY) == value.strip():
+            return True  # unchanged, avoid a pointless rewrite
+        cookies[X5SEC_KEY] = value.strip()
+        return save_cookies(cookies)
+    except (OSError, ValueError):
+        return False
+
+
+def clear_x5sec() -> bool:
+    """Remove the stored x5sec cookie (used by /tokens style diagnostics)."""
+    try:
+        cookies = load_cookies()
+        if X5SEC_KEY not in cookies:
+            return False
+        cookies.pop(X5SEC_KEY, None)
+        return save_cookies(cookies)
+    except (OSError, ValueError):
+        return False
+
+
 def add_token(token: str, refresh_token: Optional[str] = None) -> bool:
     """Append an access token (and its paired refresh token) and save cookies.
 
@@ -263,13 +322,17 @@ def build_cookies_with_active_token() -> dict:
     list is preserved on disk but excluded from the outgoing session cookies.
     The active refresh token is exposed as the scalar 'refresh_token' cookie
     (the auth refresh endpoint reads it from there).
+
+    NOTE: x5sec is deliberately excluded here and applied domain-scoped in
+    QwenClient.__init__ (see apply_qwen_cookies), so the captcha cookie is only
+    sent to *.qwen.ai.
     """
     cookies = load_cookies()
     active = get_active_token()
     result = {
         k: v
         for k, v in cookies.items()
-        if k not in ('tokens', 'token', 'refresh_tokens', 'refresh_token')
+        if k not in ('tokens', 'token', 'refresh_tokens', 'refresh_token', X5SEC_KEY)
     }
     if active:
         result['qwen-theme'] = "dark"
@@ -278,6 +341,41 @@ def build_cookies_with_active_token() -> dict:
     if refresh:
         result['refresh_token'] = refresh
     return result
+
+
+def apply_qwen_cookies(session, values: Optional[dict] = None) -> None:
+    """Attach stored credentials to a session, scoped to *.qwen.ai.
+
+    ``RequestsCookieJar.update()`` drops cookie metadata, so a jar populated
+    from a plain dict sends every entry to every host — including the JWT and
+    the captcha cookie. Setting each cookie with an explicit domain keeps
+    credentials off third-party hosts (MCP servers, web_fetch targets).
+
+    ``values`` is the dict from :func:`build_cookies_with_active_token`; it is
+    re-derived only when omitted, so callers keep a single source of truth.
+    Falls back to plain item assignment when ``session.cookies`` is a dict
+    (in-memory test stand-ins) rather than a requests cookie jar.
+    """
+    jar = session.cookies
+    setter = getattr(jar, "set", None)
+    merged = dict(values if values is not None else build_cookies_with_active_token())
+
+    stored_x5sec = get_x5sec()
+    if stored_x5sec:
+        merged[X5SEC_KEY] = stored_x5sec
+
+    if not callable(setter):
+        # Plain mapping stand-in: no domain support, just store the values.
+        jar.update(merged)
+        return
+
+    clear = getattr(jar, "clear", None)
+    if callable(clear):
+        clear()
+    for key, value in merged.items():
+        if value is None:
+            continue
+        setter(key, value, domain=X5SEC_DOMAIN)
 
 
 # ---------------------------------------------------------------------------

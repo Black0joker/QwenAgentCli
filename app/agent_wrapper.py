@@ -12,6 +12,7 @@ from app.agent.logger import Logger
 from app.agent.parser import stream_events
 from app.agent.mcp_client import is_mcp_tool, get_mcp_manager
 from app.agent.module import compose_system_prompt, mcp_prompt_signature
+from app.agent.configData import save_x5sec
 
 # ---------------------------------------------------------------------------
 # Todos tool (wrapper-managed sequential task list)
@@ -526,7 +527,12 @@ class AgentWrapper:
                             )
                             if x5sec:
                                 self.client.session.cookies.set("x5sec", x5sec, domain="chat.qwen.ai")
-                                Logger.success("Captcha solved, x5sec set. Retrying prompt...")
+                                # Persist so the next process starts already
+                                # verified instead of solving the slider again.
+                                if save_x5sec(x5sec):
+                                    Logger.success("Captcha solved, x5sec set and saved to cookies.json")
+                                else:
+                                    Logger.warn("Captcha solved, x5sec set (could not persist to cookies.json)")
                                 self._call_callback('on_captcha_progress', "Captcha solved. Resuming your request...")
                                 self._call_callback('on_status', 'running')
                                 await asyncio.sleep(1)

@@ -29,6 +29,12 @@ from app.agent.configData import (
     refresh_access_token,
     remove_first_token,
     get_token_count,
+    get_x5sec,
+    save_x5sec,
+    clear_x5sec,
+    apply_qwen_cookies,
+    X5SEC_KEY,
+    X5SEC_DOMAIN,
 )
 from app.agent.logger import Logger
 from app.agent.edit_file import edit_file as _edit_file
@@ -1078,8 +1084,12 @@ class QwenClient:
         # uses a single 'token' field set to the active (first) token in the list.
         self._cookies = build_cookies_with_active_token()
 
-        self.session.cookies.update(self._cookies)
-        # self.session.cookies['x5sec']="7b22733b32223a2236323462393637646230396538373964222c227466652d636c6f75643b32223a223330633332396465396663313664663865633838363939633731613134336639434f2b656a4e5147454d7a47356563464d4c6670304c6746227d"
+        # Scope every credential (JWT, refresh token, x5sec) to *.qwen.ai so
+        # none of them leak to third-party hosts. A persisted x5sec also means
+        # a fresh process starts pre-verified instead of re-solving the slider.
+        apply_qwen_cookies(self.session, self._cookies)
+        if get_x5sec():
+            Logger.info("Loaded stored x5sec cookie (captcha pre-solved)")
         # The JWT travels as `Authorization: Bearer <token>`. The legacy `token`
         # cookie is still accepted by some endpoints but rejected by
         # /api/v1/auths/ and /api/v2/chats/new, so Bearer is the primary auth.
@@ -1162,22 +1172,43 @@ class QwenClient:
                 return True
         return False
 
+    def _set_session_cookie(self, name: str, value: str) -> None:
+        """Set a session cookie, domain-scoped when the jar supports it.
+
+        ``requests`` jars keep the domain so the credential is only sent to
+        *.qwen.ai; plain-dict stand-ins used by tests fall back to item access.
+        """
+        jar = self.session.cookies
+        setter = getattr(jar, 'set', None)
+        if callable(setter):
+            setter(name, value, domain=X5SEC_DOMAIN)
+        else:
+            jar[name] = value
+
+    def _drop_session_cookie(self, name: str) -> None:
+        """Remove a session cookie, tolerating both jar and dict stand-ins."""
+        jar = self.session.cookies
+        try:
+            jar.clear(domain=X5SEC_DOMAIN, path="/", name=name)
+        except (TypeError, KeyError, AttributeError):
+            try:
+                jar.pop(name, None)
+            except (TypeError, AttributeError):
+                pass
+
     def _apply_token(self, token: Optional[str]) -> None:
         """Adopt a (possibly refreshed) access token on the live session."""
         if not token:
             return
         self._token = token
         self.session.headers.update(build_headers(self._token))
-        self.session.cookies['token'] = token
         refresh = get_active_refresh_token()
+        self._set_session_cookie('token', token)
         if refresh:
-            self.session.cookies['refresh_token'] = refresh
+            self._set_session_cookie('refresh_token', refresh)
         else:
             # Drop a stale refresh cookie left over from a rotated token.
-            try:
-                self.session.cookies.pop('refresh_token', None)
-            except (KeyError, AttributeError):
-                pass
+            self._drop_session_cookie('refresh_token')
         # Keep the snapshot used by the "no token loaded" guards accurate.
         if isinstance(self._cookies, dict):
             self._cookies['token'] = token
