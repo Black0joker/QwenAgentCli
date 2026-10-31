@@ -27,6 +27,8 @@ from app.agent.configData import (
     get_active_refresh_token,
     ensure_valid_access_token,
     refresh_access_token,
+    remove_first_token,
+    get_token_count,
 )
 from app.agent.logger import Logger
 from app.agent.edit_file import edit_file as _edit_file
@@ -1022,6 +1024,44 @@ IMAGE_CONTENT_TYPES = {
 
 IMAGE_EXTENSIONS = frozenset(IMAGE_CONTENT_TYPES)
 
+# Logical auth failures that Qwen sometimes reports inside an HTTP 200 body
+# instead of using 401. Example:
+#   {"success": false, "data": {"code": "unauthorized",
+#    "details": "Token has expired, please log in again."}}
+_UNAUTHORIZED_CODES = frozenset(
+    {"unauthorized", "token_expired", "tokenexpired", "invalid_token"}
+)
+
+
+def _is_unauthorized_payload(payload) -> bool:
+    """True when an API JSON body represents an expired/invalid token.
+
+    Qwen returns these as HTTP 200 with ``success: false``, so status-code
+    checks alone miss them. Detection is intentionally narrow to avoid
+    treating unrelated business errors as auth failures.
+    """
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("success") is True:
+        return False
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        data = {}
+    code = str(data.get("code") or payload.get("code") or "").strip().lower()
+    details = str(
+        data.get("details") or payload.get("details") or ""
+    ).strip().lower()
+    return code in _UNAUTHORIZED_CODES or "token has expired" in details
+
+
+def _response_is_unauthorized(response) -> bool:
+    """Best-effort check for a logical auth failure in a response body."""
+    try:
+        payload = response.json()
+    except (ValueError, TypeError):
+        return False
+    return _is_unauthorized_payload(payload)
+
 
 class QwenClient:
     """Client for interacting with the Qwen chat API."""
@@ -1059,26 +1099,67 @@ class QwenClient:
         Refreshes X-Request-Id and Timezone headers on every request to
         avoid server-side request deduplication or stale timezone values.
 
-        Also renews the access token when it has expired (or when the server
-        rejects it with 401) and retries once, so an expired JWT never surfaces
-        as a hard failure mid-task.
+        Also recovers from expired/invalid access tokens and retries once:
+        first by exchanging the refresh token, then (when refresh fails) by
+        discarding the active token so the next one in the list becomes
+        active. Qwen reports some auth failures as HTTP 200 with
+        ``{"success": false, "data": {"code": "unauthorized", ...}}``, so both
+        the status code and the JSON body are checked.
         """
         self._ensure_token()
         self.session.headers.update(build_headers(self._token))
+        renewed = False
         try:
             response = self.session.request(method, url, **kwargs)
-            if response.status_code == 401:
-                refreshed = refresh_access_token()
-                if refreshed:
-                    Logger.warn("Access token rejected (401); refreshed token, retrying once.")
-                    self._apply_token(refreshed['access_token'])
-                    self.session.headers.update(build_headers(self._token))
-                    response = self.session.request(method, url, **kwargs)
+            if response.status_code == 401 and self._renew_or_rotate_token():
+                renewed = True
+                response = self.session.request(method, url, **kwargs)
             response.raise_for_status()
+
+            unauthorized = _response_is_unauthorized(response)
+            if not renewed and unauthorized:
+                if self._renew_or_rotate_token():
+                    renewed = True
+                    response = self.session.request(method, url, **kwargs)
+                    response.raise_for_status()
+                    unauthorized = _response_is_unauthorized(response)
+
+            if unauthorized:
+                raise requests.exceptions.HTTPError(
+                    "Token expired and no usable token remains.",
+                    response=response,
+                )
             return response
         except requests.exceptions.RequestException as e:
             Logger.error(f"API request failed: {e}")
             raise
+
+    def _renew_or_rotate_token(self) -> bool:
+        """Recover from an expired/invalid access token.
+
+        Tries the refresh token first (same account, new access token). If
+        that fails, discards the active token and adopts the next one, but
+        never removes the last remaining token. Returns True when a new token
+        was applied and the caller may retry.
+        """
+        refreshed = refresh_access_token()
+        if refreshed and refreshed.get('access_token'):
+            Logger.warn(
+                "Access token expired; refreshed token, retrying once."
+            )
+            self._apply_token(refreshed['access_token'])
+            return True
+
+        if get_token_count() > 1 and remove_first_token():
+            token = get_active_token()
+            if token:
+                Logger.warn(
+                    "Access token expired and refresh failed; rotated to the "
+                    "next token, retrying once."
+                )
+                self._apply_token(token)
+                return True
+        return False
 
     def _apply_token(self, token: Optional[str]) -> None:
         """Adopt a (possibly refreshed) access token on the live session."""
@@ -1090,11 +1171,19 @@ class QwenClient:
         refresh = get_active_refresh_token()
         if refresh:
             self.session.cookies['refresh_token'] = refresh
+        else:
+            # Drop a stale refresh cookie left over from a rotated token.
+            try:
+                self.session.cookies.pop('refresh_token', None)
+            except (KeyError, AttributeError):
+                pass
         # Keep the snapshot used by the "no token loaded" guards accurate.
         if isinstance(self._cookies, dict):
             self._cookies['token'] = token
             if refresh:
                 self._cookies['refresh_token'] = refresh
+            else:
+                self._cookies.pop('refresh_token', None)
 
     def _ensure_token(self) -> Optional[str]:
         """Refresh the access token if it is expired, and adopt it on the session.
@@ -1489,32 +1578,47 @@ class QwenClient:
             'timestamp': timestamp+1,
         }
 
+        def _post_stream():
+            return self.session.post(
+                'https://chat.qwen.ai/api/v2/chat/completions',
+                params=params,
+                json=json_data,
+                stream=True,
+            )
+
         self._ensure_token()
         self.session.headers.update(build_headers(self._token))
-        stream = self.session.post(
-            'https://chat.qwen.ai/api/v2/chat/completions',
-            params=params,
-            json=json_data,
-            stream=True,
-        )
+        stream = _post_stream()
 
-        if stream.status_code == 401:
+        renewed = False
+        if stream.status_code == 401 and self._renew_or_rotate_token():
             # Expired/invalid access token: renew once and resend the same payload.
-            refreshed = refresh_access_token()
-            if refreshed:
-                Logger.warn("Stream rejected (401); refreshed token, retrying once.")
-                self._apply_token(refreshed['access_token'])
-                stream = self.session.post(
-                    'https://chat.qwen.ai/api/v2/chat/completions',
-                    params=params,
-                    json=json_data,
-                    stream=True,
-                )
+            renewed = True
+            stream = _post_stream()
 
         content_type = stream.headers.get("Content-Type", "")
 
         if "application/json" in content_type:
             data = stream.json()
+            if _is_unauthorized_payload(data):
+                # Qwen can report an expired token as HTTP 200 + success=false.
+                if not renewed and self._renew_or_rotate_token():
+                    renewed = True
+                    stream = _post_stream()
+                    content_type = stream.headers.get("Content-Type", "")
+                    if "application/json" not in content_type:
+                        return stream
+                    data = stream.json()
+                if _is_unauthorized_payload(data):
+                    data_block = (
+                        data.get("data") if isinstance(data.get("data"), dict) else {}
+                    )
+                    return {
+                        "error": "unauthorized",
+                        "code": data_block.get("code", "unauthorized"),
+                        "details": data_block.get("details", ""),
+                        "raw": data,
+                    }
             Logger.error(f"send_prompt error: {json.dumps(data)}")
             if 'ret' in data:
                 return {"error":"captcha","url":data.get("data").get("url")}

@@ -18,6 +18,16 @@ from app.agent.module import QwenClient
 from tests.helpers import FakeResponse
 
 
+UNAUTHORIZED_BODY = {
+    "success": False,
+    "request_id": "req-unauthorized",
+    "data": {
+        "code": "unauthorized",
+        "details": "Token has expired, please log in again.",
+    },
+}
+
+
 class ScriptedSession:
     """In-memory stand-in for ``requests.Session``.
 
@@ -66,6 +76,13 @@ class ScriptedSession:
 def make_client(monkeypatch):
     """Factory returning a ``QwenClient`` with token helpers and session faked."""
     state = {
+        "active_token": "active-token",
+        "refresh_token": "refresh-token",
+        "next_token": "next-token",
+        "next_refresh": "next-refresh-token",
+        "token_count": 1,
+        "remove_result": False,
+        "remove_calls": 0,
         "ensure_calls": 0,
         "refresh_result": None,
         "refresh_calls": 0,
@@ -73,18 +90,27 @@ def make_client(monkeypatch):
 
     def fake_ensure():
         state["ensure_calls"] += 1
-        return "active-token"
+        return state["active_token"]
 
     def fake_refresh(*args, **kwargs):
         state["refresh_calls"] += 1
         return state["refresh_result"]
 
+    def fake_remove():
+        state["remove_calls"] += 1
+        if not state["remove_result"]:
+            return False
+        state["active_token"] = state["next_token"]
+        state["refresh_token"] = state["next_refresh"]
+        state["token_count"] = max(0, state["token_count"] - 1)
+        return True
+
     monkeypatch.setattr(
         module,
         "build_cookies_with_active_token",
-        lambda: {"token": "active-token", "qwen-theme": "dark"},
+        lambda: {"token": state["active_token"], "qwen-theme": "dark"},
     )
-    monkeypatch.setattr(module, "get_active_token", lambda: "active-token")
+    monkeypatch.setattr(module, "get_active_token", lambda: state["active_token"])
     monkeypatch.setattr(
         module,
         "build_headers",
@@ -93,8 +119,12 @@ def make_client(monkeypatch):
         ),
     )
     monkeypatch.setattr(module, "ensure_valid_access_token", fake_ensure)
-    monkeypatch.setattr(module, "get_active_refresh_token", lambda: "refresh-token")
+    monkeypatch.setattr(
+        module, "get_active_refresh_token", lambda: state["refresh_token"]
+    )
     monkeypatch.setattr(module, "refresh_access_token", fake_refresh)
+    monkeypatch.setattr(module, "get_token_count", lambda: state["token_count"])
+    monkeypatch.setattr(module, "remove_first_token", fake_remove)
 
     def _make(mode="thinking", model="qwen3.8-max"):
         client = QwenClient(model=model, mode=mode)
@@ -189,6 +219,104 @@ def test_request_network_error_is_reraised(make_client):
         client._request("GET", "https://chat.qwen.ai/api/v2/test")
 
 
+def test_is_unauthorized_payload_detection():
+    assert module._is_unauthorized_payload(UNAUTHORIZED_BODY) is True
+    assert (
+        module._is_unauthorized_payload(
+            {"success": False, "data": {"code": "Unauthorized"}}
+        )
+        is True
+    )
+    assert (
+        module._is_unauthorized_payload(
+            {
+                "success": False,
+                "data": {"details": "Token has expired, please log in again."},
+            }
+        )
+        is True
+    )
+    assert (
+        module._is_unauthorized_payload(
+            {"success": True, "data": {"code": "unauthorized"}}
+        )
+        is False
+    )
+    assert (
+        module._is_unauthorized_payload(
+            {"success": False, "data": {"code": "rate_limited"}}
+        )
+        is False
+    )
+    assert module._is_unauthorized_payload("not a dict") is False
+
+
+def test_request_200_unauthorized_refreshes_and_retries(make_client):
+    client = make_client()
+    client._test_state["refresh_result"] = {"access_token": "new-token"}
+    first = FakeResponse(status_code=200, json_data=UNAUTHORIZED_BODY)
+    second = FakeResponse(status_code=200, json_data={"success": True, "data": []})
+    script(client, first, second)
+
+    result = client._request("GET", "https://chat.qwen.ai/api/v2/chats/")
+
+    assert result is second
+    assert len(client.session.calls) == 2
+    assert client._test_state["refresh_calls"] == 1
+    assert client._token == "new-token"
+    assert client._cookies["token"] == "new-token"
+    assert client.session.headers["Authorization"] == "Bearer new-token"
+
+
+def test_request_200_unauthorized_rotates_when_refresh_fails(make_client):
+    client = make_client()
+    state = client._test_state
+    state["token_count"] = 2
+    state["remove_result"] = True
+    first = FakeResponse(status_code=200, json_data=UNAUTHORIZED_BODY)
+    second = FakeResponse(status_code=200, json_data={"success": True, "data": []})
+    script(client, first, second)
+
+    result = client._request("GET", "https://chat.qwen.ai/api/v2/chats/")
+
+    assert result is second
+    assert state["remove_calls"] == 1
+    assert state["token_count"] == 1
+    assert client._token == "next-token"
+    assert client._cookies["token"] == "next-token"
+    assert client._cookies["refresh_token"] == "next-refresh-token"
+    assert client.session.cookies["token"] == "next-token"
+    assert client.session.cookies["refresh_token"] == "next-refresh-token"
+
+
+def test_request_200_unauthorized_without_recovery_raises(make_client):
+    client = make_client()
+    script(client, FakeResponse(status_code=200, json_data=UNAUTHORIZED_BODY))
+
+    with pytest.raises(requests.exceptions.HTTPError, match="no usable token"):
+        client._request("GET", "https://chat.qwen.ai/api/v2/chats/")
+
+    assert len(client.session.calls) == 1
+    assert client._test_state["refresh_calls"] == 1
+    assert client._test_state["remove_calls"] == 0
+
+
+def test_request_200_unauthorized_retries_only_once(make_client):
+    client = make_client()
+    client._test_state["refresh_result"] = {"access_token": "new-token"}
+    script(
+        client,
+        FakeResponse(status_code=200, json_data=UNAUTHORIZED_BODY),
+        FakeResponse(status_code=200, json_data=UNAUTHORIZED_BODY),
+    )
+
+    with pytest.raises(requests.exceptions.HTTPError, match="no usable token"):
+        client._request("GET", "https://chat.qwen.ai/api/v2/chats/")
+
+    assert len(client.session.calls) == 2
+    assert client._test_state["refresh_calls"] == 1
+
+
 def test_apply_token_ignores_empty_value(make_client):
     client = make_client()
     before = client._token
@@ -253,6 +381,21 @@ def test_fetch_all_chats_returns_payload(make_client):
 
     assert client.fetch_all_chats() == payload
     assert client.session.calls[0]["url"] == "https://chat.qwen.ai/api/v2/chats/all"
+
+
+def test_fetch_chats_recovers_from_unauthorized_body(make_client):
+    """Regression: HTTP 200 + success=false/code=unauthorized must rotate."""
+    client = make_client()
+    client._test_state["refresh_result"] = {"access_token": "new-token"}
+    script(
+        client,
+        FakeResponse(status_code=200, json_data=UNAUTHORIZED_BODY),
+        FakeResponse(status_code=200, json_data={"data": [{"id": "chat-1"}]}),
+    )
+
+    assert client.fetch_chats() == [{"id": "chat-1"}]
+    assert len(client.session.calls) == 2
+    assert client._token == "new-token"
 
 
 def test_fetch_all_chats_raises_when_unsuccessful(make_client):
@@ -474,6 +617,62 @@ def test_send_prompt_401_refreshes_and_resends(make_client):
     assert client._token == "new-token"
     assert client.session.headers["Authorization"] == "Bearer new-token"
     assert client.session.calls[0]["json"] == client.session.calls[1]["json"]
+
+
+def test_send_prompt_200_unauthorized_refreshes_and_resends(make_client):
+    client = make_client()
+    client._test_state["refresh_result"] = {"access_token": "new-token"}
+    first = FakeResponse(
+        headers={"Content-Type": "application/json"}, json_data=UNAUTHORIZED_BODY
+    )
+    second = FakeResponse(headers={"Content-Type": "text/event-stream"})
+    script(client, first, second)
+
+    result = client.send_prompt("hello", "chat-1")
+
+    assert result is second
+    assert len(client.session.calls) == 2
+    assert client._token == "new-token"
+    assert client.session.calls[0]["json"] == client.session.calls[1]["json"]
+
+
+def test_send_prompt_200_unauthorized_rotates_when_refresh_fails(make_client):
+    client = make_client()
+    state = client._test_state
+    state["token_count"] = 2
+    state["remove_result"] = True
+    first = FakeResponse(
+        headers={"Content-Type": "application/json"}, json_data=UNAUTHORIZED_BODY
+    )
+    second = FakeResponse(headers={"Content-Type": "text/event-stream"})
+    script(client, first, second)
+
+    result = client.send_prompt("hello", "chat-1")
+
+    assert result is second
+    assert state["remove_calls"] == 1
+    assert client._token == "next-token"
+
+
+def test_send_prompt_200_unauthorized_without_recovery_returns_error(make_client):
+    client = make_client()
+    script(
+        client,
+        FakeResponse(
+            headers={"Content-Type": "application/json"},
+            json_data=UNAUTHORIZED_BODY,
+        ),
+    )
+
+    result = client.send_prompt("hello", "chat-1")
+
+    assert result == {
+        "error": "unauthorized",
+        "code": "unauthorized",
+        "details": "Token has expired, please log in again.",
+        "raw": UNAUTHORIZED_BODY,
+    }
+    assert len(client.session.calls) == 1
 
 
 def test_send_prompt_json_captcha_response(make_client):
