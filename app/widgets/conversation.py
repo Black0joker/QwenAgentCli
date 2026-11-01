@@ -183,6 +183,28 @@ class ConversationView(Container):
         if parent and hasattr(parent, 'scroll_end'):
             self.call_after_refresh(lambda p=parent: p.scroll_end(animate=False) if p else None)
 
+    # ------------------------------------------------------------------
+    # Transient tool activity line
+    # ------------------------------------------------------------------
+    # Shown from the moment the parser sees the tool name until the tool
+    # finishes, then removed so only the result card remains.
+
+    def write_tool_activity(self, text: str) -> "Static":
+        """Mount a transient 'Reading file...' line and return its widget."""
+        widget = Static(text, classes="tool-activity", markup=True)
+        self.mount(widget)
+        self._scroll_to_end()
+        return widget
+
+    def remove_tool_activity(self, widget) -> None:
+        """Remove a transient activity line, tolerating an already-gone widget."""
+        if widget is None:
+            return
+        try:
+            widget.remove()
+        except Exception:
+            pass
+
     @staticmethod
     def _build_detail(detail, collapsed_map=None) -> "Collapsible | None":
         """Build the expandable payload block, or None when there is nothing to show.

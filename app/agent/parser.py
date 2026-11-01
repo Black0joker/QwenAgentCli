@@ -433,6 +433,13 @@ def parse_answer(events):
                     elif current_key == "tool":
                         current_tool = last_string
                         current_key = None
+                        # Emit intent as soon as the tool name is known, so the
+                        # UI can show "Reading file..." while the arguments are
+                        # still streaming. The depth guard ensures only the
+                        # action's own "tool" key fires: a nested
+                        # {"arguments": {"tool": ...}} must not.
+                        if in_action_object and action_brace_depth == 1 and last_string:
+                            yield {"type": "tool_intent", "value": last_string}
 
                     # End streaming when the question/description string closes
                     if streaming_tool_text:
