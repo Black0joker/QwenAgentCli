@@ -13,6 +13,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Dual Operating Modes**: Toggle between `normal` (fast) and `thinking` (deep reasoning with summaries, default) modes via `/mode` or `Ctrl+T`.
 - **Streaming Responses**: Real-time streaming of AI responses with thinking summaries, reasoning indicators, token usage tracking, and incremental JSON parsing.
 - **Tool Execution**: Built-in tool system supporting file operations, safe layered file editing, file upload (OSS/STS), shell commands, Python code interpretation, web search (DuckDuckGo fallback), glob/grep search, background processes, plan mode, and more.
+- **Live Tool Activity**: The moment the model names a tool — before its arguments have even finished streaming — a transient line appears in the conversation ("Reading file app/app.py…", "Calling stitch…"). It is removed as soon as the tool returns, leaving only the result.
 - **Safety-First Replace Engine**: The `replace` tool is backed by a 7-layer matching engine (`edit_file.py`) that tries exact match first, then progressively normalized matches (line endings, indentation, whitespace, operator spacing), with fuzzy matches returned only as candidates for inspection — never auto-applied. Edits are written atomically via temp-file + rename, preserve original line endings, re-indent replacement code to match the target location, and return structured results with match type, confidence, diff preview, and line numbers.
 - **Permission System**: Toggle between auto and read-only permission modes for tool execution with interactive approval prompts (allow once / allow session / deny).
 - **Chat Management**: Create, list, switch, delete individual chats, and bulk-remove all chats via `/remove_chats` (resets to a fresh chat).
@@ -364,6 +365,8 @@ Tool limits:
 ### MCP Servers
 
 The agent can also use tools exposed by [Model Context Protocol](https://modelcontextprotocol.io) servers. Copy `config/mcp.example.json` to `config/mcp.json` (gitignored) and declare your servers. Both this project's shape (`"servers"`) and the OpenCode/Claude shape (`"mcp"` with `"type": "remote"|"local"`) are accepted:
+
+When an MCP tool runs, its card shows the identifying arguments inline and offers two click-to-expand sections underneath: **arguments** (exactly what was sent to the server) and **response** (what came back). Both are collapsed by default and capped for display only — the values the model receives are never truncated.
 
 ```json
 {

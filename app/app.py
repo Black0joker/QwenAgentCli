@@ -328,6 +328,7 @@ class MainApp(App):
         self.answering_question = None  # Question index awaiting free-text answer, or None
         self.is_canceling = False  # Track when ESC cancellation is in progress
         self._active_tool_widget = None  # Running tool card, finalized when the tool completes
+        self._tool_activity_widget = None  # Transient "Reading file..." line
         self._streaming_widget = None  # Widget used for streaming user_response text
         self._stream_buffer = ""  # Accumulated streamed text
 
@@ -361,6 +362,8 @@ class MainApp(App):
             'on_message': self._on_agent_message,
             'on_tool': self._on_agent_tool,
             'on_tool_start': self._on_agent_tool_start,
+            'on_tool_intent': self._on_tool_intent,
+            'on_tool_intent_end': self._on_tool_intent_end,
             'on_status': self._on_agent_status,
             # 'on_question': self._on_agent_question,
             'on_finish': self._on_agent_finish,
@@ -865,8 +868,125 @@ class MainApp(App):
     def _tool_display(self, tool: str) -> str:
         return self._TOOL_DISPLAY_NAMES.get(tool, tool)
 
+    # Tool categories that render a click-to-expand payload block under the
+    # tool card. MCP tools carry structured arguments worth inspecting; the
+    # built-in tools already have purpose-built summaries.
+    TOOLS_WITH_DETAIL = ("mcp__",)
+
+    # Verb shown in the transient activity line the moment the parser learns
+    # the tool name, i.e. before the arguments finish streaming. MCP tools are
+    # handled separately (they show the server name).
+    TOOL_ACTIVITY_VERBS = {
+        "read_file": "Reading file",
+        "write_file": "Writing file",
+        "replace": "Editing file",
+        "run_shell_command": "Running command",
+        "code_interpreter": "Running code",
+        "glob": "Searching files",
+        "search_file": "Searching files",
+        "grep_search": "Searching file contents",
+        "list_directory": "Listing directory",
+        "current_path": "Checking workspace",
+        "web_fetch": "Fetching URL",
+        "google_web_search": "Searching the web",
+        "list_background_processes": "Listing processes",
+        "read_background_output": "Reading process output",
+        "kill_process": "Stopping process",
+        "todos": "Updating task list",
+        "ask_questions": "Preparing questions",
+        "user_response": "Preparing answer",
+    }
+
+    def _tool_activity_text(self, tool: str) -> str:
+        """Human-readable activity phrase for a tool name."""
+        if not tool:
+            return "Working"
+        if tool.startswith("mcp__"):
+            parts = tool.split("__")
+            server = parts[1] if len(parts) > 1 else "server"
+            return f"Calling {server}"
+        return self.TOOL_ACTIVITY_VERBS.get(tool, f"Running {tool}")
+
+    def _show_tool_activity(self, tool: str) -> None:
+        """Show (or replace) the transient activity line for a tool."""
+        conversation = self.query_one("#conversation")
+        # A turn can carry several actions; the newest intent supersedes the
+        # previous line so the conversation never stacks stale spinners.
+        text = f"[#d29922]\u25cf[/] [dim]{escape(self._tool_activity_text(tool))}...[/]"
+        try:
+            self._tool_activity_widget = conversation.set_tool_activity(
+                text, self._tool_activity_widget
+            )
+        except Exception:
+            self._tool_activity_widget = None
+
+    def _clear_tool_activity(self) -> None:
+        """Remove the transient activity line, if one is showing."""
+        widget = getattr(self, "_tool_activity_widget", None)
+        if widget is None:
+            return
+        self._tool_activity_widget = None
+        try:
+            conversation = self.query_one("#conversation")
+            conversation.remove_tool_activity(widget)
+        except Exception:
+            pass
+
+    def _on_tool_intent(self, data: dict) -> None:
+        """Called as soon as the parser sees a tool name (before execution)."""
+        if self.is_canceling:
+            return
+        tool = data.get("tool", "") if isinstance(data, dict) else str(data)
+        self._show_tool_activity(tool)
+        self.call_after_refresh(self._scroll_to_bottom)
+
+    def _on_tool_intent_end(self, data: dict) -> None:
+        """Called for tools that never reach on_tool_start (wrapper-intercepted)."""
+        self._clear_tool_activity()
+
+    def _wants_detail(self, tool: str) -> bool:
+        """True when this tool's card should offer the expandable payload."""
+        return any(tool.startswith(prefix) for prefix in self.TOOLS_WITH_DETAIL)
+
+    def _tool_detail_sections(self, tool: str, args: dict, result=None):
+        """Build the (title, text) sections shown under an MCP tool card.
+
+        Arguments are always included; the response is added once the call has
+        finished. Both are display-capped by ``format_detail`` — the values the
+        model received are untouched.
+        """
+        from app.widgets.conversation import format_detail
+
+        if not self._wants_detail(tool):
+            return None
+
+        sections = []
+        args_text = format_detail(args if args else {}, "arguments")
+        if args_text:
+            sections.append(("arguments", args_text))
+        if result is not None:
+            result_text = format_detail(result, "response")
+            if result_text:
+                sections.append(("response", result_text))
+        return sections or None
+
     def _tool_arg_summary(self, tool: str, args: dict) -> str:
         """Return a short human-readable summary of a tool's arguments."""
+        if tool.startswith("mcp__"):
+            # Show the identifying arguments inline; the full object is in the
+            # expandable block below the card.
+            if not isinstance(args, dict) or not args:
+                return ""
+            parts = []
+            for key in ("projectId", "name", "title", "prompt", "filter"):
+                if key in args and args[key] not in (None, ""):
+                    value = str(args[key])
+                    if len(value) > 48:
+                        value = value[:45] + "..."
+                    parts.append(f"{key}={value}")
+            if not parts:
+                return ", ".join(list(args)[:3])
+            return "  ".join(parts)
         if tool == "code_interpreter":
             code = args.get('code', '')
             code_lines = code.split('\n')
@@ -914,22 +1034,38 @@ class MainApp(App):
         return args.get('path', '')
 
     def _on_agent_tool_start(self, tool_data: dict) -> None:
-        """Called when the agent is about to execute a tool (renders a running card)."""
+        """Called when the agent is about to execute a tool.
+
+        Under option A the transient activity line is the only in-progress
+        indicator: it is cleared here, the tool runs, and the result card is
+        written by _on_agent_tool. No separate running card is mounted.
+        """
         if self.is_canceling:
             return
         tool = tool_data.get('tool', 'unknown')
         args = tool_data.get('arguments', {})
-        display = self._tool_display(tool)
-        path = self._tool_arg_summary(tool, args)
-        conversation = self.query_one("#conversation")
 
-        label = Text(display, style="bold #58a6ff")
-        if path:
-            label.append("  ")
-            label.append(str(path), style="dim #8b949e")
-
-        self._active_tool_widget = conversation.write_tool_running(label)
+        # Keep the activity line visible while the tool executes, but refresh
+        # it with the resolved target so it reads "Reading file app/x.py".
+        self._show_tool_activity_with_target(tool, args)
         self.call_after_refresh(self._scroll_to_bottom)
+
+    def _show_tool_activity_with_target(self, tool: str, args: dict) -> None:
+        """Refresh the transient line with the tool's resolved target."""
+        conversation = self.query_one("#conversation")
+        base = self._tool_activity_text(tool)
+        try:
+            target = self._tool_arg_summary(tool, args)
+        except Exception:
+            target = ""
+        label = f"{base} {target}".strip() if target else base
+        text = f"[#d29922]\u25cf[/] [dim]{escape(label)}...[/]"
+        try:
+            self._tool_activity_widget = conversation.set_tool_activity(
+                text, self._tool_activity_widget
+            )
+        except Exception:
+            self._tool_activity_widget = None
 
     def _on_agent_tool(self, tool_data: dict) -> None:
         """Called when a tool finishes executing; finalizes the running card in place."""
@@ -1018,12 +1154,20 @@ class MainApp(App):
                     lines.append(summary + "[/]")
 
         conversation = self.query_one("#conversation")
-        widget = getattr(self, '_active_tool_widget', None)
-        if widget is not None:
-            conversation.finalize_tool(widget, lines, state)
-            self._active_tool_widget = None
+        # The tool has returned: drop the transient activity line, then write
+        # the result card in its place.
+        self._clear_tool_activity()
+        detail = self._tool_detail_sections(tool, args, result_data if status == 'success' else None)
+        if detail:
+            label = Text(display, style="bold #58a6ff")
+            if path:
+                label.append("  ")
+                label.append(str(path), style="dim #8b949e")
+            # Create the card without a detail block: finalize_tool builds it
+            # once, so passing it here would duplicate every section.
+            card = conversation.write_tool_running(label)
+            conversation.finalize_tool(card, lines, state, detail=detail)
         else:
-            # Fallback: no running card (start callback skipped) -> write normally
             for ln in lines:
                 conversation.write(ln)
 
@@ -1788,6 +1932,8 @@ class MainApp(App):
                 "error",
             )
             self._active_tool_widget = None
+        # Drop any transient activity line left by an in-flight tool.
+        self._clear_tool_activity()
 
         # 5. Write cancellation notice to the conversation
         conversation.write("[bold #ff9966]\u2718 Request canceled by user[/bold #ff9966]")

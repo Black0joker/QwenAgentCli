@@ -1,5 +1,5 @@
 import re
-from textual.widgets import Static, LoadingIndicator
+from textual.widgets import Static, LoadingIndicator, Collapsible
 from textual.containers import Container, Horizontal
 from rich.text import Text
 from rich.markup import render as rich_markup_render
@@ -12,6 +12,46 @@ from app.utils.markup import safe_escape, render_model_markup
 # marker: large areas of saturated color strain the eyes on dark themes.
 FINISH_BODY_STYLE = "#c9d1d9"
 FINISH_MARKER_STYLE = "#6a9955"
+
+# Display-only cap for the expandable tool detail payload. The tool result
+# itself is never truncated; this only bounds what is rendered in the card so
+# a multi-megabyte response cannot freeze the layout when expanded.
+MAX_DETAIL_CHARS = 8000
+MAX_DETAIL_LINES = 200
+
+
+def format_detail(value, label: str = "") -> str:
+    """Pretty-print a tool payload for display, capped for the UI.
+
+    Returns plain text (no Rich markup) so callers can escape it. The cap is
+    display-only: the value the model receives is untouched.
+    """
+    import json
+
+    try:
+        if isinstance(value, str):
+            text = value
+        else:
+            text = json.dumps(value, indent=2, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        text = str(value)
+
+    if not text:
+        return ""
+
+    lines = text.splitlines()
+    truncated = False
+    if len(lines) > MAX_DETAIL_LINES:
+        lines = lines[:MAX_DETAIL_LINES]
+        truncated = True
+    text = "\n".join(lines)
+    if len(text) > MAX_DETAIL_CHARS:
+        text = text[:MAX_DETAIL_CHARS]
+        truncated = True
+    if truncated:
+        text += "\n… truncated for display (full value was sent to the model)"
+    return text
+
 
 class ConversationView(Container):
     """Conversation area that displays messages. It is meant to be placed inside a scrollable container."""
@@ -63,6 +103,31 @@ class ConversationView(Container):
     }
     .tool-message .tool-label {
         color: #c9d1d9;
+        height: auto;
+    }
+    .tool-message Collapsible {
+        height: auto;
+        background: #0d1117;
+        border: none;
+        padding: 0 0 0 1;
+        margin: 0;
+    }
+    .tool-message Collapsible > CollapsibleTitle {
+        background: #0d1117;
+        color: #8b949e;
+        padding: 0;
+    }
+    .tool-message Collapsible > CollapsibleTitle:hover {
+        color: #58a6ff;
+        background: #161b22;
+    }
+    .tool-message Collapsible Contents {
+        background: #0d1117;
+        padding: 0 0 0 1;
+    }
+    .tool-message .tool-detail {
+        color: #8b949e;
+        background: #0d1117;
         height: auto;
     }
     """
@@ -118,32 +183,126 @@ class ConversationView(Container):
         if parent and hasattr(parent, 'scroll_end'):
             self.call_after_refresh(lambda p=parent: p.scroll_end(animate=False) if p else None)
 
-    def write_tool_running(self, label) -> "Container":
+    # ------------------------------------------------------------------
+    # Transient tool activity line
+    # ------------------------------------------------------------------
+    # Shown from the moment the parser sees the tool name until the tool
+    # finishes, then removed so only the result card remains.
+
+    def write_tool_activity(self, text: str) -> "Static":
+        """Mount a transient 'Reading file...' line and return its widget."""
+        widget = Static(text, classes="tool-activity", markup=True)
+        self.mount(widget)
+        self._scroll_to_end()
+        return widget
+
+    def set_tool_activity(self, text: str, widget=None) -> "Static":
+        """Show the transient activity line, reusing ``widget`` when possible.
+
+        Reusing in place (instead of remove + mount) avoids a frame where both
+        the old and the new line are in the DOM: ``remove()`` is deferred to the
+        next pump cycle while ``mount()`` applies immediately.
+        """
+        if widget is not None and getattr(widget, "is_attached", False):
+            widget.update(text)
+            self._scroll_to_end()
+            return widget
+        return self.write_tool_activity(text)
+
+    def remove_tool_activity(self, widget) -> None:
+        """Remove a transient activity line, tolerating an already-gone widget."""
+        if widget is None:
+            return
+        try:
+            widget.remove()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _build_detail(detail, collapsed_map=None) -> "Collapsible | None":
+        """Build the expandable payload block, or None when there is nothing to show.
+
+        ``detail`` is a list of ``(title, text)`` pairs. Each becomes its own
+        collapsible section so arguments and response stay separable.
+
+        ``collapsed_map`` restores per-section state by position, applied at
+        construction so the widgets are correct before they are ever mounted.
+
+        The body is rendered with ``markup=False``, so the JSON is passed
+        through verbatim: escaping it would show backslashes around quotes.
+        """
+        if not detail:
+            return None
+        collapsed_map = collapsed_map or {}
+        sections = []
+        for title, text in detail:
+            if not text:
+                continue
+            index = len(sections)
+            sections.append(
+                Collapsible(
+                    Static(text, markup=False, classes="tool-detail"),
+                    title=title,
+                    collapsed=collapsed_map.get(index, True),
+                )
+            )
+        if not sections:
+            return None
+        return Container(*sections, classes="tool-detail-block")
+
+    def write_tool_running(self, label, detail=None) -> "Container":
         """Mount a tool-call card in its running (in-progress) state.
+
+        ``detail`` is an optional list of ``(title, text)`` pairs rendered as
+        collapsed, click-to-expand sections under the label row.
 
         Returns the container so the caller can finalize it once the tool finishes.
         """
         spinner = LoadingIndicator()
         label_static = Static(label, classes="tool-label")
         row = Horizontal(spinner, label_static, classes="tool-row")
-        container = Container(row, classes="tool-message tool-running")
+        children = [row]
+        detail_block = self._build_detail(detail)
+        if detail_block is not None:
+            children.append(detail_block)
+        container = Container(*children, classes="tool-message tool-running")
         self.mount(container)
         self._scroll_to_end()
         return container
 
-    def finalize_tool(self, container, markup_lines, state: str) -> None:
+    @staticmethod
+    def _collapsed_states(container) -> dict:
+        """Record the expanded/collapsed state of each detail section."""
+        states = {}
+        try:
+            for index, collapsible in enumerate(container.query(Collapsible)):
+                states[index] = collapsible.collapsed
+        except Exception:
+            pass
+        return states
+
+    def finalize_tool(self, container, markup_lines, state: str, detail=None) -> None:
         """Replace a running tool card's content with the final result.
 
         state: 'success' | 'error' | 'denied'
+
+        ``detail`` (optional) is rebuilt after the label; previously expanded
+        sections stay expanded so the card does not collapse while being read.
         """
         if container is None:
             return
+        previous = self._collapsed_states(container)
         try:
             container.remove_class("tool-running")
             container.add_class(f"tool-{state}")
             container.remove_children()
             text = "\n".join(markup_lines)
-            container.mount(Static(text, markup=True, classes="tool-label"))
+            children = [Static(text, markup=True, classes="tool-label")]
+            detail_block = self._build_detail(detail, collapsed_map=previous)
+            if detail_block is not None:
+                children.append(detail_block)
+            container.mount(*children)
+            # (collapsed state is applied at construction via _build_detail)
         except Exception:
             for line in markup_lines:
                 self.write(line)

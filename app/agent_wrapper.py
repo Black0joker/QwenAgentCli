@@ -24,6 +24,13 @@ from app.agent.configData import save_x5sec
 
 TODO_STATUSES = ('pending', 'in_progress', 'completed')
 
+# Tools the wrapper intercepts before execute_tool and that never reach
+# on_tool_start, so their transient activity indicator must be cleared as soon
+# as the intent arrives instead of waiting for a completion callback.
+# (todos is intentionally absent: it does emit on_tool_start, and the UI also
+# clears on every on_tool callback as a safety net.)
+WRAPPER_INTERCEPTED_TOOLS = ('user_response', 'ask_questions')
+
 # Hard cap on merged questions per turn (pathological-payload guard).
 MAX_QUESTIONS_PER_TURN = 20
 
@@ -856,6 +863,19 @@ class AgentWrapper:
                     
                     elif evt_type == 'stream_text':
                         self._call_callback('on_stream_text', event.get('value'))
+                        continue
+
+                    elif evt_type == 'tool_intent':
+                        # Fires while the action's arguments are still
+                        # streaming, so the UI can show activity before the
+                        # tool is dispatched. Wrapper-intercepted tools
+                        # (user_response/ask_questions) never reach
+                        # on_tool_start, so they must clear it here instead.
+                        tool_name = event.get('value') or ''
+                        if tool_name in WRAPPER_INTERCEPTED_TOOLS:
+                            self._call_callback('on_tool_intent_end', {'tool': tool_name})
+                        else:
+                            self._call_callback('on_tool_intent', {'tool': tool_name})
                         continue
 
                     elif evt_type == 'summary_title':

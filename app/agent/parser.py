@@ -327,6 +327,11 @@ def parse_answer(events):
     current_tool = None
     streaming_tool_text = False
 
+    # Last significant (non-whitespace) character seen. Used to detect a new
+    # action object starting while the previous one is still open, i.e. the
+    # model omitted the previous action's closing brace.
+    last_significant = ""
+
     def _parse_action_buffer(buffer_text):
         """Parse a completed action object buffer, repairing it if malformed.
 
@@ -358,6 +363,43 @@ def parse_answer(events):
         else:
             Logger.warn(f"[diag] parser dropping duplicate action id={action_id!r} (tool={obj.get('tool')})")
         return None
+
+    def _salvage_unclosed_action():
+        """Recover an action whose closing brace the model never sent.
+
+        Called when a new action object begins while the previous one is still
+        open at its top level. Returns the action event to emit, or None.
+
+        The buffer already contains the opening '{' of the *new* action (the
+        per-character append runs before brace tracking), so it is dropped
+        along with the separating comma before repairing.
+        """
+        nonlocal in_action_object, action_brace_depth, action_buffer
+        nonlocal current_tool, streaming_tool_text
+
+        salvage = action_buffer
+        if salvage.endswith("{"):
+            salvage = salvage[:-1]
+        salvage = salvage.rstrip().rstrip(",")
+
+        obj = _parse_action_buffer(salvage)
+        # Only accept a complete, identifiable action: a half-streamed object
+        # would otherwise execute a tool with truncated arguments.
+        if not (isinstance(obj, dict) and obj.get("id") and obj.get("tool")):
+            Logger.warn(
+                f"[diag] parser could not salvage unclosed action (tool={current_tool})"
+            )
+            obj = None
+
+        in_action_object = False
+        action_brace_depth = 0
+        action_buffer = ""
+        current_tool = None
+        streaming_tool_text = False
+
+        if obj is None:
+            return None
+        return _new_action_event(obj)
 
     for event in events:
         # Pass through function calls immediately
@@ -433,6 +475,13 @@ def parse_answer(events):
                     elif current_key == "tool":
                         current_tool = last_string
                         current_key = None
+                        # Emit intent as soon as the tool name is known, so the
+                        # UI can show "Reading file..." while the arguments are
+                        # still streaming. The depth guard ensures only the
+                        # action's own "tool" key fires: a nested
+                        # {"arguments": {"tool": ...}} must not.
+                        if in_action_object and action_brace_depth == 1 and last_string:
+                            yield {"type": "tool_intent", "value": last_string}
 
                     # End streaming when the question/description string closes
                     if streaming_tool_text:
@@ -454,6 +503,12 @@ def parse_answer(events):
                 continue
 
             # 4. Outside string logic: track keys and arrays
+            # Record the previous significant char before updating, so the
+            # action-salvage check below knows what preceded a new '{'.
+            _prev_significant = last_significant
+            if not ch.isspace():
+                last_significant = ch
+
             if ch == ':':
                 current_key = last_string
                 last_string = None
@@ -487,6 +542,21 @@ def parse_answer(events):
 
             # 5. Track braces for outer JSON and inner action objects
             if ch == '{':
+                # A new action is starting while the previous one is still open
+                # at its top level: the model omitted that action's closing
+                # brace (seen in production logs). Salvage it now instead of
+                # swallowing it until the end-of-stream fallback, which would
+                # delay its tool call behind the next action's whole argument
+                # payload. The ',' check keeps nested objects (e.g. an argument
+                # named "arguments": {...}) from being mistaken for a sibling.
+                if (actions_array_depth is not None
+                        and array_depth == actions_array_depth + 1
+                        and in_action_object
+                        and action_brace_depth == 1
+                        and _prev_significant == ','):
+                    _salvaged = _salvage_unclosed_action()
+                    if _salvaged is not None:
+                        yield _salvaged
                 if actions_array_depth is not None and array_depth == actions_array_depth + 1 and not in_action_object:
                     # Starting a new action object
                     in_action_object = True
@@ -591,6 +661,7 @@ def parse_answer(events):
                 actions_sent = set()
                 current_tool = None
                 streaming_tool_text = False
+                last_significant = ""
 
 def stream_events(response):
     """
