@@ -912,10 +912,11 @@ class MainApp(App):
         conversation = self.query_one("#conversation")
         # A turn can carry several actions; the newest intent supersedes the
         # previous line so the conversation never stacks stale spinners.
-        self._clear_tool_activity()
         text = f"[#d29922]\u25cf[/] [dim]{escape(self._tool_activity_text(tool))}...[/]"
         try:
-            self._tool_activity_widget = conversation.write_tool_activity(text)
+            self._tool_activity_widget = conversation.set_tool_activity(
+                text, self._tool_activity_widget
+            )
         except Exception:
             self._tool_activity_widget = None
 
@@ -1052,7 +1053,6 @@ class MainApp(App):
     def _show_tool_activity_with_target(self, tool: str, args: dict) -> None:
         """Refresh the transient line with the tool's resolved target."""
         conversation = self.query_one("#conversation")
-        self._clear_tool_activity()
         base = self._tool_activity_text(tool)
         try:
             target = self._tool_arg_summary(tool, args)
@@ -1061,7 +1061,9 @@ class MainApp(App):
         label = f"{base} {target}".strip() if target else base
         text = f"[#d29922]\u25cf[/] [dim]{escape(label)}...[/]"
         try:
-            self._tool_activity_widget = conversation.write_tool_activity(text)
+            self._tool_activity_widget = conversation.set_tool_activity(
+                text, self._tool_activity_widget
+            )
         except Exception:
             self._tool_activity_widget = None
 

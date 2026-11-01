@@ -85,6 +85,88 @@ def test_no_intent_for_status_only_response():
 
 
 # ---------------------------------------------------------------------------
+# Parser: unclosed action objects (model omits a closing brace)
+# ---------------------------------------------------------------------------
+
+def _actions_with_progress(body, chunk=8):
+    """Return [(tool, percent_of_stream_consumed)] for each emitted action."""
+
+    class Counting:
+        def __init__(self, text):
+            self.text = text
+            self.consumed = 0
+
+        def __iter__(self):
+            for i in range(0, len(self.text), chunk):
+                piece = self.text[i:i + chunk]
+                self.consumed += len(piece)
+                yield {"type": "answer_chunk", "value": piece}
+
+    events = Counting(body)
+    found = []
+    for event in parse_answer(events):
+        if event["type"] == "action":
+            tool = event["value"].get("tool")
+            found.append((tool, round(100 * events.consumed / len(body))))
+    return found
+
+
+def test_unclosed_action_is_emitted_before_next_actions_arguments_finish():
+    """Regression: the model sometimes omits an action's closing brace.
+
+    The action was then swallowed until the end-of-stream fallback, so its tool
+    call (e.g. read_file) never ran until the *next* action's whole argument
+    payload (e.g. a multi-KB code_interpreter script) had finished streaming.
+    """
+    big_code = "x = 1\\n" * 200
+    body = (
+        '{"status": "running", "actions": ['
+        # NOTE: no closing "}" for this action, matching the production stream.
+        '{"id": "1", "tool": "read_file", "arguments": {"path": "a.py"},'
+        '{"id": "2", "tool": "code_interpreter", "arguments": {"code": "'
+        + big_code + '"}}]}'
+    )
+    actions = _actions_with_progress(body)
+    assert [t for t, _ in actions] == ["read_file", "code_interpreter"]
+    progress = dict(actions)
+    # read_file must be dispatched early, not at the very end of the stream.
+    assert progress["read_file"] < 20, f"read_file emitted at {progress['read_file']}%"
+
+
+def test_unclosed_action_still_emits_every_action():
+    body = (
+        '{"status": "running", "actions": ['
+        '{"id": "1", "tool": "read_file", "arguments": {"path": "a"},'
+        '{"id": "2", "tool": "list_directory", "arguments": {"path": "."},'
+        '{"id": "3", "tool": "grep_search", "arguments": {"pattern": "z"}}]}'
+    )
+    actions = [t for t, _ in _actions_with_progress(body)]
+    assert actions == ["read_file", "list_directory", "grep_search"]
+
+
+def test_well_formed_actions_are_unaffected_by_salvage():
+    body = (
+        '{"status": "running", "actions": ['
+        '{"id": "1", "tool": "read_file", "arguments": {"path": "a.py"}},'
+        '{"id": "2", "tool": "list_directory", "arguments": {"path": "."}}]}'
+    )
+    actions = [t for t, _ in _actions_with_progress(body)]
+    assert actions == ["read_file", "list_directory"]
+
+
+def test_nested_objects_are_not_mistaken_for_a_new_action():
+    """A nested object after a comma must not trigger salvage."""
+    body = (
+        '{"status": "running", "actions": ['
+        '{"id": "1", "tool": "write_file", "arguments": '
+        '{"path": "a.json", "content": "{\\"a\\": 1}", "opts": {"x": [{"y": 2}]}}},'
+        '{"id": "2", "tool": "read_file", "arguments": {"path": "b.py"}}]}'
+    )
+    actions = [t for t, _ in _actions_with_progress(body)]
+    assert actions == ["write_file", "read_file"]
+
+
+# ---------------------------------------------------------------------------
 # Wrapper interception list
 # ---------------------------------------------------------------------------
 
@@ -188,3 +270,41 @@ def test_detail_sections_not_duplicated_on_the_card():
 
     titles = asyncio.run(scenario())
     assert titles == ["arguments", "response"], f"duplicated sections: {titles}"
+
+
+# ---------------------------------------------------------------------------
+# Transient activity line: single instance
+# ---------------------------------------------------------------------------
+
+def test_activity_line_is_reused_instead_of_duplicated():
+    """Regression: remove() is deferred while mount() is immediate, so an
+    intent->start transition briefly showed two activity lines."""
+    import asyncio
+
+    from app.app import MainApp
+
+    async def scenario():
+        app = MainApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            convo = app.query_one("#conversation")
+
+            app._on_tool_intent({"tool": "read_file"})
+            app._on_agent_tool_start(
+                {"tool": "read_file", "arguments": {"path": "app/app.py"}}
+            )
+            # No pause between them: the transition must not stack two lines.
+            activity = [
+                w for w in convo.children
+                if "tool-activity" in getattr(w, "classes", set())
+            ]
+            await pilot.pause()
+            activity_after = [
+                w for w in convo.children
+                if "tool-activity" in getattr(w, "classes", set())
+            ]
+            return len(activity), len(activity_after), len(activity_after[0].render().plain) if activity_after else 0
+
+    before, after, _ = asyncio.run(scenario())
+    assert before <= 1, f"{before} activity lines mounted during the transition"
+    assert after == 1, f"expected exactly one activity line, got {after}"

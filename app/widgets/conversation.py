@@ -196,6 +196,19 @@ class ConversationView(Container):
         self._scroll_to_end()
         return widget
 
+    def set_tool_activity(self, text: str, widget=None) -> "Static":
+        """Show the transient activity line, reusing ``widget`` when possible.
+
+        Reusing in place (instead of remove + mount) avoids a frame where both
+        the old and the new line are in the DOM: ``remove()`` is deferred to the
+        next pump cycle while ``mount()`` applies immediately.
+        """
+        if widget is not None and getattr(widget, "is_attached", False):
+            widget.update(text)
+            self._scroll_to_end()
+            return widget
+        return self.write_tool_activity(text)
+
     def remove_tool_activity(self, widget) -> None:
         """Remove a transient activity line, tolerating an already-gone widget."""
         if widget is None:
