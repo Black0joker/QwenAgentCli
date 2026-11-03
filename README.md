@@ -23,7 +23,7 @@ QwenAgent is a terminal-based UI application for interacting with the Qwen AI ch
 - **Command System**: Slash commands for quick actions (`/help`, `/model`, `/chats`, `/permission`, `/mode`, `/me`, etc.).
 - **System Prompt Customization**: Update the agent's system prompt via `/update_system_prompt 1|2` (`1=software_engineer → system_software_engineer.md`, `2=cyber_security → system_cyber_security.md`). The choice is remembered and reused on token rotation / new accounts.
 - **Background Process Support**: Run long-running shell commands in the background with streaming output — partial results are available via `read_background_output` while the process is still running. Background processes run without a timeout and can be terminated via `kill_process`. A separate watchdog timer ensures processes are killed even if they produce no output. Completed processes are automatically cleaned up after their output is read, and threads are properly released.
-- **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent. The upload endpoint and API key are configurable via the `IMAGE_UPLOAD_URL` and `IMAGE_UPLOAD_API_KEY` environment variables.
+- **Image Attachments**: Upload images via `/attach` and queue them for inclusion with the next prompt, enabling vision-based interactions with the agent (uploaded through the Qwen OSS file pipeline).
 - **File Mentions**: Use `@` followed by a filename in the input box to quickly reference and select files from your workspace, with directory-style browsing (selecting a folder appends `/` to navigate into it; hidden entries and `__pycache__` are skipped). The agent can then read and work with these files directly (e.g., `read @module.py @config.json`).
 - **Agent Cancellation**: Press `ESC` during a running completion to immediately stop the server-side stream, cancel the agent task, and reset the UI. A cancellation notice is written to the conversation and a transient "Canceling....." status is shown while the request is being stopped.
 - **Automatic Captcha Solving**: When the Qwen API responds with a security challenge instead of a stream, the agent detects it and automatically solves the AWSC "slide to verify" captcha in a headless Chrome browser (Selenium + CDP mouse events with sigmoid easing and anti-detection flags), captures the resulting `x5sec` token, applies it to the session, and transparently retries the prompt. Friendly step-by-step progress is shown in the conversation while it works.
@@ -67,18 +67,33 @@ QwenAgentCli/
 │   └── {chat_id}/          # Per-chat stream logs (grouped by chat_id)
 └── app/
     ├── __init__.py
-    ├── app.py              # MainApp Textual application class
+    ├── app.py              # MainApp shell (lifecycle, input, command dispatch)
+    ├── agent_callbacks.py  # Agent→UI callbacks (streaming, tool cards, questions)
     ├── agent_wrapper.py    # Agent wrapper bridging UI and client (async)
     ├── command_defs.py     # Slash command definitions and available models
     ├── agent/
-    │   ├── module.py       # QwenClient, tool execution, stream parsing
+    │   ├── module.py       # Backward-compat facade re-exporting the agent core below
+    │   ├── _base.py        # Filesystem base paths (source vs frozen executable)
+    │   ├── workspace.py    # Workspace root, cached path resolution, path jail
+    │   ├── plan_mode.py    # User-owned plan-mode flag
+    │   ├── processes.py    # Shell execution + background-process lifecycle
+    │   ├── code_interpreter.py  # code_interpreter tool
+    │   ├── qwen_client.py  # QwenClient (API v2 client)
+    │   ├── system_prompt.py # System prompt resolution + MCP catalog composition
+    │   ├── tool_catalog.py # EXPECTED_TOOLS and shared tool constants
+    │   ├── tools/
+    │   │   ├── dispatch.py    # execute_tool: path jail + routing
+    │   │   ├── filesystem.py  # read/write/list/glob/grep/current_path handlers
+    │   │   ├── edit.py        # replace handler (delegates to edit_file.py)
+    │   │   ├── web.py         # google_web_search / web_fetch handlers
+    │   │   └── upload.py      # OSS/STS file upload pipeline
     │   ├── configData.py   # Headers, cookie load/save, multi-token rotation
     │   ├── edit_file.py    # 7-layer safety-first replace/edit engine
-    │   ├── file_upload.py  # OSS/STS file upload client
-    │   ├── image_upload.py # Remote image upload client
     │   ├── logger.py       # Logging utilities (console + file + structured)
     │   ├── parser.py       # Incremental JSON stream parser
+    │   ├── mcp_client.py   # MCP server manager (stdio/http/sse)
     │   ├── captcha_solver.py  # Automated AWSC slider captcha solver (headless Chrome + CDP)
+    │   ├── captcha_solver_hybrid.py  # Hybrid HTTP+browser captcha solver
     │   └── qwen_account_creator.py  # End-to-end Qwen account creation (temp email + signup + activation)
     ├── widgets/
     │   ├── __init__.py
@@ -87,23 +102,25 @@ QwenAgentCli/
     │   ├── header.py       # Header widget
     │   ├── input_box.py    # Input box with @ mentions and suggestions
     │   ├── logo.py         # Gradient ASCII logo display
+    │   ├── questions.py    # Interactive multi-question widget
     │   ├── status.py       # Status bar with timer and token count
     │   ├── suggestions.py  # Command/file suggestion list
     │   └── tool_permission.py # Tool permission dialog widget
     ├── screens/
-    │   └── __init__.py     # Placeholder for future screens
-    ├── layouts/
-    │   └── __init__.py     # Placeholder for future layouts
+    │   ├── __init__.py
+    │   └── chats.py        # Chat selector modal screen (/chats)
+    ├── commands/
+    │   ├── __init__.py
+    │   ├── chat.py         # Chat management command handlers (mixin)
+    │   ├── tokens.py       # Token/account command handlers (mixin)
+    │   └── misc.py         # me/mode/plan/attach/mcp/prompt handlers (mixin)
     ├── state/
     │   ├── __init__.py
     │   └── app_state.py    # Application state management (model, workspace, branch)
-    ├── theme/
-    │   └── __init__.py     # Placeholder for future theme config
-    ├── animations/
-    │   └── __init__.py     # Placeholder for future animations
-    ├── commands/
-    │   └── __init__.py     # Placeholder (commands defined in command_defs.py)
     └── utils/
+        ├── chat_history.py # Stored-history replay/format helpers
+        ├── markup.py       # Rich markup allowlist for model answers
+        ├── mentions.py     # @-mention file reading + prompt augmentation
         └── syntax_highlighter.py  # VSCode-themed syntax highlighting
 ```
 
@@ -255,12 +272,9 @@ You can manage tokens at runtime:
 
 Edit `system_software_engineer.md` or `system_cyber_security.md` to customize the agent's behavior, then apply it with `/update_system_prompt 1|2`. The files must be located in the same directory as the executable (or the project root when running from source). This updates both the personalization instruction and disables built-in server-side tools to avoid conflicts.
 
-### Image Upload Endpoint
+### Image Attachments
 
-Image attachments are uploaded to a remote image hosting API. The endpoint and API key can be configured via environment variables:
-
-- `IMAGE_UPLOAD_URL` — Upload API endpoint (default: `http://blackhunt.somee.com/api/images`)
-- `IMAGE_UPLOAD_API_KEY` — API key sent in the `x-api-key` header
+Image attachments are uploaded through the Qwen OSS file pipeline (`QwenClient.upload_image`, filetype=`image`) and queued for the next prompt as vision attachments.
 
 ### Model Selection
 
@@ -434,7 +448,7 @@ The resulting executable will be named `QwenAgent`. Config and logs are stored r
 - **Stream Resilience**: The parser implements a `keep_alive` watchdog (warning after 5 consecutive signals, timeout recovery after 10), handles `quota_limit` with automatic retry after 5 seconds, and recovers from `Timeout`, `internal_error`, and `invalid_input` by rolling back to the previous parent message and retrying.
 - **Automatic Captcha Recovery**: `QwenClient.send_prompt` detects a non-stream JSON response containing a `ret` field and surfaces a captcha error with the punish URL. The wrapper then runs `captcha_solver.solve_captcha` in a background thread: it launches headless Chrome with anti-automation flags, injects the session cookies, drags the AWSC slider via CDP `Input.dispatchMouseEvent` with sigmoid easing and micro-jitter, and extracts the `x5sec` cookie (CDP `getAllCookies` with page-cookie and redirect fallbacks). The token is set on the session and the original prompt is retried, with progress surfaced through a thread-safe `on_captcha_progress` callback. The `x5sec` value is also **persisted to `config/cookies.json`** and re-applied on client construction, so a new process starts pre-verified instead of solving the slider again. Staleness is handled reactively: an expired cookie simply triggers another challenge, which is solved and overwrites the stored value. A blank solve never overwrites a working cookie.
 - **Background Process Management**: Shell commands can run in background threads with thread-safe state tracking (`threading.Lock`). Output is streamed line-by-line into a shared buffer as it is produced, allowing `read_background_output` to return partial results while the process is still running. A separate `threading.Timer` watchdog ensures processes are killed on timeout even if they produce no output. Completed processes are automatically cleaned up after their output is read, and their threads are joined with all resources (pipes, process handles) properly released.
-- **File Upload Pipeline**: Generated content can be uploaded to Alibaba Cloud OSS via STS tokens (`file_upload.py` / `upload_file_content`) with OSS V4 HMAC-SHA256 signature computation. Uploaded files can trigger server-side parsing with status polling (`_trigger_file_parse` / `_wait_for_file_parse_status`). Image attachments use a separate external image hosting API (`image_upload.py`).
+- **File Upload Pipeline**: Generated content can be uploaded to Alibaba Cloud OSS via STS tokens (`app/agent/tools/upload.py` / `upload_file_content`) with OSS V4 HMAC-SHA256 signature computation. Uploaded files can trigger server-side parsing with status polling (`_trigger_file_parse` / `_wait_for_file_parse_status`).
 - **Performance Optimizations**: Cached workspace path resolution, compiled regex patterns for grep (LRU-style cache with 32-entry cap), cached `shutil.which` lookups, and module-level HTML parser class to avoid repeated allocations.
 - **Plan Mode**: Toggled by you with `TAB` or `/plan` (the model has no tool for it and must never change it). While on, a reminder prefix is prepended to all prompts: the agent researches read-only and presents the plan without writing. `ask_questions` is available in every mode but is a last-resort channel — the agent asks only when genuinely blocked (missing offensive scope/authorization, destructive-command approval, or information tools cannot discover); otherwise it proceeds on the safest assumption and records it in `user_response`. Footer shows `Plan: on/off`.
 - **Account Creation Pipeline**: `qwen_account_creator.py` orchestrates account creation in five stages: (1) create and log into a temporary mail.tm inbox (with exponential-backoff retry on HTTP 429), (2) register the Qwen account — if a WAF challenge is detected, its tokens are extracted, the challenge page is served on a local HTTP server (default port 8765) for the user to solve the slider captcha in the browser, and signup is resubmitted with the solved tokens, (3) poll the inbox for the activation email from `qwenlm@service.qwenlm.ai` and extract the activation link, (4) visit the link to activate the account, (5) configure account settings and apply the system prompt via `QwenClient`. Run standalone (`python app/agent/qwen_account_creator.py`), credentials are appended to `created_accounts.json`; run via `/register_account`, the session token is appended to `config/cookies.json` (and the client is recreated automatically if it is the first token).

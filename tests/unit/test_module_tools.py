@@ -9,6 +9,9 @@ import time
 import pytest
 
 from app.agent import module
+from app.agent import processes, tool_catalog
+from app.agent import workspace as workspace_mod
+from app.agent.tools import dispatch as dispatch_mod
 
 
 def test_current_path_returns_workspace(workspace):
@@ -162,7 +165,7 @@ def test_mcp_tool_dispatches_to_manager(monkeypatch):
         calls.append((name, arguments))
         return {"status": "success", "tool": name, "result": {"content": "ok"}}
 
-    monkeypatch.setattr(module, "call_mcp_tool", fake_call)
+    monkeypatch.setattr(dispatch_mod, "call_mcp_tool", fake_call)
     result = module.execute_tool("mcp__filesystem__read_file", {"path": "a.txt"})
     assert result["status"] == "success"
     assert calls == [("mcp__filesystem__read_file", {"path": "a.txt"})]
@@ -176,7 +179,7 @@ def test_mcp_tool_bypasses_workspace_path_jail(monkeypatch):
         captured.update(arguments)
         return {"status": "success", "tool": name, "result": {}}
 
-    monkeypatch.setattr(module, "call_mcp_tool", fake_call)
+    monkeypatch.setattr(dispatch_mod, "call_mcp_tool", fake_call)
     result = module.execute_tool("mcp__fs__read_file", {"path": "../../etc/passwd"})
     assert result["status"] == "success"
     assert captured["path"] == "../../etc/passwd"
@@ -204,7 +207,7 @@ def test_expected_tools_includes_live_mcp_tools(monkeypatch):
                 )
             }
 
-    monkeypatch.setattr(module, "get_mcp_manager", lambda: FakeManager())
+    monkeypatch.setattr(tool_catalog, "get_mcp_manager", lambda: FakeManager())
     names = [tool["tool"] for tool in module.get_expected_tools()]
     assert "mcp__fs__read" in names
     assert "read_file" in names
@@ -217,7 +220,7 @@ def test_expected_tools_without_mcp_is_static(monkeypatch):
         def list_tools(self):  # pragma: no cover - must not be called
             raise AssertionError("should not be consulted")
 
-    monkeypatch.setattr(module, "get_mcp_manager", lambda: DeadManager())
+    monkeypatch.setattr(tool_catalog, "get_mcp_manager", lambda: DeadManager())
     assert module.get_expected_tools() == module.EXPECTED_TOOLS
 
 
@@ -346,14 +349,14 @@ def test_kill_all_and_foreground_helpers(monkeypatch):
     assert all(info["status"] == "killed" for info in module.BACKGROUND_PROCESSES.values())
     module.BACKGROUND_PROCESSES.clear()
 
-    monkeypatch.setattr(module, "_ACTIVE_FOREGROUND_PROCESS", FakeProcess(True))
+    monkeypatch.setattr(processes, "_ACTIVE_FOREGROUND_PROCESS", FakeProcess(True))
     assert module.kill_active_foreground_process() is True
-    monkeypatch.setattr(module, "_ACTIVE_FOREGROUND_PROCESS", FakeProcess(False))
+    monkeypatch.setattr(processes, "_ACTIVE_FOREGROUND_PROCESS", FakeProcess(False))
     assert module.kill_active_foreground_process() is False
 
 
 def test_set_and_get_working_directory(workspace):
-    original = module.CURRENT_PATH
+    original = workspace_mod.CURRENT_PATH
     try:
         assert module.set_working_directory(str(workspace)) is True
         assert module.get_working_directory() == str(workspace)

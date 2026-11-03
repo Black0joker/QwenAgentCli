@@ -1,20 +1,21 @@
 # AGENTS.md — QwenAgentCli
 
-Textual terminal client for `chat.qwen.ai` API v2. Entry: `main.py` → `app/app.py:MainApp`. No test runner, linter, typechecker, CI, or dependency manifest in repo.
+Textual terminal client for `chat.qwen.ai` API v2. Entry: `main.py` → `app/app.py:MainApp`. Test suite: `pytest` (`pytest.ini`, `tests/unit` + `tests/integration`). No linter or CI.
 
 ## Run / build / verify
 
-- Deps (no manifest — install manually): `pip install textual requests pygments` (Python 3.10+). `selenium` + Chrome only for captcha solving; `pyinstaller` only for bundling.
+- Deps: `pip install -r requirements.txt` (Python 3.10+). `selenium` + Chrome only for captcha solving; `pyinstaller` only for bundling.
 - Run: `python main.py`
 - Build: `pyinstaller QwenAgent.spec` (`QwenAgent_linux.spec` on Linux) → `dist/`. Ship `system_software_engineer.md` + `system_cyber_security.md` next to the exe — they load from disk, not embedded (`datas=[]` in both specs).
-- Verify (no suite; `test.py` is a gitignored live-API scratch script, not a test): `python -m py_compile <touched files>`, plus small mocked `python -c` checks. Never hit the live API in checks. Widget changes: headless Textual Pilot test (`run_test()`) from a scratch script — must set `PYTHONPATH` to the repo root (Python puts the script dir, not CWD, on `sys.path`).
+- Verify: `python -m pytest -q` (suite in `tests/`; `pytest.ini` sets `asyncio_mode=auto`). For a quick check of touched files: `python -m py_compile <files>`. Never hit the live API in tests — `tests/conftest.py` blocks session HTTP and isolates config/logs/CWD. Widget changes: headless Textual Pilot test (`run_test()`).
 
 ## Architecture (where things live)
 
-- `app/app.py` — `MainApp`, all `/command` handlers (`handle_*`, async `*_async` workers, `_display_*` UI callbacks).
+- `app/app.py` — `MainApp` shell only: compose/mount, bindings, input handling, `handle_command` dispatch, cancel/status. Composed from mixins: `app/agent_callbacks.py` (`AgentCallbacksMixin`: streaming, tool cards, questions, permissions), `app/commands/chat.py`, `app/commands/tokens.py`, `app/commands/misc.py` (each holds `handle_*` + `*_async` workers + `_display_*` UI callbacks).
+- `app/utils/chat_history.py` — pure replay/format helpers for stored chat history (`_strip_plan_artifacts`, `_parse_mention_envelope`, `_summarize_tool_results`, `_format_static_questions`, `_extract_ordered_chat_messages`).
 - `app/command_defs.py` — slash-command registry (`COMMANDS`, `AVAILABLE_MODELS`).
 - `app/agent_wrapper.py` — `AgentWrapper`: asyncio agent loop bridging client ↔ UI via registered callbacks. Defaults: mode=`thinking`, model=`qwen3.8-max`.
-- `app/agent/module.py` — `QwenClient` (API), `execute_tool` (tool dispatch), `SYSTEM_PROMPT_FILES` + `load_system_prompt_by_choice` (single source of truth for prompt resolution).
+- `app/agent/module.py` — **backward-compatible facade** re-exporting the split agent core, so existing imports keep working. Real homes: `_base.py` (paths), `workspace.py` (CWD + path jail), `plan_mode.py`, `processes.py` (shell/background procs), `code_interpreter.py`, `qwen_client.py` (`QwenClient`), `system_prompt.py` (prompt resolution + `compose_system_prompt`), `tool_catalog.py` (`EXPECTED_TOOLS`), and `tools/` (`dispatch.py` = `execute_tool`; `filesystem.py`, `edit.py`, `web.py`, `upload.py`).
 - `app/agent/configData.py` — cookie/token helpers only. `app/agent/parser.py` — incremental stream parser (array-depth tracked, see below). `app/agent/edit_file.py` — replace engine (fuzzy matches are candidates only, never auto-applied). `app/agent/mcp_client.py` — MCP manager (see MCP gotcha).
 - `app/widgets/questions.py` — `QuestionsWidget`: interactive multi-question list (numbered rows, arrows/Enter/digit keys, custom-text row, ESC cancels). Pattern for all interactive widgets.
 
