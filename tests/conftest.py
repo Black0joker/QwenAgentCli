@@ -4,7 +4,7 @@ Every test runs isolated from the real runtime state:
 
 * ``configData.COOKIE_FILE`` points at a temporary fake cookie file.
 * ``Logger`` writes only inside the test's temporary directory.
-* ``module.CURRENT_PATH`` is a temporary workspace, so the tool path jail
+* ``workspace.CURRENT_PATH`` is a temporary workspace, so the tool path jail
   can never touch the repository.
 * Real HTTP calls are blocked unless a test explicitly replaces the call.
 
@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 
 
 from app.agent import configData, module, parser  # noqa: E402
+from app.agent import workspace as workspace_module  # noqa: E402
 from app.agent.logger import Logger  # noqa: E402
 from tests.helpers import BlockedSession, FakeResponse, make_jwt, write_cookies  # noqa: E402
 
@@ -50,8 +51,8 @@ def isolated_runtime(tmp_path, monkeypatch):
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    monkeypatch.setattr(module, "CURRENT_PATH", str(workspace))
-    monkeypatch.setattr(module, "_CACHED_WORKSPACE_PATH", None)
+    monkeypatch.setattr(workspace_module, "CURRENT_PATH", str(workspace))
+    monkeypatch.setattr(workspace_module, "_CACHED_WORKSPACE_PATH", None)
     module.set_plan_mode(False)
 
     # Keep stream logs out of the repository if a parser test emits response.created.
@@ -80,7 +81,7 @@ def isolated_runtime(tmp_path, monkeypatch):
     }
 
     module.set_plan_mode(False)
-    module._CACHED_WORKSPACE_PATH = None
+    workspace_module._CACHED_WORKSPACE_PATH = None
 
 
 @pytest.fixture

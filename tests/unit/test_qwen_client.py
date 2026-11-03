@@ -3,7 +3,7 @@
 The autouse ``isolated_runtime`` fixture already points cookie/log paths at a
 temporary directory and blocks real ``requests.Session.request`` calls. These
 tests go one step further: they replace the client's session with a scripted
-in-memory double and patch the token helpers imported into ``app.agent.module``.
+in-memory double and patch the token helpers imported into ``app.agent.qwen_client``.
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ import json
 import pytest
 import requests
 
-from app.agent import module
-from app.agent.module import QwenClient
+from app.agent import qwen_client
+from app.agent.qwen_client import QwenClient
 from tests.helpers import FakeResponse
 
 
@@ -106,25 +106,25 @@ def make_client(monkeypatch):
         return True
 
     monkeypatch.setattr(
-        module,
+        qwen_client,
         "build_cookies_with_active_token",
         lambda: {"token": state["active_token"], "qwen-theme": "dark"},
     )
-    monkeypatch.setattr(module, "get_active_token", lambda: state["active_token"])
+    monkeypatch.setattr(qwen_client, "get_active_token", lambda: state["active_token"])
     monkeypatch.setattr(
-        module,
+        qwen_client,
         "build_headers",
         lambda token=None: (
             {"Authorization": f"Bearer {token}"} if token else {}
         ),
     )
-    monkeypatch.setattr(module, "ensure_valid_access_token", fake_ensure)
+    monkeypatch.setattr(qwen_client, "ensure_valid_access_token", fake_ensure)
     monkeypatch.setattr(
-        module, "get_active_refresh_token", lambda: state["refresh_token"]
+        qwen_client, "get_active_refresh_token", lambda: state["refresh_token"]
     )
-    monkeypatch.setattr(module, "refresh_access_token", fake_refresh)
-    monkeypatch.setattr(module, "get_token_count", lambda: state["token_count"])
-    monkeypatch.setattr(module, "remove_first_token", fake_remove)
+    monkeypatch.setattr(qwen_client, "refresh_access_token", fake_refresh)
+    monkeypatch.setattr(qwen_client, "get_token_count", lambda: state["token_count"])
+    monkeypatch.setattr(qwen_client, "remove_first_token", fake_remove)
 
     def _make(mode="thinking", model="qwen3.8-max"):
         client = QwenClient(model=model, mode=mode)
@@ -220,15 +220,15 @@ def test_request_network_error_is_reraised(make_client):
 
 
 def test_is_unauthorized_payload_detection():
-    assert module._is_unauthorized_payload(UNAUTHORIZED_BODY) is True
+    assert qwen_client._is_unauthorized_payload(UNAUTHORIZED_BODY) is True
     assert (
-        module._is_unauthorized_payload(
+        qwen_client._is_unauthorized_payload(
             {"success": False, "data": {"code": "Unauthorized"}}
         )
         is True
     )
     assert (
-        module._is_unauthorized_payload(
+        qwen_client._is_unauthorized_payload(
             {
                 "success": False,
                 "data": {"details": "Token has expired, please log in again."},
@@ -237,18 +237,18 @@ def test_is_unauthorized_payload_detection():
         is True
     )
     assert (
-        module._is_unauthorized_payload(
+        qwen_client._is_unauthorized_payload(
             {"success": True, "data": {"code": "unauthorized"}}
         )
         is False
     )
     assert (
-        module._is_unauthorized_payload(
+        qwen_client._is_unauthorized_payload(
             {"success": False, "data": {"code": "rate_limited"}}
         )
         is False
     )
-    assert module._is_unauthorized_payload("not a dict") is False
+    assert qwen_client._is_unauthorized_payload("not a dict") is False
 
 
 def test_request_200_unauthorized_refreshes_and_retries(make_client):
@@ -329,7 +329,7 @@ def test_apply_token_ignores_empty_value(make_client):
 
 def test_ensure_token_keeps_existing_token_when_refresh_returns_none(make_client, monkeypatch):
     client = make_client()
-    monkeypatch.setattr(module, "ensure_valid_access_token", lambda: None)
+    monkeypatch.setattr(qwen_client, "ensure_valid_access_token", lambda: None)
 
     assert client._ensure_token() == "active-token"
 
@@ -509,13 +509,13 @@ def test_upload_image_builds_vision_file_object(make_client, tmp_path, monkeypat
         "file_url": "https://oss.example/photo.png",
         "user_id": "user-1",
     }
-    monkeypatch.setattr(module, "_get_sts_token", lambda *a, **k: sts_data)
+    monkeypatch.setattr(qwen_client, "_get_sts_token", lambda *a, **k: sts_data)
     uploaded = {}
 
     def fake_upload(sts, data, content_type="text/plain"):
         uploaded.update({"sts": sts, "data": data, "content_type": content_type})
 
-    monkeypatch.setattr(module, "_upload_to_oss", fake_upload)
+    monkeypatch.setattr(qwen_client, "_upload_to_oss", fake_upload)
 
     file_obj = client.upload_image(str(image))
 

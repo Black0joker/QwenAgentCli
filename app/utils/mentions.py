@@ -100,9 +100,9 @@ def read_mentioned_files(mentions: list[str], workspace: str) -> tuple[list[dict
     result envelope (``{"status", "tool", "result"}``) — the same shape
     the agent loop feeds back as tool output.
     """
-    # Lazy import: keeps this UI helper light and avoids any import cycle
-    # (module.py only depends on configData/logger/edit_file).
-    from app.agent.module import CURRENT_PATH, execute_tool
+    # Lazy import: keeps this UI helper light and avoids any import cycle.
+    from app.agent.tools.dispatch import execute_tool
+    from app.agent.workspace import CURRENT_PATH
 
     workspace_abs = os.path.abspath(workspace or os.getcwd())
     tool_root = os.path.abspath(CURRENT_PATH)

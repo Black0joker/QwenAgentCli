@@ -479,7 +479,7 @@ class AgentWrapper:
                 self._call_callback('on_status', 'running')
                 
                 # Check if plan mode is enabled and prepend a reminder to the prompt
-                from app.agent.module import PLAN_MODE_ENABLED as _PLAN_MODE, PLAN_MODE_MARKER as _PLAN_MARKER
+                from app.agent.plan_mode import PLAN_MODE_ENABLED as _PLAN_MODE, PLAN_MODE_MARKER as _PLAN_MARKER
                 if _PLAN_MODE:
                     mcp_plan_note = ""
                     try:
