@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 # Available models that can be cycled through via /model toggle
-AVAILABLE_MODELS = ["qwen3.8-max","qwen3.7-max","qwen3.7-plus" ]
+AVAILABLE_MODELS = ["qwen4-max", "qwen3.8-max","qwen3.7-max","qwen3.7-plus" ]
 
 @dataclass
 class Command:
@@ -19,7 +19,7 @@ COMMANDS = [
     Command("/help", "Show available commands"),
     Command("/new", "Start a new chat session on the server"),
     Command("/settings", "Display current settings"),
-    Command("/model", "Toggle active model (qwen3.8-max -> qwen3.7-max -> qwen3.7-plus) or set with /model <name>"),
+    Command("/model", "Toggle active model (qwen4-max -> qwen3.8-max -> qwen3.7-max -> qwen3.7-plus) or set with /model <name>"),
     Command("/quit", "Exit the application"),
     Command("/chats", "Open interactive chat selector (arrows/click select, Ctrl+D delete)"),
     Command("/change_chat", "Change to a different chat (use number or ID)", requires_arguments=True),

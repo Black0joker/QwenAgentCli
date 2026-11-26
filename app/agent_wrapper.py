@@ -178,7 +178,7 @@ class AgentWrapper:
         self.total_tokens = 0
         # Mode tracking: "normal" or "thinking"
         self.mode = "thinking"
-        self.model = "qwen3.8-max"
+        self.model = "qwen4-max"
         # Pending file attachments (list of file.json-style dicts)
         self.pending_files = []
     

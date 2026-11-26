@@ -180,7 +180,7 @@ class MainApp(AgentCallbacksMixin, ChatCommandsMixin, TokenCommandsMixin, MiscCo
     def on_mount(self) -> None:
         self._update_window_title("QwenAgent")
         self.state.set_workspace(os.getcwd())
-        self.state.model="qwen3.8-max"
+        self.state.model="qwen4-max"
         conversation = self.query_one("#conversation")
         conversation.write("Welcome to the terminal UI!")
         conversation.write("Type a message or use /commands (e.g., /clear)")

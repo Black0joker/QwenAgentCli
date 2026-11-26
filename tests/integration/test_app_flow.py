@@ -39,7 +39,7 @@ class FakeAgentWrapper:
         self.allowed_tools_session = {"read_file", "list_directory", "todos"}
         self.mode = "thinking"
         self.permission_mode = "auto"
-        self.model = "qwen3.8-max"
+        self.model = "qwen4-max"
         self.running = False
         self.auto_finish = True
         self.callbacks = {}

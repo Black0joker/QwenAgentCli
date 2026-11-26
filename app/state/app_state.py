@@ -76,7 +76,7 @@ def detect_git_branch(workspace: str) -> Optional[str]:
 @dataclass
 class AppState:
     """Application state container for UI metadata."""
-    model: str = "qwen3.8-max"
+    model: str = "qwen4-max"
     workspace: str = "."
     branch: Optional[str] = None  # None means no git repo detected
     settings: dict = field(default_factory=dict)

@@ -278,15 +278,16 @@ Image attachments are uploaded through the Qwen OSS file pipeline (`QwenClient.u
 
 ### Model Selection
 
-The default model is `qwen3.8-max`. Change it at runtime with:
+The default model is `qwen4-max`. Change it at runtime with:
 
 ```
+/model qwen4-max
 /model qwen3.8-max
 /model qwen3.7-max
 /model qwen3.7-plus
 ```
 
-Calling `/model` without arguments cycles through the available models in order (`qwen3.8-max` -> `qwen3.7-max` -> `qwen3.7-plus`).
+Calling `/model` without arguments cycles through the available models in order (`qwen4-max` -> `qwen3.8-max` -> `qwen3.7-max` -> `qwen3.7-plus`).
 
 ## Usage
 
@@ -327,7 +328,7 @@ The input box provides autocomplete suggestions as you type `@` followed by char
 | `/help` | Show available commands |
 | `/new` | Start a new chat session on the server |
 | `/settings` | Display current settings |
-| `/model` | Cycle active model (qwen3.8-max -> qwen3.7-max -> qwen3.7-plus) or set with `/model <name>` |
+| `/model` | Cycle active model (qwen4-max -> qwen3.8-max -> qwen3.7-max -> qwen3.7-plus) or set with `/model <name>` |
 | `/quit` | Exit the application |
 | `/chats` | Open interactive chat selector (↑/↓ navigate, Enter/click select, Ctrl+D delete, ESC close) |
 | `/change_chat <id\|number>` | Change to a different chat (use number or ID) |

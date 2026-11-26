@@ -83,7 +83,7 @@ def test_detect_git_branch_returns_none_for_detached_head_file(tmp_path, monkeyp
 
 def test_app_state_defaults_and_setters(monkeypatch):
     state = app_state.AppState()
-    assert state.model == "qwen3.8-max"
+    assert state.model == "qwen4-max"
     assert state.workspace == "."
     assert state.branch is None
     assert state.settings == {}

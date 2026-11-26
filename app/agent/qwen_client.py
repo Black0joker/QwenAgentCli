@@ -68,7 +68,7 @@ def _response_is_unauthorized(response) -> bool:
 
 class QwenClient:
     """Client for interacting with the Qwen chat API."""
-    def __init__(self, model="qwen3.8-max", mode="normal"):
+    def __init__(self, model="qwen4-max", mode="normal"):
         self.session = requests.Session()
 
         # Configure SSL certificate verification using cert.pem for request interception
@@ -705,6 +705,6 @@ class QwenClient:
         
 
 
-def create_client(mode="normal", model="qwen3.8-max") -> QwenClient:
+def create_client(mode="normal", model="qwen4-max") -> QwenClient:
     """Creates and configures a QwenClient using cookies from JSON and constant headers."""
     return QwenClient(model=model, mode=mode)
