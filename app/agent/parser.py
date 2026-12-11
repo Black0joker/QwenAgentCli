@@ -23,6 +23,18 @@ def parse_json_block(s: str) -> str:
         return s[content_start:].strip()
     return s[content_start:end].strip()
 
+def _looks_like_limit_notice(text: str) -> bool:
+    """True when the assistant's finished-answer text is a daily-limit notice.
+
+    The Qwen API reports "You've reached today's <model> limit..." as a normal
+    SSE answer (phase=answer, status=finished) instead of an error envelope,
+    with ``extra.update_member`` set. Detect it by flag or by text so the
+    wrapper can surface a real error instead of retrying forever.
+    """
+    t = (text or "").lower()
+    return ("reached today's" in t and "limit" in t) or "upgrade your membership" in t
+
+
 class _StreamLogBuffer:
     """Buffered writer for SSE stream logs.
 
@@ -226,10 +238,22 @@ def parse_stream(response) -> Generator[dict, None, None]:
                 role=delta.get('role')
 
                 if phase=="answer" and status=="finished" and role=="assistant":
-                    yield {
-                        "type": "finished",
-                    
-                    }
+                    # The daily-limit notice arrives as a normal finished
+                    # answer (extra.update_member). Surface it as its own event
+                    # so the wrapper can show a proper error instead of
+                    # treating it as a no-action turn and retrying forever.
+                    extra = delta.get("extra") or {}
+                    content = delta.get("content") or ""
+                    if extra.get("update_member") or _looks_like_limit_notice(content):
+                        yield {
+                            "type": "limit_reached",
+                            "value": content,
+                            "recovery_time": extra.get("recovery_time"),
+                        }
+                    else:
+                        yield {
+                            "type": "finished",
+                        }
                     fExit=True
                     break
 

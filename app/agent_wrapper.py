@@ -2,6 +2,7 @@ import sys
 import os
 import json
 import asyncio
+from datetime import datetime
 import requests,traceback
 from pathlib import Path
 from typing import Callable, Dict, Any, Optional
@@ -13,6 +14,26 @@ from app.agent.parser import stream_events
 from app.agent.mcp_client import is_mcp_tool, get_mcp_manager
 from app.agent.module import compose_system_prompt, mcp_prompt_signature
 from app.agent.configData import save_x5sec
+
+# Consecutive no-action turns (a finished stream with no tool call and no
+# usable content) are retried, but only up to this many times — beyond that the
+# model is clearly not producing a usable response and looping would just burn
+# the daily token quota (e.g. after a "You've reached today's limit" notice).
+MAX_NO_ACTION_RETRIES = 3
+
+
+def _format_recovery_hint(recovery_time) -> str:
+    """Human-readable 'resets around <time>' hint from the server's epoch ms."""
+    if not recovery_time:
+        return ""
+    try:
+        ts = float(recovery_time)
+        if ts > 1e12:  # milliseconds -> seconds
+            ts /= 1000.0
+        when = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+        return f" It resets around {when} — switch models with /model to continue now."
+    except Exception:  # noqa: BLE001 - never let a formatting hiccup break the error path
+        return ""
 
 # ---------------------------------------------------------------------------
 # Todos tool (wrapper-managed sequential task list)
@@ -467,6 +488,7 @@ class AgentWrapper:
         files_to_send = None
         last_tool_file = None  # Track the last uploaded tool output file for retries
         self.todos = []  # Fresh task list per run; never leaks across runs
+        no_action_retries = 0  # Consecutive no-action turns; capped via MAX_NO_ACTION_RETRIES
         while True:
             try:
 
@@ -620,6 +642,24 @@ class AgentWrapper:
                 try:
                     evt_type = event.get('type')
 
+                    if evt_type=="limit_reached":
+                        # Daily model limit returned as a normal finished answer
+                        # (extra.update_member / "reached today's limit"): show a
+                        # proper error and STOP — retrying would just keep hitting
+                        # the same notice and burn the remaining quota.
+                        message = (event.get('value') or "").strip() or "You've reached this model's daily limit."
+                        Logger.warn(f"Model limit reached: {message}")
+                        try:
+                            self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
+                            self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
+                        except Exception as stop_err:
+                            Logger.error(f"Failed to stop prompt on limit_reached: {stop_err}")
+                        self._call_callback(
+                            'on_error',
+                            f"{message}{_format_recovery_hint(event.get('recovery_time'))}",
+                        )
+                        return
+
                     if evt_type=="finished":
                         self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
                         self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
@@ -737,6 +777,7 @@ class AgentWrapper:
                     elif evt_type == 'action':
                         self._call_callback('on_thinking_title', '')
                         action_received = True
+                        no_action_retries = 0  # Any real action resets the cap
                         Logger.info(f"Action received: {action_received}")
                         action_data = event['value']
                         tool = action_data.get('tool')
@@ -1055,6 +1096,25 @@ class AgentWrapper:
                 continue
             
             if not action_received:
+                no_action_retries += 1
+                if no_action_retries > MAX_NO_ACTION_RETRIES:
+                    # Safety net: the model keeps finishing without any tool call
+                    # or usable content (e.g. it already burned the quota).
+                    # Retrying further would only waste tokens, so stop.
+                    Logger.error(
+                        f"No usable action after {no_action_retries} consecutive no-action turns; stopping."
+                    )
+                    try:
+                        self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
+                        self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
+                    except Exception as stop_err:
+                        Logger.error(f"Failed to stop prompt on no-action cap: {stop_err}")
+                    self._call_callback(
+                        'on_error',
+                        "The model did not return a usable response after several attempts. "
+                        "Please try again, or switch models with /model.",
+                    )
+                    return
                 Logger.warn(f"{self.parent_message_id} - {self.previous_message_id} ==> this message isn't good\nStatus: {status} - Action Rec: {action_received} - \nPrompt: {prompt}")
                 # self.client.StopSendingPrompt(self.session_id,self.parent_message_id)
                 # self.client.StopSendingPrompt(self.session_id,self.previous_message_id)

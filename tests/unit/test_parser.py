@@ -40,6 +40,36 @@ def _finished(response_id="r1"):
     )
 
 
+def _limit_finished(
+    response_id="r1",
+    content=(
+        "You've reached today's Qwen4-Max limit. "
+        "Upgrade your membership or switch to another model above to continue."
+    ),
+    extra=None,
+):
+    return _event(
+        {
+            "response_id": response_id,
+            "choices": [
+                {
+                    "delta": {
+                        "phase": "answer",
+                        "status": "finished",
+                        "role": "assistant",
+                        "content": content,
+                        "extra": (
+                            {"update_member": True, "recovery_time": 1797093300000}
+                            if extra is None
+                            else extra
+                        ),
+                    }
+                }
+            ],
+        }
+    )
+
+
 class FakeStreamResponse:
     def __init__(self, lines):
         self._lines = lines
@@ -76,6 +106,27 @@ def test_parse_stream_emits_response_id_answer_chunks_and_finished():
     assert events[0]["value"] == "r1"
     assert events[1]["value"] == "Hello "
     assert response.closed is True
+
+
+def test_parse_stream_surfaces_limit_reached_notice():
+    response = FakeStreamResponse([_created(), _limit_finished()])
+    events = list(parser.parse_stream(response))
+    types = [e["type"] for e in events]
+    assert "limit_reached" in types
+    assert "finished" not in types
+    evt = next(e for e in events if e["type"] == "limit_reached")
+    assert "reached today's" in evt["value"]
+    assert evt["recovery_time"] == 1797093300000
+    assert response.closed is True
+
+
+def test_parse_stream_detects_limit_notice_by_text_without_flag():
+    line = _limit_finished(
+        extra={}, content="You've reached today's Qwen3.8-Max limit. Try again later."
+    )
+    events = list(parser.parse_stream(FakeStreamResponse([_created(), line])))
+    assert any(e["type"] == "limit_reached" for e in events)
+    assert not any(e["type"] == "finished" for e in events)
 
 
 def test_parse_stream_emits_usage_and_summary_title():
