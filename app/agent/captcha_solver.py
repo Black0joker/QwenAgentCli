@@ -1,29 +1,29 @@
 """
-Automated captcha solver for the Qwen chat API.
+Manual captcha solver for the Qwen chat API.
 
-Uses Selenium with CDP (Chrome DevTools Protocol) mouse events to solve
-the AWSC 'slide to verify' captcha that appears when the server returns
-a FAIL_SYS_USER_VALIDATE error with a punish URL.
+The AWSC behavioral analysis rejects synthetic (CDP-drawn) trajectories on
+many accounts — every automated verify returns code 300 ("Verification
+failed") regardless of position or trajectory quality. The standalone punish
+URL rejects even correct manual solves (validation is bound to the browser
+session that triggered the challenge), so the solve is done by hand on the
+real chat.qwen.ai app page: a **visible** browser window opens logged into the
+account, the user solves the inline captcha there, and the resulting ``x5sec``
+cookie is captured and returned. Microsoft Edge is used (Chrome as fallback) —
+the AWSC risk engine accepts the real Edge engine on the affected setups.
 
 Flow:
-1. Open the captcha punish URL in a headless Chrome browser
-2. Copy session cookies into the browser for authentication context
-3. Wait for the AWSC nc slider widget to load
-4. Drag the slider button across the full track using CDP mouse events
-5. Capture the x5sec cookie from the browser after successful verification
+1. Open https://chat.qwen.ai/ in a visible Edge browser (Chrome as fallback)
+2. Copy session cookies (JWT ``token`` included) into the browser so it is logged in
+3. Wait for the user to solve the inline captcha by hand
+4. Poll for the x5sec cookie until it appears, then return it
 """
 
 import sys
 import time
-import math
-import random
 from pathlib import Path
 
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
 
 from app.agent.logger import Logger
 
@@ -69,10 +69,115 @@ def _find_bundled_chrome():
     )
 
 
-def _create_driver():
-    """Create and configure a headless Chrome WebDriver with anti-detection measures."""
+def _find_bundled_edge():
+    """Locate Microsoft Edge + msedgedriver bundled next to the executable.
+
+    Expected layout (mirrors the chrome/ layout):
+        Windows:
+            <base>/edge/edge-win64/msedge.exe
+            <base>/edge/msedgedriver.exe
+        Linux:
+            <base>/edge/edge-linux64/msedge
+            <base>/edge/msedgedriver
+
+    Returns (edge_binary_path, edgedriver_path); either may be None when absent.
+    Using explicit paths bypasses selenium-manager entirely.
+    """
+    base = _base_dir()
+
+    if sys.platform == "win32":
+        edge_binary = base / "edge" / "edge-win64" / "msedge.exe"
+        edgedriver = base / "edge" / "msedgedriver.exe"
+    else:
+        # Linux / macOS
+        edge_binary = base / "edge" / "edge-linux64" / "msedge"
+        edgedriver = base / "edge" / "msedgedriver"
+        if not edgedriver.exists():
+            edgedriver = base / "edge" / "edge-linux64" / "msedgedriver"
+
+    return (
+        str(edge_binary) if edge_binary.exists() else None,
+        str(edgedriver) if edgedriver.exists() else None,
+    )
+
+
+def _hide_automation_fingerprint(driver):
+    """Hide the webdriver fingerprint via CDP (Chromium/Edge)."""
+    driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
+        "source": """
+            Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
+            window.navigator.chrome = {runtime: {}};
+            Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
+            Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']});
+        """
+    })
+    return driver
+
+
+def _create_driver(headless: bool = True):
+    """Create and configure a WebDriver with anti-detection measures.
+
+    Microsoft Edge is tried first — the AWSC risk engine accepts the real Edge
+    engine on the affected setups — with Chrome as the fallback (e.g. hosting
+    servers that bundle Chrome next to the executable). ``headless=False``
+    opens a visible window — the manual solve flow, so the user can solve the
+    captcha by hand (the AWSC behavioral analysis rejects synthetic/CDP-drawn
+    trajectories regardless of position).
+    """
+    try:
+        return _create_edge_driver(headless)
+    except Exception as edge_err:
+        Logger.warn(
+            f"Captcha solver: Edge driver failed ({edge_err}); falling back to Chrome"
+        )
+    return _create_chrome_driver(headless)
+
+
+def _create_edge_driver(headless: bool = True):
+    """Launch Microsoft Edge (visible window when ``headless=False``)."""
+    from selenium.webdriver.edge.options import Options as EdgeOptions
+    from selenium.webdriver.edge.service import Service as EdgeService
+
+    options = EdgeOptions()
+    if headless:
+        options.add_argument("--headless=new")
+    options.add_argument("--no-sandbox")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--disable-gpu")
+    options.add_argument("--disable-blink-features=AutomationControlled")
+    options.add_argument("--window-size=1280,900")
+    # Use port 0 to let the OS assign a free port, avoiding collisions
+    # when multiple browser instances run concurrently.
+    options.add_argument("--remote-debugging-port=0")
+    options.add_argument(
+        "user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36 Edg/151.0.0.0"
+    )
+    options.add_experimental_option("excludeSwitches", ["enable-automation"])
+    options.add_experimental_option("useAutomationExtension", False)
+
+    edge_binary, edgedriver_path = _find_bundled_edge()
+    if edge_binary:
+        options.binary_location = edge_binary
+        Logger.info(f"Captcha solver: using bundled Edge: {edge_binary}")
+    else:
+        Logger.info("Captcha solver: no bundled Edge found, using system Edge")
+
+    if edgedriver_path:
+        driver = webdriver.Edge(
+            service=EdgeService(executable_path=edgedriver_path), options=options
+        )
+    else:
+        driver = webdriver.Edge(options=options)
+
+    return _hide_automation_fingerprint(driver)
+
+
+def _create_chrome_driver(headless: bool = True):
+    """Launch Chrome (fallback browser when Edge is unavailable)."""
     options = Options()
-    options.add_argument("--headless=new")
+    if headless:
+        options.add_argument("--headless=new")
     options.add_argument("--no-sandbox")
     options.add_argument("--disable-dev-shm-usage")
     options.add_argument("--disable-gpu")
@@ -120,17 +225,7 @@ def _create_driver():
             )
         raise
 
-    # Hide webdriver fingerprint via CDP
-    driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {
-        "source": """
-            Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-            window.navigator.chrome = {runtime: {}};
-            Object.defineProperty(navigator, 'plugins', {get: () => [1, 2, 3, 4, 5]});
-            Object.defineProperty(navigator, 'languages', {get: () => ['en-US', 'en']});
-        """
-    })
-
-    return driver
+    return _hide_automation_fingerprint(driver)
 
 
 def _inject_session_cookies(driver, session):
@@ -149,246 +244,145 @@ def _inject_session_cookies(driver, session):
             pass
 
 
-def _find_slider(driver):
-    """Locate the AWSC nc slider button element. Returns the element or None."""
-    wait = WebDriverWait(driver, 20)
-    try:
-        elem = wait.until(
-            EC.presence_of_element_located((By.CSS_SELECTOR, "#nc_1_n1z"))
-        )
-        return elem
-    except Exception:
-        pass
+def _wait_for_x5sec(driver, timeout: float = 25.0, revisit: bool = True) -> str | None:
+    """Poll for the x5sec cookie after a manual solve.
 
-    for selector in [".btn_slide", ".nc_iconfont"]:
-        try:
-            elem = driver.find_element(By.CSS_SELECTOR, selector)
-            if elem:
-                return elem
-        except Exception:
-            continue
-
-    return None
-
-
-def _get_track_width(driver):
-    """Get the slider track width in pixels."""
-    for selector in ["#nc_1_n1t", "#nc_1_wrapper"]:
-        try:
-            elem = driver.find_element(By.CSS_SELECTOR, selector)
-            return elem.size['width']
-        except Exception:
-            continue
-    return 300  # default from AWSC CSS
-
-
-def _drag_slider_cdp(driver, slider_elem, drag_distance):
+    AWSC verification is not instant — a single check after a fixed sleep misses
+    the token when the server takes longer than the sleep. Poll both CDP
+    (cross-domain) and page cookies until the deadline. When ``revisit`` is set
+    (the punish-page flow), also revisit chat.qwen.ai if the page redirected
+    away after a successful solve; the inline chat.qwen.ai flow passes
+    ``revisit=False`` because the page already IS chat.qwen.ai.
     """
-    Drag the slider using CDP Input.dispatchMouseEvent for low-level,
-    hard-to-detect mouse simulation with sigmoid easing.
-    """
-    slider_loc = slider_elem.location
-    slider_size = slider_elem.size
-    start_x = slider_loc['x'] + slider_size['width'] // 2
-    start_y = slider_loc['y'] + slider_size['height'] // 2
+    deadline = time.time() + timeout
+    redirected = False
+    last_error = None
 
-    Logger.info(f"Captcha solver: slider at ({start_x}, {start_y}), drag {drag_distance}px")
-
-    # Mouse down
-    driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
-        "type": "mousePressed",
-        "x": start_x,
-        "y": start_y,
-        "button": "left",
-        "clickCount": 1,
-    })
-    time.sleep(0.2)
-
-    # Move in increments with sigmoid easing
-    steps = 50
-    total_moved = 0
-    current_x = start_x
-    current_y = start_y
-
-    for i in range(steps):
-        t = (i + 1) / steps
-        prev_t = i / steps
-        ease_curr = 1 / (1 + math.exp(-10 * (t - 0.5)))
-        ease_prev = 1 / (1 + math.exp(-10 * (prev_t - 0.5)))
-        step_distance = drag_distance * (ease_curr - ease_prev)
-        step_distance = max(step_distance, 0.5)
-
-        current_x += step_distance
-        current_y = start_y + random.uniform(-1.5, 1.5)
-
-        driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
-            "type": "mouseMoved",
-            "x": int(current_x),
-            "y": int(current_y),
-            "button": "left",
-        })
-        total_moved += step_distance
-        time.sleep(random.uniform(0.005, 0.015))
-
-    # Ensure full distance is covered
-    remaining = drag_distance - total_moved
-    if remaining > 0:
-        current_x += remaining
-        driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
-            "type": "mouseMoved",
-            "x": int(current_x),
-            "y": start_y,
-            "button": "left",
-        })
-
-    time.sleep(0.1)
-
-    # Mouse up
-    driver.execute_cdp_cmd("Input.dispatchMouseEvent", {
-        "type": "mouseReleased",
-        "x": int(current_x),
-        "y": start_y,
-        "button": "left",
-        "clickCount": 1,
-    })
-
-
-def _extract_x5sec(driver):
-    """
-    Extract the x5sec cookie from the browser after the slider is solved.
-    Checks CDP getAllCookies first (cross-domain), then page cookies,
-    then navigates back to chat.qwen.ai if redirected.
-    """
-    time.sleep(3)
-
-    # Try CDP getAllCookies (works across domains)
-    try:
-        result = driver.execute_cdp_cmd("Network.getAllCookies", {})
-        for c in result.get("cookies", []):
-            if c["name"] == "x5sec":
-                Logger.info(f"Captcha solver: x5sec found via CDP (domain: {c.get('domain')})")
-                return c["value"]
-    except Exception as e:
-        Logger.warn(f"Captcha solver: CDP getAllCookies failed: {e}")
-
-    # Fallback: current page cookies
-    for c in driver.get_cookies():
-        if c["name"] == "x5sec":
-            return c["value"]
-
-    # If redirected away from the punish page, captcha was solved
-    current_url = driver.current_url
-    if "_____tmd_____" not in current_url:
-        Logger.info("Captcha solver: redirected after solve, navigating back for cookies...")
-        driver.get("https://chat.qwen.ai/")
-        time.sleep(2)
-        for c in driver.get_cookies():
-            if c["name"] == "x5sec":
-                return c["value"]
-        # One more CDP attempt
+    while time.time() < deadline:
         try:
             result = driver.execute_cdp_cmd("Network.getAllCookies", {})
-            for c in result.get("cookies", []):
-                if c["name"] == "x5sec":
-                    return c["value"]
-        except Exception:
-            pass
+            for cookie in result.get("cookies", []):
+                if cookie["name"] == "x5sec":
+                    Logger.info(
+                        f"Captcha solver: x5sec found via CDP "
+                        f"(domain: {cookie.get('domain')})"
+                    )
+                    return cookie["value"]
+        except Exception as e:
+            last_error = e
 
+        try:
+            for cookie in driver.get_cookies():
+                if cookie["name"] == "x5sec":
+                    return cookie["value"]
+        except Exception as e:
+            last_error = e
+
+        if revisit and not redirected:
+            try:
+                current_url = driver.current_url
+            except Exception:
+                current_url = ""
+            if current_url and "_____tmd_____" not in current_url:
+                redirected = True
+                Logger.info(
+                    "Captcha solver: redirected after solve, revisiting chat.qwen.ai"
+                )
+                try:
+                    driver.get("https://chat.qwen.ai/")
+                except Exception:
+                    pass
+
+        time.sleep(0.5)
+
+    if last_error:
+        Logger.warn(f"Captcha solver: x5sec polling ended without token: {last_error}")
     return None
 
 
-def solve_captcha(session, captcha_url: str, on_progress=None) -> str | None:
+def solve_captcha(session, on_progress=None, timeout: float = 180.0) -> str | None:
     """
-    Solve the slider captcha and return the x5sec token.
+    Solve the captcha by opening a visible browser on the real chat.qwen.ai page.
 
-    Attempts the hybrid solver first (HTTP + minimal browser for token generation).
-    Falls back to the full browser-based solver if the hybrid method fails.
+    This is the default (and only) path: the AWSC behavioral analysis rejects
+    synthetic/CDP-drawn trajectories, and the standalone punish URL rejects even
+    correct manual solves (validation is bound to the browser session that
+    triggered the challenge). The session cookies are injected so the browser
+    opens logged into chat.qwen.ai; the user solves the inline captcha there,
+    and the x5sec cookie is polled until the deadline and returned.
 
     Args:
         session: The requests.Session whose cookies will be injected into the browser.
-        captcha_url: The punish URL returned by the API on captcha trigger.
-        on_progress: Optional callable receiving human-readable progress strings
-            as the solver works through each stage.
+        on_progress: Optional callable receiving human-readable progress strings.
+        timeout: How long to wait (seconds) for the user to finish and the
+            x5sec cookie to appear.
 
     Returns:
-        The x5sec cookie value on success, or None on failure.
+        The x5sec cookie value on success, or None on timeout/failure.
     """
-    # Try the hybrid solver first (HTTP + minimal browser)
-    try:
-        from app.agent.captcha_solver_hybrid import solve_captcha_hybrid
-        Logger.info("Captcha solver: attempting hybrid HTTP+browser solve...")
-        x5sec = solve_captcha_hybrid(session, captcha_url, on_progress)
-        if x5sec:
-            return x5sec
-        Logger.warn("Captcha solver: hybrid method failed, falling back to full browser...")
-    except Exception as e:
-        Logger.warn(f"Captcha solver: hybrid method error ({e}), falling back to full browser...")
-
-    # Fall back to full browser-based solver
-    return _solve_captcha_browser(session, captcha_url, on_progress)
+    return solve_captcha_manual(session, on_progress, timeout)
 
 
-def _solve_captcha_browser(session, captcha_url: str, on_progress=None) -> str | None:
-    """
-    Solve the slider captcha using a headless browser (original method).
+def solve_captcha_manual(session, on_progress=None, timeout: float = 180.0) -> str | None:
+    """Open a visible browser logged into chat.qwen.ai so the user can solve the captcha.
+
+    The AWSC behavioral analysis rejects synthetic (CDP-drawn) trajectories
+    regardless of position — every automated verify returns code 300
+    ("other-punish") on affected accounts. The standalone punish URL fails even
+    with a correct human drag because validation is bound to the browser session
+    that triggered the challenge. Opening the real chat.qwen.ai page with the
+    session cookies injected makes the captcha appear inline (as it does during
+    normal browsing), where a real human drag passes. This mirrors the proven
+    `qwen_account_creator` pattern.
+
+    The session cookies (including the JWT ``token`` cookie) are injected so
+    the browser is logged into chat.qwen.ai as the account; the x5sec cookie is
+    polled until the deadline and returned on success.
 
     Args:
         session: The requests.Session whose cookies will be injected into the browser.
-        captcha_url: The punish URL returned by the API on captcha trigger.
-        on_progress: Optional callable receiving human-readable progress strings
-            as the solver works through each stage.
+        on_progress: Optional callable receiving human-readable progress strings.
+        timeout: How long to wait (seconds) for the user to finish and the
+            x5sec cookie to appear.
 
     Returns:
-        The x5sec cookie value on success, or None on failure.
+        The x5sec cookie value on success, or None on timeout/failure.
     """
 
     def _progress(message: str) -> None:
-        """Emit a progress message to the logger and the optional UI callback."""
-        Logger.info(f"Captcha solver: {message}")
+        Logger.info(f"Captcha solver (manual): {message}")
         if on_progress is not None:
             try:
                 on_progress(message)
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
 
-    _progress("Opening captcha page...")
-    driver = _create_driver()
-
+    _progress("Opening chat.qwen.ai in a browser window...")
+    driver = _create_driver(headless=False)
     try:
+        # Injects the session cookies (JWT `token` cookie included), landing on
+        # https://chat.qwen.ai/ and logging the browser in as the account.
         _inject_session_cookies(driver, session)
 
-        _progress("Navigating to the captcha page...")
-        driver.get(captcha_url)
-        time.sleep(3)
+        # Let the SPA boot so the inline captcha can appear (and the user can
+        # log in / trigger it if needed) before we start polling.
+        time.sleep(4)
 
-        _progress("Waiting for the slider widget to load...")
-        slider_elem = _find_slider(driver)
-        if not slider_elem:
-            Logger.error("Captcha solver: slider element not found")
-            _progress("The slider widget could not be found. Captcha was not solved.")
-            return None
-
-        _progress("Slider found. Computing the drag distance...")
-        time.sleep(2)
-
-        track_width = _get_track_width(driver)
-        slider_width = slider_elem.size['width']
-        drag_distance = track_width - slider_width + 5
-
-        _progress(f"Sliding the handle across {drag_distance}px...")
-        _drag_slider_cdp(driver, slider_elem, drag_distance)
-
-        _progress("Verifying the slide and reading the security token...")
-        x5sec = _extract_x5sec(driver)
+        _progress(
+            "chat.qwen.ai is open and logged in. Solve the captcha if it appears; "
+            "if not, send any message in the chat to trigger it (log in first if "
+            "you're prompted). Keep this window open, then return to the terminal."
+        )
+        x5sec = _wait_for_x5sec(driver, timeout=timeout, revisit=False)
         if x5sec:
-            Logger.success(f"Captcha solver: x5sec obtained ({len(x5sec)} chars)")
+            Logger.success(
+                f"Captcha solver (manual): x5sec obtained ({len(x5sec)} chars)"
+            )
         else:
-            Logger.warn("Captcha solver: no x5sec cookie obtained")
-
+            Logger.warn("Captcha solver (manual): timed out without x5sec")
         return x5sec
-
     except Exception as e:
-        Logger.error(f"Captcha solver: error: {e}")
+        Logger.error(f"Captcha solver (manual): error: {e}")
         import traceback
         Logger.error(traceback.format_exc())
         return None

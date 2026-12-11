@@ -520,16 +520,24 @@ class AgentWrapper:
                 if isinstance(response, dict) and response.get("error") is not None:
                     if response.get("error") == "captcha":
                         captcha_url = response.get("url", "")
-                        Logger.warn("Captcha detected, solving automatically...")
+                        Logger.warn(f"Captcha detected (url: {captcha_url}), opening chat.qwen.ai for manual solving...")
                         captcha_progress = self._make_captcha_progress_callback()
-                        self._call_callback('on_captcha_progress', "Security check detected. Solving the captcha for you...")
+                        self._call_callback(
+                            'on_captcha_progress',
+                            "Security check detected. Opening chat.qwen.ai in your browser — "
+                            "please solve the captcha there, then return to the terminal.",
+                        )
                         self._call_callback('on_status', 'Solving captcha...')
                         try:
+                            # The AWSC behavioral analysis rejects synthetic
+                            # drags, and the standalone punish URL rejects even
+                            # correct manual solves; a visible browser opens the
+                            # real chat.qwen.ai page (session cookies injected,
+                            # logged in) so the user solves the captcha inline.
                             from app.agent.captcha_solver import solve_captcha
                             x5sec = await asyncio.to_thread(
                                 solve_captcha,
                                 self.client.session,
-                                captcha_url,
                                 captcha_progress,
                             )
                             if x5sec:
@@ -546,7 +554,7 @@ class AgentWrapper:
                                 continue
                             else:
                                 Logger.error("Captcha solver failed to obtain x5sec")
-                                self._call_callback('on_error', "Captcha could not be solved automatically. Please try again.")
+                                self._call_callback('on_error', "Captcha was not solved. Please try again.")
                                 return
                         except Exception as captcha_err:
                             Logger.error(f"Captcha solver error: {captcha_err}")

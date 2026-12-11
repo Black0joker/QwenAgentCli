@@ -263,21 +263,21 @@ async def test_captcha_retry_solves_then_resends(
 
     solved = []
 
-    def fake_solve(session, url, on_progress=None):
-        solved.append((session, url))
+    def fake_solve(session, on_progress=None):
+        solved.append(session)
         if on_progress:
-            on_progress("dragging slider")
+            on_progress("solving captcha inline")
         return "x5sec-token"
 
     monkeypatch.setattr(captcha_solver, "solve_captcha", fake_solve)
 
     await run_wrapper(wrapper, "hi")
 
-    assert solved and solved[0][1] == "https://punish.example/x"
+    assert solved and solved[0] is wrapper.client.session
     assert wrapper.client.session.cookies.get("x5sec") == "x5sec-token"
     assert len(wrapper.client.sent) == 2
     assert any("Security check detected" in m for m in events["on_captcha_progress"])
-    assert any("dragging slider" in m for m in events["on_captcha_progress"])
+    assert any("solving captcha inline" in m for m in events["on_captcha_progress"])
     assert any("Captcha solved" in m for m in events["on_captcha_progress"])
     assert events["on_error"] == []
 
@@ -294,7 +294,7 @@ async def test_captcha_failure_reports_error_and_stops(
 
     assert len(wrapper.client.sent) == 1
     assert events["on_error"] == [
-        "Captcha could not be solved automatically. Please try again."
+        "Captcha was not solved. Please try again."
     ]
     assert events["on_status"][-1] == "finished"
 
