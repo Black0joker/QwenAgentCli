@@ -229,10 +229,19 @@ def _create_chrome_driver(headless: bool = True):
 
 
 def _inject_session_cookies(driver, session):
-    """Copy cookies from a requests.Session into the browser."""
+    """Copy cookies from a requests.Session into the browser, then reload.
+
+    The stored ``x5sec`` is deliberately NOT injected: when the API returns a
+    captcha error the persisted x5sec is stale, and injecting it made the fresh
+    browser look already-solved the instant polling started (a false positive
+    that closed the window before the user could solve).
+    """
     driver.get("https://chat.qwen.ai/")
     time.sleep(1)
     for cookie in session.cookies:
+        if cookie.name == "x5sec":
+            Logger.info("Captcha solver: not injecting the stored (stale) x5sec cookie")
+            continue
         try:
             driver.add_cookie({
                 "name": cookie.name,
@@ -242,10 +251,32 @@ def _inject_session_cookies(driver, session):
             })
         except Exception:
             pass
+    # Reload so the SPA boots authenticated — the cookies above were added after
+    # the first page load, so without this reload the page stays logged out.
+    driver.get("https://chat.qwen.ai/")
 
 
-def _wait_for_x5sec(driver, timeout: float = 25.0, revisit: bool = True) -> str | None:
-    """Poll for the x5sec cookie after a manual solve.
+def _current_x5sec(driver):
+    """Return the x5sec cookie currently in the browser (any domain), or None."""
+    try:
+        result = driver.execute_cdp_cmd("Network.getAllCookies", {})
+        for cookie in result.get("cookies", []):
+            if cookie["name"] == "x5sec":
+                return cookie["value"]
+    except Exception:
+        pass
+    try:
+        for cookie in driver.get_cookies():
+            if cookie["name"] == "x5sec":
+                return cookie["value"]
+    except Exception:
+        pass
+    return None
+
+
+def _wait_for_x5sec(driver, timeout: float = 25.0, revisit: bool = True,
+                    ignore_value: str | None = None) -> str | None:
+    """Poll for a NEW x5sec cookie after a manual solve.
 
     AWSC verification is not instant — a single check after a fixed sleep misses
     the token when the server takes longer than the sleep. Poll both CDP
@@ -253,6 +284,9 @@ def _wait_for_x5sec(driver, timeout: float = 25.0, revisit: bool = True) -> str 
     (the punish-page flow), also revisit chat.qwen.ai if the page redirected
     away after a successful solve; the inline chat.qwen.ai flow passes
     ``revisit=False`` because the page already IS chat.qwen.ai.
+
+    ``ignore_value`` is the x5sec present before the user started solving (e.g.
+    one the page set on load); a cookie with that value never counts as a solve.
     """
     deadline = time.time() + timeout
     redirected = False
@@ -262,7 +296,7 @@ def _wait_for_x5sec(driver, timeout: float = 25.0, revisit: bool = True) -> str 
         try:
             result = driver.execute_cdp_cmd("Network.getAllCookies", {})
             for cookie in result.get("cookies", []):
-                if cookie["name"] == "x5sec":
+                if cookie["name"] == "x5sec" and cookie["value"] != ignore_value:
                     Logger.info(
                         f"Captcha solver: x5sec found via CDP "
                         f"(domain: {cookie.get('domain')})"
@@ -273,7 +307,7 @@ def _wait_for_x5sec(driver, timeout: float = 25.0, revisit: bool = True) -> str 
 
         try:
             for cookie in driver.get_cookies():
-                if cookie["name"] == "x5sec":
+                if cookie["name"] == "x5sec" and cookie["value"] != ignore_value:
                     return cookie["value"]
         except Exception as e:
             last_error = e
@@ -360,20 +394,29 @@ def solve_captcha_manual(session, on_progress=None, timeout: float = 180.0) -> s
     _progress("Opening chat.qwen.ai in a browser window...")
     driver = _create_driver(headless=False)
     try:
-        # Injects the session cookies (JWT `token` cookie included), landing on
-        # https://chat.qwen.ai/ and logging the browser in as the account.
+        # Injects the session cookies (JWT `token` cookie included) and reloads
+        # so the browser is logged into chat.qwen.ai. The stale x5sec is NOT
+        # injected (see _inject_session_cookies).
         _inject_session_cookies(driver, session)
 
-        # Let the SPA boot so the inline captcha can appear (and the user can
-        # log in / trigger it if needed) before we start polling.
+        # Let the SPA boot so the inline captcha can appear before polling.
         time.sleep(4)
+
+        # A page load can itself set an x5sec (the WAF clearing the HTML
+        # request); ignore that one — only a value that appears after the solve
+        # counts.
+        baseline_x5sec = _current_x5sec(driver)
+        if baseline_x5sec:
+            Logger.info("Captcha solver: ignoring the pre-existing x5sec from the page load")
 
         _progress(
             "chat.qwen.ai is open and logged in. Solve the captcha if it appears; "
             "if not, send any message in the chat to trigger it (log in first if "
             "you're prompted). Keep this window open, then return to the terminal."
         )
-        x5sec = _wait_for_x5sec(driver, timeout=timeout, revisit=False)
+        x5sec = _wait_for_x5sec(
+            driver, timeout=timeout, revisit=False, ignore_value=baseline_x5sec
+        )
         if x5sec:
             Logger.success(
                 f"Captcha solver (manual): x5sec obtained ({len(x5sec)} chars)"

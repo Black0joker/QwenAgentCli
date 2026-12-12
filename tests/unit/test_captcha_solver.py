@@ -165,7 +165,7 @@ def test_solve_captcha_manual_returns_token(monkeypatch):
     monkeypatch.setattr(
         captcha_solver,
         "_wait_for_x5sec",
-        lambda d, timeout=25.0, revisit=True: "manual-token",
+        lambda d, timeout=25.0, revisit=True, ignore_value=None: "manual-token",
     )
     progress = []
 
@@ -175,7 +175,8 @@ def test_solve_captcha_manual_returns_token(monkeypatch):
 
     assert result == "manual-token"
     assert driver.quit_called is True
-    assert driver.get_calls == ["https://chat.qwen.ai/"]
+    # Two loads: initial (to set cookies) + reload (to boot authenticated).
+    assert driver.get_calls == ["https://chat.qwen.ai/", "https://chat.qwen.ai/"]
     assert any("browser" in m.lower() for m in progress)
     assert any("chat.qwen.ai is open" in m for m in progress)
 
@@ -204,8 +205,56 @@ def test_solve_captcha_manual_times_out(monkeypatch):
     monkeypatch.setattr(
         captcha_solver,
         "_wait_for_x5sec",
-        lambda d, timeout=25.0, revisit=True: None,
+        lambda d, timeout=25.0, revisit=True, ignore_value=None: None,
     )
 
     assert captcha_solver.solve_captcha_manual(SimpleNamespace(cookies=[]), timeout=5) is None
     assert driver.quit_called is True
+
+
+class _Cookie:
+    def __init__(self, name, value, domain="chat.qwen.ai", path="/"):
+        self.name, self.value, self.domain, self.path = name, value, domain, path
+
+
+def test_inject_session_cookies_skips_x5sec(monkeypatch):
+    monkeypatch.setattr(captcha_solver.time, "sleep", lambda s: None)
+    added = []
+
+    class Driver:
+        def get(self, url):
+            pass
+
+        def add_cookie(self, cookie):
+            added.append(cookie["name"])
+
+    session = SimpleNamespace(
+        cookies=[_Cookie("token", "jwt"), _Cookie("x5sec", "stale", domain=".qwen.ai")]
+    )
+    captcha_solver._inject_session_cookies(Driver(), session)
+    assert "token" in added
+    assert "x5sec" not in added
+
+
+def test_wait_for_x5sec_ignores_baseline(monkeypatch):
+    ticks = iter(range(0, 100))
+    monkeypatch.setattr(captcha_solver.time, "time", lambda: next(ticks))
+    monkeypatch.setattr(captcha_solver.time, "sleep", lambda s: None)
+    calls = {"n": 0}
+
+    class Driver:
+        current_url = "https://chat.qwen.ai/"
+
+        def execute_cdp_cmd(self, cmd, params):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {"cookies": [{"name": "x5sec", "value": "stale", "domain": ".qwen.ai"}]}
+            return {"cookies": [{"name": "x5sec", "value": "fresh", "domain": ".qwen.ai"}]}
+
+        def get_cookies(self):
+            return []
+
+    assert (
+        captcha_solver._wait_for_x5sec(Driver(), timeout=10, ignore_value="stale")
+        == "fresh"
+    )
