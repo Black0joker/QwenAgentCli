@@ -160,6 +160,22 @@ def dist_has_build():
     return src_exe.is_file()
 
 
+def _target_in_use(path):
+    """True when an existing file is locked — i.e. the installed exe is running.
+
+    A running executable (and the DLLs it has loaded) cannot be overwritten, so
+    the deploy copy would fail with WinError 32. Opening the file for append is
+    a cheap, side-effect-free liveness check.
+    """
+    if not path.exists():
+        return False
+    try:
+        with open(path, "ab"):
+            return False
+    except OSError:
+        return True
+
+
 def confirm_rebuild():
     """Ask whether to rebuild over an existing build. Returns True for yes."""
     prompt = f"{C.YELLOW}{C.BOLD}there is an existing build in dist/ . do you want to build again ? {C.RESET}"
@@ -212,6 +228,13 @@ def deploy():
     if is_onedir:
         # 1. Copy the whole onedir bundle directory from dist/
         app_dir = target_dir / "QwenAgent"
+        target_exe = app_dir / exe_name
+        # A previous install may still be running: its exe and loaded DLLs are
+        # locked, so the copy below would fail mid-way (WinError 32). Detect the
+        # lock up front and fail with a clear message instead of a traceback.
+        if _target_in_use(target_exe):
+            error(f"{target_exe} is in use - close the running QwenAgent and rebuild.")
+            sys.exit(1)
         app_dir.mkdir(parents=True, exist_ok=True)
         info(f"Bundle source: {C.BOLD}{src_dir}{C.RESET}")
         info(f"Bundle target: {C.BOLD}{app_dir}{C.RESET}")
@@ -221,8 +244,14 @@ def deploy():
         internal_dir = app_dir / "_internal"
         if internal_dir.exists():
             shutil.rmtree(internal_dir, ignore_errors=True)
-        shutil.copytree(src_dir, app_dir, dirs_exist_ok=True)
-        target_exe = app_dir / exe_name
+        try:
+            shutil.copytree(src_dir, app_dir, dirs_exist_ok=True)
+        except shutil.Error as e:
+            error("Some files could not be replaced (locked by another process):")
+            for _src, dst, why in (e.args[0] if e.args else [])[:6]:
+                warn(f"{dst}: {why}")
+            info("Close the running QwenAgent (and anything using ~/.qwenagent), then rebuild.")
+            sys.exit(1)
         success(f"Bundle directory copied ({src_dir} -> {app_dir}).")
 
         # Remove the stale legacy single-file install if present so the
