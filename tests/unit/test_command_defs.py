@@ -31,6 +31,8 @@ def test_expected_core_commands_are_registered():
         "/quit",
         "/chats",
         "/change_chat",
+        "/mode",
+        "/reasoning",
         "/remove_chat",
         "/remove_chats",
         "/plan",

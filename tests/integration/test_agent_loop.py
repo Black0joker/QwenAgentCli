@@ -94,6 +94,10 @@ CALLBACK_NAMES = (
     "on_questions",
     "on_captcha_progress",
     "on_model_fallback",
+    "on_reasoning_start",
+    "on_reasoning_chunk",
+    "on_reasoning_end",
+    "on_reasoning_full",
 )
 
 
@@ -581,6 +585,65 @@ async def test_limit_reached_on_lowest_model_is_terminal(stream_batches):
     assert len(events["on_error"]) == 1
     assert "You've reached today's Qwen3.7-Plus limit." in events["on_error"][0]
     assert "resets around" in events["on_error"][0]
+
+
+async def test_reasoning_chunks_are_forwarded_and_full_event_suppressed(
+    stream_batches,
+):
+    wrapper, events = build_wrapper(["resp-1"])
+    stream_batches.append(
+        [
+            {"type": "response_id", "value": "msg-1"},
+            {"type": "reasoning_start"},
+            {"type": "reasoning_chunk", "value": "think"},
+            {"type": "reasoning_chunk", "value": "ing"},
+            {"type": "reasoning_end"},
+            {"type": "reasoning", "value": "thinking"},
+            user_response("Done"),
+        ]
+    )
+
+    await run_wrapper(wrapper, "hi")
+
+    assert events["on_reasoning_start"] == [None]
+    assert events["on_reasoning_chunk"] == ["think", "ing"]
+    assert events["on_reasoning_end"] == [None]
+    # The complete event must not duplicate the streamed block.
+    assert events["on_reasoning_full"] == []
+
+
+async def test_reasoning_full_event_renders_when_no_chunks_streamed(
+    stream_batches,
+):
+    wrapper, events = build_wrapper(["resp-1"])
+    stream_batches.append(
+        [
+            {"type": "response_id", "value": "msg-1"},
+            {"type": "reasoning", "value": "Recovered reasoning"},
+            user_response("Done"),
+        ]
+    )
+
+    await run_wrapper(wrapper, "hi")
+
+    assert events["on_reasoning_full"] == ["Recovered reasoning"]
+    assert events["on_reasoning_chunk"] == []
+
+
+async def test_reasoning_sentinel_without_value_is_ignored(stream_batches):
+    wrapper, events = build_wrapper(["resp-1"])
+    stream_batches.append(
+        [
+            {"type": "response_id", "value": "msg-1"},
+            {"type": "reasoning", "value": None},
+            user_response("Done"),
+        ]
+    )
+
+    await run_wrapper(wrapper, "hi")
+
+    assert events["on_reasoning_full"] == []
+    assert events["on_reasoning_start"] == []
 
 
 async def test_tokenless_client_warns_and_never_sends(stream_batches):

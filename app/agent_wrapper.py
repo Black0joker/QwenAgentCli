@@ -640,6 +640,7 @@ class AgentWrapper:
             quota_retry = False
             limit_retry = False  # Auto model fallback after a daily-limit notice
             rate_limited_retry = False
+            reasoning_streamed = False  # Live reasoning chunks arrived this turn
             todos_next_prompt = None  # Sub-prompt / bounce override from todos sequencing
             pending_questions = []  # ask_questions payloads merged at stream end
             while True:
@@ -972,7 +973,27 @@ class AgentWrapper:
                         self._call_callback('on_thinking_title', event.get('value'))
                         continue
                     
+                    elif evt_type == 'reasoning_start':
+                        reasoning_streamed = True
+                        self._call_callback('on_reasoning_start', None)
+                        continue
+
+                    elif evt_type == 'reasoning_chunk':
+                        self._call_callback('on_reasoning_chunk', event.get('value') or '')
+                        continue
+
+                    elif evt_type == 'reasoning_end':
+                        self._call_callback('on_reasoning_end', None)
+                        continue
+
                     elif evt_type == 'reasoning':
+                        # The complete value is only rendered when chunks did
+                        # not stream (e.g. a malformed stream recovered from
+                        # the final JSON parse). The parse_stream sentinel
+                        # carries value=None and is ignored.
+                        text = event.get('value')
+                        if text and not reasoning_streamed:
+                            self._call_callback('on_reasoning_full', text)
                         continue
                     
                 except Exception as ex:

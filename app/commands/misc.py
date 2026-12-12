@@ -214,6 +214,28 @@ class MiscCommandsMixin:
         footer.update(footer.render())
         self.set_status_with_input("Ready")
 
+    def handle_reasoning_command(self, conversation, value=None) -> None:
+        """Handle /reasoning [on|off]: toggle conversation reasoning rendering."""
+        if value is None:
+            enabled = not self.state.show_reasoning
+        else:
+            normalized = str(value).strip().lower()
+            if normalized in ("on", "true", "1", "yes"):
+                enabled = True
+            elif normalized in ("off", "false", "0", "no"):
+                enabled = False
+            else:
+                conversation.write("Usage: /reasoning [on|off] (no argument toggles)")
+                self.set_status_with_input("Ready")
+                return
+
+        self.state.set_show_reasoning(enabled)
+        if not enabled:
+            # Keep whatever was already streamed; just stop extending it.
+            self._finalize_reasoning_block()
+        conversation.write(f"Reasoning rendering: {'ON' if enabled else 'OFF'}.")
+        self.set_status_with_input("Ready")
+
     def toggle_plan_mode(self) -> None:
         """Toggle user-owned plan mode (shared by /plan and the TAB key).
 

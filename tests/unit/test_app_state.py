@@ -91,6 +91,12 @@ def test_app_state_defaults_and_setters(monkeypatch):
     state.set_model("qwen3.7-plus")
     assert state.model == "qwen3.7-plus"
 
+    assert state.show_reasoning is True
+    assert state.set_show_reasoning(False) is False
+    assert state.show_reasoning is False
+    state.set_show_reasoning(True)
+    assert state.show_reasoning is True
+
     monkeypatch.setattr(app_state, "detect_git_branch", lambda path: "main")
     state.set_workspace("/tmp/ws")
     assert state.workspace == "/tmp/ws"

@@ -78,6 +78,82 @@ class AgentCallbacksMixin:
         conversation.write_stream_update(self._streaming_widget, self._stream_buffer)
         self.call_after_refresh(self._scroll_to_bottom)
 
+    # ------------------------------------------------------------------
+    # Live model reasoning (top-level "reasoning" string in the reply)
+    # ------------------------------------------------------------------
+
+    def _reasoning_enabled(self) -> bool:
+        """Whether reasoning blocks should be rendered (session toggle)."""
+        return bool(getattr(self.state, "show_reasoning", True))
+
+    def _finalize_reasoning_block(self) -> None:
+        """Close an open reasoning block, keeping the streamed text.
+
+        Safe to call any time: it is the single cleanup hook for finish,
+        error, cancel, retries, and the /reasoning off toggle.
+        """
+        widget = getattr(self, "_reasoning_widget", None)
+        buffer = getattr(self, "_reasoning_buffer", "")
+        self._reasoning_widget = None
+        self._reasoning_buffer = ""
+        if widget is None:
+            return
+        conversation = self.query_one("#conversation")
+        if not buffer.strip():
+            # Nothing streamed (empty reasoning value): drop the empty block
+            # instead of leaving a bare "Reasoning" header behind.
+            container = getattr(widget, "parent", None)
+            if container is not None:
+                try:
+                    container.remove()
+                    return
+                except Exception:  # noqa: BLE001 - fall back to keeping it
+                    pass
+        conversation.write_reasoning_end(widget)
+
+    def _on_reasoning_start(self, _data=None) -> None:
+        """Called when the model starts streaming its reasoning string."""
+        if self.is_canceling or not self._reasoning_enabled():
+            return
+        # A timeout/invalid_input retry can start reasoning again while the
+        # previous block is still open; finalize it before starting over.
+        self._finalize_reasoning_block()
+        conversation = self.query_one("#conversation")
+        self._reasoning_widget = conversation.write_reasoning_start()
+
+    def _on_reasoning_chunk(self, char: str) -> None:
+        """Called per character while the reasoning string streams."""
+        if self.is_canceling or not self._reasoning_enabled():
+            return
+        conversation = self.query_one("#conversation")
+        if self._reasoning_widget is None:
+            # Tolerate a chunk without a start (e.g. a resumed stream).
+            self._reasoning_buffer = ""
+            self._reasoning_widget = conversation.write_reasoning_start()
+        self._reasoning_buffer += char or ""
+        conversation.write_reasoning_update(self._reasoning_widget, self._reasoning_buffer)
+        self.call_after_refresh(self._scroll_to_bottom)
+
+    def _on_reasoning_end(self, _data=None) -> None:
+        """Called when the reasoning string closes."""
+        if self.is_canceling:
+            return
+        self._finalize_reasoning_block()
+
+    def _on_reasoning_full(self, text: str) -> None:
+        """Render a complete reasoning value (no live chunks streamed)."""
+        if self.is_canceling or not self._reasoning_enabled():
+            return
+        text = (text or "").strip()
+        if not text:
+            return
+        conversation = self.query_one("#conversation")
+        self._finalize_reasoning_block()
+        widget = conversation.write_reasoning_start()
+        conversation.write_reasoning_update(widget, text)
+        conversation.write_reasoning_end(widget)
+        self.call_after_refresh(self._scroll_to_bottom)
+
     def _tool_display(self, tool: str) -> str:
         return self._TOOL_DISPLAY_NAMES.get(tool, tool)
 
@@ -509,6 +585,8 @@ class AgentCallbacksMixin:
             self._stream_buffer = ""
         elif message:
             conversation.write(f"[{FINISH_MARKER_STYLE}]✦[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(message)}[/{FINISH_BODY_STYLE}]")
+        # Close a reasoning block whose end event never arrived.
+        self._finalize_reasoning_block()
         # Reset states
         self.waiting_for_agent_response = False
         self.timer_active = False
@@ -529,6 +607,8 @@ class AgentCallbacksMixin:
         conversation.write(f"[red]Error: {escape(error)}[/red]")
         if error=='The chat is in progress!':
             return
+        # Close a reasoning block whose end event never arrived.
+        self._finalize_reasoning_block()
         # Reset states
         self.waiting_for_agent_response = False
         self.timer_active = False

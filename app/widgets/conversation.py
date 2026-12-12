@@ -130,6 +130,22 @@ class ConversationView(Container):
         background: #0d1117;
         height: auto;
     }
+    .reasoning-message {
+        height: auto;
+        margin: 1 0;
+        padding: 0 1;
+        background: #0d1117;
+        border-left: solid #6e7681;
+    }
+    .reasoning-message .reasoning-title {
+        height: 1;
+        color: #6e7681;
+    }
+    .reasoning-message .reasoning-body {
+        height: auto;
+        color: #8b949e;
+        text-style: italic;
+    }
     """
 
     def __init__(self, *args, **kwargs):
@@ -339,6 +355,31 @@ class ConversationView(Container):
                 widget.update(f"[{FINISH_MARKER_STYLE}]✦[/{FINISH_MARKER_STYLE}] [{FINISH_BODY_STYLE}]{render_model_markup(text)}[/{FINISH_BODY_STYLE}]")
             except (MarkupError, TextualMarkupError):
                 widget.update(f"✦ {self._safe_escape(text)}")
+        self._scroll_to_end()
+
+    def write_reasoning_start(self) -> "Static":
+        """Mount a dim reasoning block and return its body widget.
+
+        The body is a plain-text Static (``markup=False``) so model text is
+        rendered verbatim — no escaping or markup-injection concerns.
+        """
+        header = Static("\u25b8 Reasoning", classes="reasoning-title")
+        body = Static("", classes="reasoning-body", markup=False)
+        container = Container(header, body, classes="reasoning-message")
+        self.mount(container)
+        self._scroll_to_end()
+        return body
+
+    def write_reasoning_update(self, widget, text: str) -> None:
+        """Update a live reasoning body with the accumulated text."""
+        if widget is not None:
+            try:
+                widget.update(text)
+            except Exception:  # noqa: BLE001 - a failed repaint must not break the stream
+                pass
+
+    def write_reasoning_end(self, widget) -> None:
+        """Finalize a reasoning block (it stays in scrollback)."""
         self._scroll_to_end()
 
     def clear(self) -> None:

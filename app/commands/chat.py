@@ -50,7 +50,7 @@ from app.utils.chat_history import (
     _format_static_questions,
     _mcp_tool_names,
     _parse_mention_envelope,
-    _parse_stored_assistant_actions,
+    _parse_stored_assistant_reply,
     _strip_plan_artifacts,
     _summarize_tool_results,
 )
@@ -299,6 +299,7 @@ class ChatCommandsMixin:
         self._streaming_widget = None
         self._stream_buffer = ""
         self._active_tool_widget = None
+        self._finalize_reasoning_block()
         self.thinking_title = ""
         conversation.clear()
         conversation.write(f"Changed to chat: {chat_id}")
@@ -356,7 +357,13 @@ class ChatCommandsMixin:
                             raw = entry.get("content", "")
                             if not isinstance(raw, str) or not raw.strip():
                                 continue
-                            for action in _parse_stored_assistant_actions(raw):
+                            reasoning, actions = _parse_stored_assistant_reply(raw)
+                            # Stored reasoning renders exactly like the live
+                            # path (dim block before the action cards) and
+                            # respects the /reasoning toggle.
+                            if reasoning:
+                                self._on_reasoning_full(reasoning)
+                            for action in actions:
                                 tool = action.get("tool", "unknown")
                                 args = action.get("arguments", {})
                                 if not isinstance(args, dict):

@@ -254,6 +254,61 @@ def test_parse_answer_handles_arbitrarily_split_chunks():
     assert actions == [json.loads(payload)["actions"][0]]
 
 
+def test_parse_answer_streams_reasoning_chunks_and_complete_value():
+    reasoning = 'User wants "qwen agent cli".\nPlan: three searches.'
+    payload = json.dumps(
+        {
+            "status": "running",
+            "reasoning": reasoning,
+            "actions": [
+                {
+                    "id": "a1",
+                    "tool": "user_response",
+                    "arguments": {"description": "Done"},
+                }
+            ],
+        }
+    )
+    chunks = [payload[i : i + 4] for i in range(0, len(payload), 4)]
+    events = _parse_chunks(chunks)
+    types = [e["type"] for e in events]
+
+    assert "reasoning_start" in types
+    assert "reasoning_end" in types
+    assert types.index("reasoning_start") < types.index("reasoning_end")
+
+    streamed = "".join(e["value"] for e in events if e["type"] == "reasoning_chunk")
+    assert streamed == reasoning  # escapes are decoded (quotes, newline)
+
+    # The complete event is kept (used when no chunks streamed), and now also
+    # carries the decoded text.
+    assert {"type": "reasoning", "value": reasoning} in events
+    # Reasoning must fully finish before the action is emitted.
+    assert types.index("reasoning_end") < types.index("action")
+
+
+def test_parse_answer_ignores_reasoning_key_inside_action_arguments():
+    payload = json.dumps(
+        {
+            "status": "running",
+            "actions": [
+                {
+                    "id": "a1",
+                    "tool": "write_file",
+                    "arguments": {
+                        "reasoning": "this is an argument, not model reasoning",
+                        "path": "a.txt",
+                        "content": "x",
+                    },
+                }
+            ],
+        }
+    )
+    events = _parse_chunks([payload])
+    reasoning_types = {"reasoning_start", "reasoning_chunk", "reasoning_end", "reasoning"}
+    assert not any(e["type"] in reasoning_types for e in events)
+
+
 def test_parse_answer_drops_duplicate_and_missing_ids():
     payload = json.dumps(
         {

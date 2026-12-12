@@ -37,25 +37,46 @@ def _extract_ordered_chat_messages(payload) -> list:
         return []
 
 
-def _parse_stored_assistant_actions(answer_content: str) -> list:
-    """Parse one stored assistant ``answer`` content string into actions.
+def _parse_stored_assistant_reply(answer_content: str) -> tuple:
+    """Parse one stored assistant ``answer`` string into (reasoning, actions).
 
     Reuses the live incremental parser so stored turns get the same
-    missing/duplicate-id handling and malformed-JSON repair as live turns.
+    missing/duplicate-id handling, malformed-JSON repair, and reasoning
+    extraction as live turns. ``reasoning`` is the top-level string the model
+    wrote before its actions, or ``""`` when the stored reply has none.
     """
     try:
         if not isinstance(answer_content, str) or not answer_content.strip():
-            return []
+            return "", []
+        reasoning_chunks = []
+        reasoning_full = ""
         actions = []
         for evt in parse_answer(iter([{"type": "answer_chunk", "value": answer_content}])):
-            if isinstance(evt, dict) and evt.get("type") == "action":
+            if not isinstance(evt, dict):
+                continue
+            evt_type = evt.get("type")
+            if evt_type == "action":
                 value = evt.get("value")
                 if isinstance(value, dict):
                     actions.append(value)
-        return actions
+            elif evt_type == "reasoning_chunk":
+                value = evt.get("value")
+                if isinstance(value, str):
+                    reasoning_chunks.append(value)
+            elif evt_type == "reasoning":
+                value = evt.get("value")
+                if isinstance(value, str):
+                    reasoning_full = value
+        reasoning = "".join(reasoning_chunks).strip() or reasoning_full.strip()
+        return reasoning, actions
     except Exception as e:
         Logger.warn(f"Failed to parse stored assistant answer: {e}")
-        return []
+        return "", []
+
+
+def _parse_stored_assistant_actions(answer_content: str) -> list:
+    """Parse one stored assistant ``answer`` content string into actions."""
+    return _parse_stored_assistant_reply(answer_content)[1]
 
 
 # Suffix appended to the answers resubmit prompt (terminal Q&A pattern).

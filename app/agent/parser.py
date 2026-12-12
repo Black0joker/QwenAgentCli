@@ -351,6 +351,10 @@ def parse_answer(events):
     current_tool = None
     streaming_tool_text = False
 
+    # Live reasoning streaming: the top-level "reasoning" string is rendered
+    # as it arrives (chunk events) instead of waiting for it to close.
+    streaming_reasoning = False
+
     # Last significant (non-whitespace) character seen. Used to detect a new
     # action object starting while the previous one is still open, i.e. the
     # model omitted the previous action's closing brace.
@@ -462,9 +466,14 @@ def parse_answer(events):
             # 2. Handle escaping inside strings
             if escape:
                 escape = False
+                _esc = {'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f'}
+                decoded = _esc.get(ch, ch)
+                # Keep the collected value accurate for the complete event.
+                current_string += decoded
                 if streaming_tool_text:
-                    _esc = {'n': '\n', 't': '\t', 'r': '\r', '"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f'}
-                    yield {"type": "stream_text", "value": _esc.get(ch, ch)}
+                    yield {"type": "stream_text", "value": decoded}
+                elif streaming_reasoning:
+                    yield {"type": "reasoning_chunk", "value": decoded}
                 continue
 
             if ch == "\\":
@@ -487,7 +496,7 @@ def parse_answer(events):
                         }
                         current_key = None
 
-                    elif current_key == "reasoning" and not reasoning_sent:
+                    elif current_key == "reasoning" and not reasoning_sent and not in_action_object:
                         reasoning_sent = True
                         yield {
                             "type": "reasoning",
@@ -510,6 +519,9 @@ def parse_answer(events):
                     # End streaming when the question/description string closes
                     if streaming_tool_text:
                         streaming_tool_text = False
+                    if streaming_reasoning:
+                        streaming_reasoning = False
+                        yield {"type": "reasoning_end"}
 
                 else:
                     in_string = True
@@ -518,12 +530,19 @@ def parse_answer(events):
                     # user_response's "description"
                     if current_key == "description" and current_tool == "user_response":
                         streaming_tool_text = True
+                    elif current_key == "reasoning" and not reasoning_sent and not in_action_object:
+                        # The top-level reasoning string streams live so the UI
+                        # can render it while the model is still writing it.
+                        streaming_reasoning = True
+                        yield {"type": "reasoning_start"}
                 continue
 
             if in_string:
                 current_string += ch
                 if streaming_tool_text:
                     yield {"type": "stream_text", "value": ch}
+                elif streaming_reasoning:
+                    yield {"type": "reasoning_chunk", "value": ch}
                 continue
 
             # 4. Outside string logic: track keys and arrays
@@ -685,6 +704,7 @@ def parse_answer(events):
                 actions_sent = set()
                 current_tool = None
                 streaming_tool_text = False
+                streaming_reasoning = False
                 last_significant = ""
 
 def stream_events(response):

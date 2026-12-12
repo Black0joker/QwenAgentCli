@@ -48,6 +48,7 @@ COMMANDS = [
     Command("/remove_chat", "Remove a specific chat by ID or index", requires_arguments=True),
     Command("/remove_chats", "Remove all chats"),
     Command("/mode", "Toggle mode between normal and thinking"),
+    Command("/reasoning", "Show/hide model reasoning in the conversation (/reasoning on|off)"),
     Command("/download_history", "Download current chat messages to [chat_id]_messages.json"),
     Command("/download_all_chats", "Download all chats with full history to all_chats.json"),
     Command("/current_chat", "Display current chat ID, parent message ID, and title"),

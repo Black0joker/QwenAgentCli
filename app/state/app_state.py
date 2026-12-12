@@ -80,10 +80,16 @@ class AppState:
     workspace: str = "."
     branch: Optional[str] = None  # None means no git repo detected
     settings: dict = field(default_factory=dict)
+    show_reasoning: bool = True  # Render model reasoning blocks in the conversation
 
     def set_model(self, model: str) -> None:
         """Change the current model."""
         self.model = model
+
+    def set_show_reasoning(self, enabled: bool) -> bool:
+        """Enable/disable conversation rendering of model reasoning."""
+        self.show_reasoning = bool(enabled)
+        return self.show_reasoning
 
     def set_workspace(self, path: str) -> None:
         """Set workspace directory and auto-detect git branch."""

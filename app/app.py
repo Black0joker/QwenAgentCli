@@ -162,6 +162,8 @@ class MainApp(AgentCallbacksMixin, ChatCommandsMixin, TokenCommandsMixin, MiscCo
         self._tool_activity_widget = None  # Transient "Reading file..." line
         self._streaming_widget = None  # Widget used for streaming user_response text
         self._stream_buffer = ""  # Accumulated streamed text
+        self._reasoning_widget = None  # Body widget of the live reasoning block
+        self._reasoning_buffer = ""  # Accumulated streamed reasoning text
 
     def compose(self) -> ComposeResult:
         with Container(id="main_container"):
@@ -203,6 +205,10 @@ class MainApp(AgentCallbacksMixin, ChatCommandsMixin, TokenCommandsMixin, MiscCo
             'on_error_warnning': self._on_agent_warnning_display,
             'on_model_fallback': self._on_model_fallback,
             'on_stream_text': self._on_agent_stream_text,
+            'on_reasoning_start': self._on_reasoning_start,
+            'on_reasoning_chunk': self._on_reasoning_chunk,
+            'on_reasoning_end': self._on_reasoning_end,
+            'on_reasoning_full': self._on_reasoning_full,
             'on_thinking_title': self._on_thinking_title,
             'on_tool_permission': self._on_tool_permission,
             'on_questions': self._on_questions,
@@ -594,6 +600,8 @@ class MainApp(AgentCallbacksMixin, ChatCommandsMixin, TokenCommandsMixin, MiscCo
             self.handle_remove_chats_command(conversation)
         elif cmd == "mode":
             self.handle_mode_command(conversation)
+        elif cmd == "reasoning":
+            self.handle_reasoning_command(conversation, parts[1] if len(parts) > 1 else None)
         elif cmd == "plan":
             self.handle_plan_command(conversation)
         elif cmd == "download_history":
@@ -864,6 +872,8 @@ class MainApp(AgentCallbacksMixin, ChatCommandsMixin, TokenCommandsMixin, MiscCo
             conversation.write_stream_end(self._streaming_widget, self._stream_buffer)
             self._streaming_widget = None
             self._stream_buffer = ""
+        # Finalize a partially streamed reasoning block (keep the text).
+        self._finalize_reasoning_block()
 
         # 6. Reset status to Ready (is_canceling is cleared by _stop_completion_and_reset_canceling)
         self.set_status_with_input("Ready")

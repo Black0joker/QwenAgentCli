@@ -7,6 +7,7 @@ no cookies are read, and no network/browser code runs.
 
 from __future__ import annotations
 
+import json
 import time
 from types import SimpleNamespace
 
@@ -270,6 +271,129 @@ async def test_model_fallback_callback_updates_notice_state_and_footer(fake_agen
         assert "Daily limit reached for qwen4-max" in text
         assert "Automatically switching to qwen3.8-max" in text
         assert "resets around 2026-12-13 07:05" in text
+
+
+async def test_reasoning_stream_renders_a_block(fake_agent):
+    app = make_app()
+    async with app.run_test() as pilot:
+        await wait_ready(pilot)
+
+        app._on_reasoning_start(None)
+        for char in "Planning the search.":
+            app._on_reasoning_chunk(char)
+        app._on_reasoning_end(None)
+        await pilot.pause()
+
+        text = conversation_text(app)
+        assert "Reasoning" in text
+        assert "Planning the search." in text
+        assert app._reasoning_widget is None
+
+        # Complete-value fallback renders the same way.
+        app._on_reasoning_full("Recovered reasoning")
+        await pilot.pause()
+        assert "Recovered reasoning" in conversation_text(app)
+
+
+async def test_reasoning_toggle_hides_and_shows_blocks(fake_agent):
+    app = make_app()
+    async with app.run_test() as pilot:
+        await wait_ready(pilot)
+
+        await send_text(pilot, "/reasoning off")
+        assert app.state.show_reasoning is False
+
+        app._on_reasoning_start(None)
+        app._on_reasoning_chunk("hidden reasoning")
+        app._on_reasoning_end(None)
+        await pilot.pause()
+        assert "hidden reasoning" not in conversation_text(app)
+
+        await send_text(pilot, "/reasoning on")
+        assert app.state.show_reasoning is True
+
+        app._on_reasoning_start(None)
+        app._on_reasoning_chunk("visible reasoning")
+        app._on_reasoning_end(None)
+        await pilot.pause()
+        assert "visible reasoning" in conversation_text(app)
+
+
+async def test_reasoning_toggle_rejects_unknown_value(fake_agent):
+    app = make_app()
+    async with app.run_test() as pilot:
+        await wait_ready(pilot)
+        assert app.state.show_reasoning is True
+
+        await send_text(pilot, "/reasoning maybe")
+
+        assert app.state.show_reasoning is True
+        assert "Usage: /reasoning" in conversation_text(app)
+
+
+def _stored_chat_messages(reasoning, description="Workspace listed."):
+    reply = json.dumps(
+        {
+            "status": "running",
+            "reasoning": reasoning,
+            "actions": [
+                {"id": "a1", "tool": "list_directory", "arguments": {"path": "."}},
+                {
+                    "id": "a2",
+                    "tool": "user_response",
+                    "arguments": {"description": description},
+                },
+            ],
+        }
+    )
+    return [
+        {"role": "user", "content": "inspect the repo"},
+        {
+            "role": "assistant",
+            "content_list": [{"phase": "answer", "content": reply}],
+        },
+    ]
+
+
+async def test_chat_replay_renders_stored_reasoning_before_actions(fake_agent):
+    app = make_app()
+    async with app.run_test() as pilot:
+        await wait_ready(pilot)
+
+        app._display_change_chat_result(
+            app.query_one("#conversation"),
+            "chat-1",
+            "parent-1",
+            _stored_chat_messages("I should list the workspace first."),
+        )
+        await pilot.pause()
+
+        text = conversation_text(app)
+        assert "Reasoning" in text
+        assert "I should list the workspace first." in text
+        assert "Workspace listed." in text
+        assert text.index("I should list the workspace first.") < text.index(
+            "Workspace listed."
+        )
+
+
+async def test_chat_replay_respects_reasoning_toggle(fake_agent):
+    app = make_app()
+    async with app.run_test() as pilot:
+        await wait_ready(pilot)
+        app.state.set_show_reasoning(False)
+
+        app._display_change_chat_result(
+            app.query_one("#conversation"),
+            "chat-1",
+            "parent-1",
+            _stored_chat_messages("This must not be replayed."),
+        )
+        await pilot.pause()
+
+        text = conversation_text(app)
+        assert "This must not be replayed." not in text
+        assert "Workspace listed." in text
 
 
 async def test_plan_command_and_tab_toggle(fake_agent):
