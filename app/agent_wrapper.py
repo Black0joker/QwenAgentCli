@@ -14,6 +14,7 @@ from app.agent.parser import stream_events
 from app.agent.mcp_client import is_mcp_tool, get_mcp_manager
 from app.agent.module import compose_system_prompt, mcp_prompt_signature
 from app.agent.configData import save_x5sec
+from app.command_defs import next_fallback_model
 
 # Consecutive no-action turns (a finished stream with no tool call and no
 # usable content) are retried, but only up to this many times — beyond that the
@@ -22,18 +23,25 @@ from app.agent.configData import save_x5sec
 MAX_NO_ACTION_RETRIES = 3
 
 
-def _format_recovery_hint(recovery_time) -> str:
-    """Human-readable 'resets around <time>' hint from the server's epoch ms."""
+def _format_reset_at(recovery_time) -> str:
+    """Local ``YYYY-MM-DD HH:MM`` for the server's epoch-ms reset time, or ''."""
     if not recovery_time:
         return ""
     try:
         ts = float(recovery_time)
         if ts > 1e12:  # milliseconds -> seconds
             ts /= 1000.0
-        when = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
-        return f" It resets around {when} — switch models with /model to continue now."
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
     except Exception:  # noqa: BLE001 - never let a formatting hiccup break the error path
         return ""
+
+
+def _format_recovery_hint(recovery_time) -> str:
+    """Human-readable 'resets around <time>' hint from the server's epoch ms."""
+    when = _format_reset_at(recovery_time)
+    if not when:
+        return ""
+    return f" It resets around {when} — switch models with /model to continue now."
 
 # ---------------------------------------------------------------------------
 # Todos tool (wrapper-managed sequential task list)
@@ -630,6 +638,7 @@ class AgentWrapper:
             action_received = False
             timeout_retry = False
             quota_retry = False
+            limit_retry = False  # Auto model fallback after a daily-limit notice
             rate_limited_retry = False
             todos_next_prompt = None  # Sub-prompt / bounce override from todos sequencing
             pending_questions = []  # ask_questions payloads merged at stream end
@@ -644,9 +653,11 @@ class AgentWrapper:
 
                     if evt_type=="limit_reached":
                         # Daily model limit returned as a normal finished answer
-                        # (extra.update_member / "reached today's limit"): show a
-                        # proper error and STOP — retrying would just keep hitting
-                        # the same notice and burn the remaining quota.
+                        # (extra.update_member / "reached today's limit"). Fall
+                        # back to the next lower model in AVAILABLE_MODELS and
+                        # resend the same prompt so the run continues without
+                        # user intervention. Only when the lowest model is also
+                        # spent does this become terminal.
                         message = (event.get('value') or "").strip() or "You've reached this model's daily limit."
                         Logger.warn(f"Model limit reached: {message}")
                         try:
@@ -654,11 +665,41 @@ class AgentWrapper:
                             self.client.StopSendingPrompt(self.session_id, self.parent_message_id)
                         except Exception as stop_err:
                             Logger.error(f"Failed to stop prompt on limit_reached: {stop_err}")
-                        self._call_callback(
-                            'on_error',
-                            f"{message}{_format_recovery_hint(event.get('recovery_time'))}",
+
+                        old_model = self.model
+                        new_model = next_fallback_model(old_model)
+                        if new_model is None:
+                            Logger.error(
+                                f"Daily limit reached on the lowest model ({old_model}); "
+                                f"no fallback left."
+                            )
+                            self._call_callback(
+                                'on_error',
+                                f"{message}{_format_recovery_hint(event.get('recovery_time'))}",
+                            )
+                            return
+
+                        Logger.warn(
+                            f"Daily limit on {old_model}; falling back to {new_model} "
+                            f"and resending the prompt."
                         )
-                        return
+                        self.model = new_model
+                        self.client = create_client(mode=self.mode, model=new_model)
+                        # Retry from the last good message: the limited answer must
+                        # not become the next turn's parent.
+                        self.parent_message_id = self.previous_message_id
+                        self._call_callback(
+                            'on_model_fallback',
+                            {
+                                'from': old_model,
+                                'to': new_model,
+                                'message': message,
+                                'recovery_time': event.get('recovery_time'),
+                                'reset_at': _format_reset_at(event.get('recovery_time')),
+                            },
+                        )
+                        limit_retry = True
+                        break
 
                     if evt_type=="finished":
                         self.client.StopSendingPrompt(self.session_id, self.previous_message_id)
@@ -1086,9 +1127,9 @@ class AgentWrapper:
                     prompt = "The tools output is in this uploaded file 'tool_output.txt'"
                 continue
 
-            if timeout_retry or quota_retry:
+            if timeout_retry or quota_retry or limit_retry:
                 # Resend the same prompt with the restored previous parent_message_id
-                Logger.warn(f"timeout : {timeout_retry} ---- quota : {quota_retry}")
+                Logger.warn(f"timeout : {timeout_retry} ---- quota : {quota_retry} ---- limit : {limit_retry}")
                 # If tools were executed previously, resend the tool output file
                 if last_tool_file is not None:
                     prompt = "The tools output is in this uploaded file 'tool_output.txt'"

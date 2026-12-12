@@ -93,6 +93,7 @@ CALLBACK_NAMES = (
     "on_tool_permission",
     "on_questions",
     "on_captcha_progress",
+    "on_model_fallback",
 )
 
 
@@ -473,6 +474,113 @@ async def test_rate_limited_without_spare_token_reports_error(
     assert events["on_error"] == [
         "Rate limited and no additional tokens available."
     ]
+
+
+async def test_limit_reached_falls_back_to_next_model_and_resends(
+    stream_batches, monkeypatch
+):
+    wrapper, events = build_wrapper(["resp-1", "resp-2"])
+    created = []
+
+    def fake_create_client(mode=None, model=None):
+        created.append({"mode": mode, "model": model})
+        return wrapper.client
+
+    monkeypatch.setattr(aw, "create_client", fake_create_client)
+
+    stream_batches.append(
+        [
+            {"type": "response_id", "value": "msg-1"},
+            {
+                "type": "limit_reached",
+                "value": "You've reached today's Qwen4-Max limit.",
+                "recovery_time": 1797092719000,
+            },
+        ]
+    )
+    stream_batches.append(
+        [
+            {"type": "response_id", "value": "msg-2"},
+            user_response("Recovered"),
+        ]
+    )
+
+    await run_wrapper(wrapper, "hi")
+
+    assert len(wrapper.client.sent) == 2
+    assert wrapper.client.sent[0]["prompt"] == "hi"
+    assert wrapper.client.sent[1]["prompt"] == "hi"
+    # The limited answer must not become the retry's parent message.
+    assert wrapper.client.sent[1]["parent"] is None
+    assert wrapper.model == "qwen3.8-max"
+    assert created == [{"mode": "thinking", "model": "qwen3.8-max"}]
+    payload = events["on_model_fallback"][0]
+    assert payload["from"] == "qwen4-max"
+    assert payload["to"] == "qwen3.8-max"
+    assert payload["reset_at"]
+    assert events["on_error"] == []
+    assert events["on_status"][-1] == "finished"
+    assert wrapper.parent_message_id == "msg-2"
+
+
+async def test_repeated_limits_walk_down_the_whole_model_chain(
+    stream_batches, monkeypatch
+):
+    wrapper, events = build_wrapper(["resp-1", "resp-2", "resp-3"])
+    monkeypatch.setattr(
+        aw, "create_client", lambda mode=None, model=None: wrapper.client
+    )
+
+    for _ in range(2):
+        stream_batches.append(
+            [
+                {"type": "response_id", "value": "msg-x"},
+                {
+                    "type": "limit_reached",
+                    "value": "You've reached today's limit.",
+                    "recovery_time": 1797092719000,
+                },
+            ]
+        )
+    stream_batches.append(
+        [
+            {"type": "response_id", "value": "msg-3"},
+            user_response("Recovered"),
+        ]
+    )
+
+    await run_wrapper(wrapper, "hi")
+
+    assert wrapper.model == "qwen3.7-max"
+    assert [p["to"] for p in events["on_model_fallback"]] == [
+        "qwen3.8-max",
+        "qwen3.7-max",
+    ]
+    assert len(wrapper.client.sent) == 3
+    assert events["on_error"] == []
+
+
+async def test_limit_reached_on_lowest_model_is_terminal(stream_batches):
+    wrapper, events = build_wrapper(["resp-1"])
+    wrapper.model = "qwen3.7-plus"
+    stream_batches.append(
+        [
+            {"type": "response_id", "value": "msg-1"},
+            {
+                "type": "limit_reached",
+                "value": "You've reached today's Qwen3.7-Plus limit.",
+                "recovery_time": 1797092719000,
+            },
+        ]
+    )
+
+    await run_wrapper(wrapper, "hi")
+
+    assert len(wrapper.client.sent) == 1
+    assert events["on_model_fallback"] == []
+    assert len(events["on_error"]) == 1
+    assert "You've reached today's Qwen3.7-Plus limit." in events["on_error"][0]
+    assert "resets around" in events["on_error"][0]
 
 
 async def test_tokenless_client_warns_and_never_sends(stream_batches):

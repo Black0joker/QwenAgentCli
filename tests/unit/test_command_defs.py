@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.command_defs import AVAILABLE_MODELS, COMMANDS, Command
+from app.command_defs import AVAILABLE_MODELS, COMMANDS, Command, next_fallback_model
 
 
 def test_every_command_name_starts_with_slash():
@@ -54,3 +54,21 @@ def test_command_rejects_names_without_slash():
 def test_available_models_is_non_empty_and_unique():
     assert AVAILABLE_MODELS
     assert len(AVAILABLE_MODELS) == len(set(AVAILABLE_MODELS))
+
+
+def test_next_fallback_model_walks_the_whole_chain():
+    expected = ["qwen3.8-max", "qwen3.7-max", "qwen3.7-plus", None]
+    actual = []
+    current = AVAILABLE_MODELS[0]
+    for _ in range(len(AVAILABLE_MODELS)):
+        current = next_fallback_model(current)
+        actual.append(current)
+    assert actual == expected
+
+
+def test_next_fallback_model_stops_at_the_lowest_model():
+    assert next_fallback_model(AVAILABLE_MODELS[-1]) is None
+
+
+def test_next_fallback_model_unknown_model_starts_at_the_top():
+    assert next_fallback_model("some-retired-model") == AVAILABLE_MODELS[0]

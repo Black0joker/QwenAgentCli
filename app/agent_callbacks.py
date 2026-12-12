@@ -548,6 +548,36 @@ class AgentCallbacksMixin:
         conversation.write(f"[red]Error: {escape(error)}[/red]")
         self.call_after_refresh(self._scroll_to_bottom)
 
+    def _on_model_fallback(self, data: dict) -> None:
+        """Called when a daily-limit notice forces the agent onto a lower model.
+
+        The run continues on its own, so this only writes the notice and keeps
+        the footer (which renders ``AppState.model``) in sync with the wrapper.
+        """
+        if self.is_canceling:
+            return
+        data = data or {}
+        old_model = data.get('from') or 'the current model'
+        new_model = data.get('to') or 'a lower model'
+        reset_at = data.get('reset_at') or ''
+        note = f"Daily limit reached for {old_model}"
+        if reset_at:
+            note += f" (resets around {reset_at})"
+        note += f". Automatically switching to {new_model} and continuing..."
+        Logger.info(note)
+
+        conversation = self.query_one("#conversation")
+        conversation.write(f"[yellow]{escape(note)}[/yellow]")
+
+        try:
+            self.state.set_model(new_model)
+            footer = self.query_one("#footer")
+            footer.update(footer.render())
+        except Exception as footer_err:  # noqa: BLE001 - a repaint must not stop the run
+            Logger.warn(f"Failed to refresh footer after model fallback: {footer_err}")
+
+        self.call_after_refresh(self._scroll_to_bottom)
+
     def _on_captcha_progress(self, message: str) -> None:
         """Called while the captcha solver is working; shows friendly progress lines."""
         if self.is_canceling:

@@ -249,6 +249,29 @@ async def test_model_command_rejects_unknown_model(fake_agent):
         assert "Unknown model 'not-a-real-model'" in conversation_text(app)
 
 
+async def test_model_fallback_callback_updates_notice_state_and_footer(fake_agent):
+    app = make_app()
+    async with app.run_test() as pilot:
+        await wait_ready(pilot)
+
+        app._on_model_fallback(
+            {
+                "from": "qwen4-max",
+                "to": "qwen3.8-max",
+                "reset_at": "2026-12-13 07:05",
+            }
+        )
+        await pilot.pause()
+
+        assert app.state.model == "qwen3.8-max"
+        footer_text = str(app.query_one("#footer").render())
+        assert "Model:[/dim] qwen3.8-max" in footer_text
+        text = conversation_text(app)
+        assert "Daily limit reached for qwen4-max" in text
+        assert "Automatically switching to qwen3.8-max" in text
+        assert "resets around 2026-12-13 07:05" in text
+
+
 async def test_plan_command_and_tab_toggle(fake_agent):
     app = make_app()
     async with app.run_test() as pilot:

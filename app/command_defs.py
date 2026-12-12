@@ -1,7 +1,25 @@
 from dataclasses import dataclass
+from typing import Optional
 
 # Available models that can be cycled through via /model toggle
 AVAILABLE_MODELS = ["qwen4-max", "qwen3.8-max","qwen3.7-max","qwen3.7-plus" ]
+
+
+def next_fallback_model(current: str) -> Optional[str]:
+    """Return the next lower model in ``AVAILABLE_MODELS``, or None when spent.
+
+    The list is ordered strongest -> weakest, so hitting a model's daily limit
+    continues with the entry that follows it. An unknown current model (only
+    possible from legacy state; ``/model`` validates names) starts at the top
+    of the list.
+    """
+    try:
+        index = AVAILABLE_MODELS.index(current)
+    except ValueError:
+        index = -1
+    if index >= len(AVAILABLE_MODELS) - 1:
+        return None
+    return AVAILABLE_MODELS[index + 1]
 
 @dataclass
 class Command:

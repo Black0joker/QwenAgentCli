@@ -201,6 +201,7 @@ class MainApp(AgentCallbacksMixin, ChatCommandsMixin, TokenCommandsMixin, MiscCo
             'on_error': self._on_agent_error,
             'on_error_display': self._on_agent_error_display,
             'on_error_warnning': self._on_agent_warnning_display,
+            'on_model_fallback': self._on_model_fallback,
             'on_stream_text': self._on_agent_stream_text,
             'on_thinking_title': self._on_thinking_title,
             'on_tool_permission': self._on_tool_permission,
